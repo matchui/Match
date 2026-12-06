@@ -140,7 +140,7 @@ const HARNESS_HTML = `<!doctype html>
             scrollW: Math.round(el.scrollWidth),
             clientW: Math.round(el.clientWidth),
           })
-        } else if (r.right > rootRight || r.left < rootLeft) {
+        } else if ((r.right > rootRight || r.left < rootLeft) && !el.closest('.m-hscroll')) {
           overflows.push({
             cls: el.className,
             src: el.closest('[data-match-src]')?.dataset.matchSrc || null,
