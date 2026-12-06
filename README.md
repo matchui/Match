@@ -1,0 +1,50 @@
+# Match
+
+**Match** is a cross-platform declarative UI framework that renders **100% natively** on iOS (SwiftUI) and Android (Jetpack Compose) from a shared, typed, OTA-updatable screen definition.
+
+- **One wire contract (`MatchScreen` v1 JSON):** zero prose, zero hardcoded pixels — semantic nodes, tones, icons, catalog keys, and rounded `Num` tuples.
+- **Declarative JSX + Loom hooks (`@matchui/jsx`):** author screens in TypeScript/JSX (`useState`, `useMemo`, `useRef`, closure `onTap`, typed catalog keys, typed config decoders) and compile to ~20–40 KB ES2019 bundles.
+- **Zero-fallback OTA delivery (`@matchui/server` + `crates/match-js`):** apps ship compiled-in bundles for instant offline cold start and refresh over the air with ETag / SHA-256 verification and runtime fault quarantine. iOS executes bundles in built-in JavaScriptCore; Android embeds QuickJS-ng via `crates/match-js`.
+- **Compile-time schema codegen (`@matchui/codegen`):** generates exhaustive Swift and Kotlin types from your app's `match-ui-schema.json`.
+- **Fast dev loop (`@matchui/dev`):** calibrated headless web renderer + live studio + native SwiftUI/Compose screenshot & parity diffing without rebuilding full apps.
+- **Match Lab ([`matchui/MatchLab`](https://github.com/matchui/MatchLab)):** standalone iPad visual studio & AI design agent for authoring and inspecting Match screens on device.
+
+## Monorepo Layout
+
+```
+Match/
+├── bin/match.mjs              # Unified CLI: jsx, codegen, regen, dev, dump
+├── packages/
+│   ├── config/                # @matchui/config — match.config.json discovery
+│   ├── jsx/                   # @matchui/jsx — JSX runtime, components, decoders, compiler
+│   ├── codegen/               # @matchui/codegen — schema.json -> Swift & Kotlin types
+│   ├── dev/                   # @matchui/dev — fast loop, studio, web/native render harnesses
+│   └── server/                # @matchui/server — zero-dep OTA manifest + ETag bundle store
+├── crates/
+│   └── match-js/              # QuickJS-ng C + Rust FFI engine (32 MB / 256 KB / 250 ms guards)
+├── templates/
+│   └── app/                   # Starter match.config.json for adopting apps
+└── docs/
+    ├── ADOPTION.md            # How apps structure their codebase and adopt Match
+    ├── ARCHITECTURE.md        # Wire contract, benchmarks, native slots
+    ├── JSX.md                 # Authoring screens, OTA pipeline, packed i18n strings
+    └── LOOM.md                # Hooks, typed catalog keys, closure taps, decoders
+```
+
+## Quick Start (Adopting App)
+
+See [docs/ADOPTION.md](docs/ADOPTION.md) for the full guide on structuring an app repo and linking Match during active development (symlink, git submodule, or workspace package).
+
+```sh
+# From your app root (containing match.config.json):
+node match/bin/match.mjs jsx             # compile JSX screens -> bundles + manifest + catalog.d.ts
+node match/bin/match.mjs codegen         # emit Swift/Kotlin schema types
+node match/bin/match.mjs dev fast --all  # headless render + layout/i18n/icon audit
+node match/bin/match.mjs dev web         # live preview studio
+```
+
+## Testing Match Standalone
+
+```sh
+cargo test --manifest-path crates/match-js/Cargo.toml
+```

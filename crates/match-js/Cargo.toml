@@ -1,0 +1,9 @@
+[package]
+name = "match-js"
+version = "0.1.0"
+edition = "2021"
+description = "QuickJS-ng-backed Match screen core for OTA Match JSX bundles — vendored C engine, hand-declared FFI, no bindgen"
+publish = false
+
+[build-dependencies]
+cc = "1.2"

@@ -1,0 +1,26 @@
+{
+  "name": "my-app",
+  "schemaVersion": 1,
+  "schema": "Shared/match-ui-schema.json",
+  "screens": "match-screens/screens",
+  "bundlesOut": "Shared/match-bundles",
+  "fixtures": "Tests/match-fixtures",
+  "vectors": "Tests/match-ui-vectors",
+  "i18n": {
+    "catalog": "Shared/i18n/catalog.json",
+    "locales": "Shared/i18n/locales.json",
+    "baseline": "Shared/i18n/match-baseline.json"
+  },
+  "codegen": {
+    "swift": "App/MatchUI/Generated/MatchSchema.swift",
+    "kotlin": "android/match-schema/src/main/java/com/example/ui/match/generated/MatchSchema.kt",
+    "kotlinIcons": "android/app/src/main/java/com/example/ui/match/generated/MatchIconVectors.kt",
+    "kotlinPackage": "com.example.ui.match",
+    "catalogTypes": "match-screens/generated/catalog.d.ts"
+  },
+  "rust": {
+    "workspace": "rust/Cargo.toml",
+    "corePackage": "app-core",
+    "devCrate": "rust/match-dev"
+  }
+}

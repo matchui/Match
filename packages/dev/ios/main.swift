@@ -1,0 +1,210 @@
+import SwiftUI
+import UIKit
+
+// The iOS lane of tools/match-dev: the app's real Match renderer
+// (OnlyTrails/MatchUI) and theme files compiled alone into a hidden Mac
+// Catalyst app, so a screen draws through SwiftUI + UIKit without building
+// the app or booting a simulator. It renders what tools/match-dev asks in
+// <dir>/req.json and writes <dir>/out/ios/<seq>-<name>.png plus
+// <dir>/out/ios/done.json, then waits for the next request.
+//
+// Catalyst draws with the iPad idiom at iOS point sizes; fonts, controls,
+// Dynamic Type and RTL are the real ones. Slots show their name only.
+
+struct DevRequest: Decodable {
+    struct Item: Decodable { let name: String; let screen: MatchScreen }
+    let seq: Int
+    let items: [Item]
+    let lproj: String?
+    let dark: Bool?
+    let big: Bool?
+    let width: Double?
+    let colors: String?
+    let rtl: Bool?
+}
+
+struct DevSlot: View {
+    let slot: MatchSlot
+    var body: some View {
+        Text("slot: \(slot.name)")
+            .font(.system(size: 12, design: .monospaced))
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4])).foregroundStyle(.secondary))
+    }
+}
+
+struct DevScreen: View {
+    let screen: MatchScreen
+    let cockpit: Bool
+    var body: some View {
+        let ctx = MatchContext(onTap: { _, _ in }, slot: { (s: MatchSlot) in DevSlot(slot: s) })
+        VStack(alignment: .leading, spacing: OTSpace.lg) {
+            MatchScreenView(screen: screen, context: ctx, spacing: OTSpace.lg)
+            if !screen.foot.isEmpty { MatchNodesView(nodes: screen.foot, context: ctx, spacing: 10) }
+            if let d = screen.dialog { DevAlert(dialog: d) }
+        }
+        .padding(16)
+        .matchColors(cockpit ? .cockpit : .page)
+    }
+}
+
+/// The screen's dialog as UIKit draws an alert (MatchHostView presents it with
+/// `.alert`, which a snapshot cannot capture): the same words, roles and order,
+/// in a 270 pt alert after the content. A cancel choice goes last when stacked
+/// and first (left) side by side; destructive is red.
+struct DevAlert: View {
+    let dialog: MatchDialog
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        let ordered = dialog.actions.count > 2
+            ? dialog.actions.filter { $0.style != .cancel } + dialog.actions.filter { $0.style == .cancel }
+            : dialog.actions.filter { $0.style == .cancel } + dialog.actions.filter { $0.style != .cancel }
+        let line = Color.secondary.opacity(0.35)
+        let button = { (b: MatchButton) in
+            Text(b.label.map(MatchFormat.string) ?? "")
+                .font(.system(size: 17, weight: b.style == .cancel ? .semibold : .regular))
+                .foregroundStyle(b.tone == .red ? Color.red : Color.accentColor)
+                .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        VStack(spacing: 0) {
+            VStack(spacing: 4) {
+                Text(MatchFormat.string(dialog.title)).font(.system(size: 17, weight: .semibold))
+                if let b = dialog.body { Text(MatchFormat.string(b)).font(.system(size: 13)) }
+            }
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 16).padding(.vertical, 19)
+            Rectangle().fill(line).frame(height: 0.5)
+            if ordered.count > 2 {
+                ForEach(Array(ordered.enumerated()), id: \.offset) { i, b in
+                    if i > 0 { Rectangle().fill(line).frame(height: 0.5) }
+                    button(b)
+                }
+            } else {
+                HStack(spacing: 0) {
+                    ForEach(Array(ordered.enumerated()), id: \.offset) { i, b in
+                        if i > 0 { Rectangle().fill(line).frame(width: 0.5) }
+                        button(b)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(width: 270)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 28)
+        .background(Color.black.opacity(0.32), in: RoundedRectangle(cornerRadius: 14))
+    }
+}
+
+@MainActor final class Renderer {
+    let dir: URL
+    var window: UIWindow
+    var lastSeq = -1
+    var lastUse = Date()
+
+    init(dir: URL, window: UIWindow) { self.dir = dir; self.window = window }
+
+    func poll() {
+        let req = dir.appendingPathComponent("req.json")
+        guard let data = try? Data(contentsOf: req) else { return }
+        let r: DevRequest
+        do { r = try JSONDecoder().decode(DevRequest.self, from: data) } catch {
+            if let seq = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["seq"] as? Int, seq != lastSeq {
+                lastSeq = seq
+                writeDone(seq: seq, files: [], ms: 0, error: "decode: \(error)")
+            }
+            return
+        }
+        guard r.seq != lastSeq else {
+            if Date().timeIntervalSince(lastUse) > 7200 { exit(0) }
+            return
+        }
+        lastSeq = r.seq
+        lastUse = Date()
+        Task { await render(r) }
+    }
+
+    func render(_ r: DevRequest) async {
+        let t0 = Date()
+        if let code = r.lproj, let lang = AppLanguage(rawValue: code) { Lang.shared.set(lang) }
+        let out = dir.appendingPathComponent("out/ios")
+        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let width = CGFloat(r.width ?? 390)
+        let style: UIUserInterfaceStyle = (r.dark ?? false) ? .dark : .light
+        window.overrideUserInterfaceStyle = style
+        var files: [String] = []
+        for item in r.items {
+            let cockpit = r.colors == "cockpit"
+            let view = DevScreen(screen: item.screen, cockpit: cockpit)
+                .frame(width: width, alignment: .topLeading)
+                .background(cockpit ? OTDark.cardBG : OT.appBG)
+                .environment(\.dynamicTypeSize, (r.big ?? false) ? .accessibility2 : .large)
+                .environment(\.layoutDirection, (r.rtl ?? false) ? .rightToLeft : .leftToRight)
+                .environment(\.locale, Locale(identifier: r.lproj ?? "en"))
+                .id(UUID())
+            let host = UIHostingController(rootView: view)
+            host.overrideUserInterfaceStyle = style
+            host.view.backgroundColor = .clear
+            host.safeAreaRegions = []
+            let size = host.sizeThatFits(in: CGSize(width: width, height: 20000))
+            host.view.frame = CGRect(origin: .zero, size: CGSize(width: width, height: ceil(size.height)))
+            window.rootViewController?.view.addSubview(host.view)
+            host.view.setNeedsLayout(); host.view.layoutIfNeeded()
+            try? await Task.sleep(for: .milliseconds(40))
+            let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 2; fmt.opaque = true
+            let bounds = host.view.bounds
+            let img = UIGraphicsImageRenderer(size: bounds.size, format: fmt).image { _ in
+                host.view.drawHierarchy(in: bounds, afterScreenUpdates: true)
+            }
+            host.view.removeFromSuperview()
+            let safe = item.name.map { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" ? $0 : "_" }
+            let name = "\(r.seq)-\(String(safe)).png"
+            try? img.pngData()?.write(to: out.appendingPathComponent(name))
+            files.append(name)
+        }
+        writeDone(seq: r.seq, files: files, ms: Int(Date().timeIntervalSince(t0) * 1000), error: nil)
+    }
+
+    func writeDone(seq: Int, files: [String], ms: Int, error: String?) {
+        let out = dir.appendingPathComponent("out/ios")
+        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        var o: [String: Any] = ["seq": seq, "files": files, "ms": ms, "pid": getpid()]
+        if let error { o["error"] = error }
+        if let d = try? JSONSerialization.data(withJSONObject: o) {
+            try? d.write(to: out.appendingPathComponent("done.json"), options: .atomic)
+        }
+    }
+}
+
+final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+    var renderer: Renderer?
+    var timer: Timer?
+    func scene(_ scene: UIScene, willConnectTo s: UISceneSession, options: UIScene.ConnectionOptions) {
+        guard let ws = scene as? UIWindowScene else { return }
+        let w = UIWindow(windowScene: ws)
+        w.rootViewController = UIViewController()
+        w.tintAdjustmentMode = .normal
+        w.makeKeyAndVisible()
+        window = w
+        let args = ProcessInfo.processInfo.arguments
+        let dir = args.firstIndex(of: "--dir").map { URL(fileURLWithPath: args[$0 + 1]) }
+            ?? URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("match-dev")
+        let r = Renderer(dir: dir, window: w)
+        renderer = r
+        try? "\(getpid())".write(to: dir.appendingPathComponent("ios.pid"), atomically: true, encoding: .utf8)
+        timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in MainActor.assumeIsolated { r.poll() } }
+    }
+}
+
+final class AppDelegate: UIResponder, UIApplicationDelegate {
+    func application(_ a: UIApplication, configurationForConnecting s: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        let c = UISceneConfiguration(name: nil, sessionRole: s.role)
+        c.delegateClass = SceneDelegate.self
+        return c
+    }
+}
+
+UIApplicationMain(CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromClass(AppDelegate.self))

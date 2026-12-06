@@ -1,0 +1,7 @@
+package(default_visibility = ["//visibility:public"])
+
+# The Match UI type generator and the Node wrapper Bazel genrules run.
+exports_files([
+    "build.mjs",
+    "run-node.sh",
+])

@@ -1,0 +1,16 @@
+{
+  "name": "@matchui/jsx",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    ".": "./runtime/index.ts",
+    "./jsx-runtime": "./runtime/jsx-runtime.ts",
+    "./components": "./runtime/components.ts",
+    "./decode": "./runtime/decode.ts",
+    "./format": "./runtime/format.ts",
+    "./types": "./runtime/types.ts"
+  },
+  "bin": {
+    "match-jsx-build": "./build.mjs"
+  }
+}

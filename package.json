@@ -1,0 +1,23 @@
+{
+  "name": "@matchui/monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Match — cross-platform declarative native UI framework (JSX + wire schema + native SwiftUI/Compose renderers + OTA delivery)",
+  "workspaces": [
+    "packages/config",
+    "packages/jsx",
+    "packages/codegen",
+    "packages/dev",
+    "packages/server"
+  ],
+  "bin": {
+    "match": "./bin/match.mjs"
+  },
+  "scripts": {
+    "test:rust": "cargo test --manifest-path crates/match-js/Cargo.toml"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

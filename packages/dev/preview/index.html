@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Match UI preview</title>
+<!--
+  The reference Match UI renderer (docs/agent/match-ui.md), for working on a
+  screen without a phone: it draws every screen in Tests/cockpit-ui-vectors.json
+  (and, with the set picker, every trail radio part in Tests/radio-ui-vectors.json)
+  in any catalog language, at rest and at the largest text size.
+
+  Loop:  edit rust/nav-core/src/cockpit_ui.rs
+         NAV_COCKPIT_UI_VECTORS_WRITE=1 cargo test --manifest-path rust/Cargo.toml -p nav-core --test cockpit_ui_vectors
+         reload this page (serve the repo root: python3 -m http.server 8077, open /tools/match-preview/)
+
+  The SwiftUI and Compose renderers follow the same rules; this page is not
+  shipped and never draws in the apps.
+-->
+<style>
+  :root {
+    --bg: #0f1411; --sheet: #18201b; --card: #212b25; --line: #2c3830;
+    --ink: #eef3ef; --dim: #9aa8a0; --green: #34d27b; --amber: #f2b33d; --red: #ff6b5e;
+    --blue: #6cb2ff; --violet: #b7a6ff; --slate: #a9b6c2; --scale: 1;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.35 -apple-system, system-ui, sans-serif; }
+  header { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+    padding: 10px 16px; background: #0b0f0d; border-bottom: 1px solid var(--line); }
+  header select, header label { font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; }
+  main { display: flex; flex-wrap: wrap; gap: 24px; padding: 20px 16px; }
+  .case { width: 390px; max-width: 100%; }
+  .case h2 { font-size: 13px; color: var(--dim); font-weight: 600; margin: 0 0 6px; }
+  .sheet { background: var(--sheet); border-radius: 22px; padding: 14px; font-size: calc(15px * var(--scale)); display: flex; flex-direction: column; gap: 12px; }
+  .peekline { border-top: 1px dashed var(--line); margin: 2px -14px; position: relative; }
+  .peekline:after { content: "peek ends"; position: absolute; right: 16px; top: -9px; font-size: 10px; color: var(--dim); background: var(--sheet); padding: 0 4px; }
+  .col { display: flex; flex-direction: column; }
+  .row { display: flex; flex-direction: row; align-items: center; }
+  .row.stacked { flex-direction: column; align-items: stretch; }
+  .grid { display: grid; }
+  .t-title { font-weight: 700; font-size: 1.15em; }
+  .t-sub, .t-detail, .t-caption { color: var(--dim); font-size: .9em; }
+  .t-label { color: var(--dim); font-size: .85em; font-weight: 600; }
+  .t-lead { font-weight: 700; font-size: 1.05em; }
+  .t-hero, .t-value, .unit, .stat .t-label { white-space: nowrap; }
+  .t-hero { font-weight: 800; font-size: 1.7em; font-variant-numeric: tabular-nums; }
+  .t-value { font-weight: 700; font-size: 1.15em; font-variant-numeric: tabular-nums; }
+  .t-body { font-weight: 600; }
+  .unit { font-size: .55em; font-weight: 600; color: var(--dim); margin-left: 2px; }
+  .lead { display: flex; gap: 10px; align-items: center; border-radius: 16px; padding: 10px 12px; background: color-mix(in srgb, var(--tone) 16%, var(--card)); }
+  .lead .ic { width: 34px; height: 34px; flex: none; border-radius: 10px; display: grid; place-items: center; background: color-mix(in srgb, var(--tone) 30%, transparent); color: var(--tone); }
+  .lead .tx { flex: 1; min-width: 0; }
+  .lead.btns-under { flex-wrap: wrap; }
+  .lead.btns-under .tx { flex: 1 1 0; }
+  .lead.btns-under .lead-btns { order: 5; flex-basis: 100%; justify-content: flex-end; }
+  .more { flex: none; border: 0; border-radius: 99px; padding: 4px 10px; font: inherit; font-weight: 700; color: var(--ink); background: color-mix(in srgb, var(--tone) 30%, transparent); cursor: pointer; }
+  .card { background: var(--card); border-radius: 16px; padding: 12px; }
+  .tile { width: 40px; height: 40px; flex: none; border-radius: 12px; display: grid; place-items: center; color: var(--tone); background: color-mix(in srgb, var(--tone) 22%, transparent); }
+  .stat { flex: 1; min-width: 0; }
+  .bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+  .bar b { display: block; height: 100%; background: var(--green); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--tone); flex: none; }
+  button.b { font: inherit; color: var(--ink); border: 1px solid var(--line); background: var(--card); border-radius: 12px; padding: 8px 12px; display: inline-flex; gap: 6px; align-items: center; justify-content: center; cursor: pointer; }
+  button.b.primary { background: var(--green); color: #07140c; border-color: transparent; font-weight: 700; flex: 1; }
+  button.b.outline { background: transparent; flex: 1; }
+  button.b.chip { border-radius: 99px; padding: 4px 10px; font-size: .9em; font-weight: 600; }
+  button.b.plain { border: 0; background: transparent; padding: 4px; }
+  button.b.tool { flex-direction: column; border-radius: 14px; padding: 10px 6px; font-size: .85em; }
+  button.b.lit { border-color: var(--green); color: var(--green); }
+  button.b[disabled] { opacity: .4; }
+  .switch { width: 44px; height: 26px; border-radius: 13px; background: var(--line); position: relative; flex: none; }
+  .switch.on { background: var(--green); }
+  .switch:after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; }
+  .switch.on:after { left: 21px; }
+  .switchrow { display: flex; align-items: center; gap: 12px; }
+  .switchrow > :first-child { flex: 1; min-width: 0; }
+  .switchrow.off { opacity: .5; }
+  .spin { display: inline-block; width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .slot { border: 1px dashed var(--line); border-radius: 12px; padding: 14px; color: var(--dim); font-size: .85em; text-align: center; }
+  .grow { flex: 1; min-width: 0; }
+  .err { color: var(--red); }
+  .tone-ink{--tone:var(--ink)} .tone-dim{--tone:var(--dim)} .tone-green{--tone:var(--green)} .tone-amber{--tone:var(--amber)}
+  .tone-red{--tone:var(--red)} .tone-blue{--tone:var(--blue)} .tone-violet{--tone:var(--violet)} .tone-slate{--tone:var(--slate)}
+  .txt-tone { color: var(--tone); }
+  /* Trail radio nodes */
+  .tone-orange{--tone:#ff9f45}
+  .t-eyebrow { font-size: .75em; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); }
+  .t-badge { font-size: .75em; font-weight: 700; padding: 1px 7px; border-radius: 99px; color: var(--tone); background: color-mix(in srgb, var(--tone) 18%, transparent); white-space: nowrap; }
+  .avatar { flex: none; border-radius: 50%; display: grid; place-items: center; font-weight: 700; color: #fff; position: relative; background-size: cover; }
+  .avatar.s-s { width: 28px; height: 28px; font-size: .7em; } .avatar.s-m { width: 40px; height: 40px; } .avatar.s-l { width: 56px; height: 56px; font-size: 1.2em; }
+  .avatar.dot:after { content: ""; position: absolute; top: 0; right: 0; width: 10px; height: 10px; border-radius: 50%; background: var(--green); border: 2px solid var(--sheet); }
+  .choice { display: flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .choice span { flex: 1; text-align: center; padding: 6px 4px; font-size: .9em; }
+  .choice span.on { background: var(--green); color: #07140c; font-weight: 700; }
+  button.b.round { border-radius: 50%; width: 38px; height: 38px; padding: 0; background: var(--green); color: #07140c; border: 0; flex: none; }
+  button.b.icon { border: 0; background: transparent; padding: 4px; }
+  button.b.txt-tone { color: var(--tone); }
+  .part { font-size: 11px; color: var(--dim); margin: 8px 0 4px; text-transform: uppercase; letter-spacing: .06em; }
+</style>
+</head>
+<body>
+<header>
+  <b>Match UI preview</b>
+  <select id="locale"></select>
+  <label><input type="checkbox" id="big"> Largest text</label>
+  <select id="set"><option value="cockpit">Cockpit sheet</option><option value="radio">Trail radio</option></select>
+  <select id="filter"><option value="">All cases</option></select>
+  <span id="status" class="t-detail"></span>
+</header>
+<main id="out"></main>
+<script>
+// Icon names (rust/nav-core/src/ui.rs ICONS) → a glyph. The apps map the same
+// names to SF Symbols and Material icons.
+const ICON = {
+  'alarm-clock':'⏰','arrow-up':'↑','battery':'🔋','bolt':'⚡','camera':'📷','chevron-down':'⌄','chevron-right':'›','chevron-up':'⌃',
+  'circle-check':'✓','clock':'🕑','distance-ruler':'📏','droplet':'💧','edit':'✎','eye':'👁','flag':'⚑','fork':'⑂',
+  'heart':'♥','home':'⌂','image':'🖼','live-location':'◉','map-pin':'📍','map-pin-off':'⌀','map-pin-plus':'⊕',
+  'moon':'☾','motion-path':'〰','mountain':'⛰','pause':'⏸','person-standing':'🧍','play':'▶','route':'⤳',
+  'route-search':'⌕','smartwatch':'⌚','stopwatch':'⏱','trash':'🗑','turn-left':'↰','turn-right':'↱',
+  'turn-sharp-left':'⤺','turn-sharp-right':'⤻','u-turn-left':'↶','warning-triangle':'⚠','x':'✕',
+  'arrow-left':'←','headphones':'🎧','mic':'🎙','rotate-ccw':'↺','signal-off':'📵','crop':'⛶','gesture':'✎','loop':'⟳','magnet':'🧲','more':'⋯','near-me':'➤','repeat':'⇄','rotate-cw':'↻',
+};
+// The apps' avatar palette, by the core's hue 0…6.
+const HUES = ['#e2725b','#e9a23b','#58b368','#3fa7a0','#4f8fe6','#8f6fe0','#d0609a'];
+const UNIT = [null,'unit.km','unit.mi','unit.m','unit.ft','unit.kmh','unit.mph','unit.per_km','unit.per_mi','unit.percent'];
+let catalog = {}, vectors = [], locale = 'en';
+
+function tr(key, args = []) {
+  const e = catalog[key];
+  if (!e) return `⟦${key}⟧`;
+  let s = locale === 'en' ? e.source : (e.translations?.[locale] ?? e.source);
+  let i = 0;
+  return s.replace(/%(?:(\d+)\$)?([@dsf%])/g, (m, pos, kind) => {
+    if (kind === '%') return '%';
+    const v = args[pos ? Number(pos) - 1 : i++];
+    return v === undefined ? m : String(v);
+  });
+}
+function fmtNum(n) {
+  const [kind, value, dec, unit] = n;
+  if (kind === 0) return { v: '—', u: '' };
+  if (kind === 4) return { v: tr('navigate.arrived'), u: '' };
+  if (kind === 3) return { v: new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(new Date(value * 1000)), u: '' };
+  let v;
+  if (kind === 2) {
+    const s = Math.max(0, Math.floor(value)), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), ss = String(s % 60).padStart(2, '0');
+    v = h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+  } else {
+    v = new Intl.NumberFormat(locale, { minimumFractionDigits: dec, maximumFractionDigits: dec }).format(value);
+  }
+  return { v, u: UNIT[unit] ? tr(UNIT[unit]) : '', unit };
+}
+// A number with its unit as one string (for text args): no space before %.
+function numText(n) {
+  const f = fmtNum(n);
+  if (!f.u) return f.v;
+  return f.unit === 9 ? f.v + f.u : f.v + ' ' + f.u;
+}
+function textOf(t) {
+  if (t.v !== undefined) return t.v;
+  const args = (t.args || []).map(a => a.n ? numText(a.n) : a.text ? textOf(a.text) : a.v !== undefined ? a.v : a.k ? tr(a.k) : a.i);
+  return tr(t.k, args);
+}
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function tone(e, t) { if (t) e.classList.add('tone-' + t); return e; }
+function icon(name, rot) {
+  const s = el('span', '', ICON[name] ?? '?');
+  if (!(name in ICON)) s.className = 'err';
+  if (rot != null) { s.style.display = 'inline-block'; s.style.transform = `rotate(${rot}deg)`; }
+  return s;
+}
+
+// row fit:"stack" and grid cols are decided by measuring, as in the apps:
+// try the wide form, fall back when anything overflows.
+function fits(e) {
+  return [...e.querySelectorAll('*')].every(c => c.scrollWidth <= c.clientWidth + 1) && e.scrollWidth <= e.clientWidth + 1;
+}
+const toMeasure = [];
+
+function node(n, ctx) {
+  switch (n.t) {
+    case 'col': { const e = el('div', 'col'); e.style.gap = n.gap + 'px'; n.c.forEach(c => e.append(node(c, ctx))); return e; }
+    case 'row': {
+      const e = el('div', 'row'); e.style.gap = n.gap + 'px';
+      n.c.forEach(c => { const k = node(c, ctx); if (c.t === 'col' || c.t === 'stat') k.classList.add('grow'); e.append(k); });
+      if (n.fit === 'stack') toMeasure.push(() => { if (!fits(e)) e.classList.add('stacked'); });
+      return e;
+    }
+    case 'grid': {
+      const e = el('div', 'grid'); e.style.gap = '8px';
+      n.c.forEach(c => e.append(node(c, ctx)));
+      toMeasure.push(() => {
+        for (const k of n.cols) { e.style.gridTemplateColumns = `repeat(${k}, minmax(0, 1fr))`; if (fits(e) || k === 1) break; }
+      });
+      return e;
+    }
+    case 'text': { const e = el('div', 't-' + n.s, textOf(n)); if (n.tone) { tone(e, n.tone); e.classList.add('txt-tone'); } return e; }
+    case 'num': {
+      const f = fmtNum(n.n), e = el('div', 't-' + n.s, f.v);
+      if (f.u) e.append(el('span', 'unit', f.u));
+      if (n.tone) { tone(e, n.tone); e.classList.add('txt-tone'); }
+      return e;
+    }
+    case 'icon': return tone(icon(n.i), n.tone);
+    case 'tile': { const e = tone(el('div', 'tile'), n.tone); e.append(icon(n.i)); return e; }
+    case 'stat': {
+      const e = el('div', 'stat col'), l = el('div', 't-label');
+      if (n.i) l.append(icon(n.i), ' ');
+      l.append(tr(n.k));
+      const f = fmtNum(n.n), v = el('div', n.s === 'hero' ? 't-hero' : 't-value', f.v);
+      if (f.u) v.append(el('span', 'unit', f.u));
+      e.append(l, v);
+      if (n.a) e.title = 'tap: ' + n.a;
+      return e;
+    }
+    case 'bar': { const e = el('div', 'bar'), b = el('b'); b.style.width = (n.v * 100) + '%'; e.append(b); return e; }
+    case 'dot': return tone(el('span', 'dot'), n.tone);
+    case 'card': { const e = el('div', 'card col'); e.style.gap = '8px'; n.c.forEach(c => e.append(node(c, ctx))); if (n.a) e.title = 'tap: ' + n.a; return tone(e, n.tone); }
+    case 'lead': {
+      const e = tone(el('div', 'lead'), n.tone), ic = el('div', 'ic'), tx = el('div', 'tx');
+      ic.append(icon(n.i, n.rot)); tx.append(node(n.title, ctx)); if (n.detail) tx.append(node(n.detail, ctx)); if (n.note) tx.append(node(n.note, ctx));
+      const btns = el('div', 'row lead-btns'); btns.style.gap = '6px';
+      (n.btns || []).forEach(b => btns.append(node(b, ctx)));
+      e.append(ic, tx, btns);
+      if (n.more) { const m = el('button', 'more', (n.open ? '− ' : '+') + n.more); m.onclick = () => ctx.tap('queue'); e.append(m); }
+      // Buttons beside the text, or under it when a word would not fit.
+      if (n.btns) toMeasure.push(() => { if (!fits(tx)) e.classList.add('btns-under'); });
+      return e;
+    }
+    case 'button': {
+      const e = el('button', 'b ' + n.s + (n.lit ? ' lit' : ''));
+      if (n.tone) { tone(e, n.tone); e.classList.add('txt-tone'); }
+      // busy: a spinner where the icon was (a clip downloading for Play).
+      if (n.busy) e.append(el('span', 'spin'));
+      else if (n.i) e.append(icon(n.i));
+      // round / icon: the label is only the accessibility label.
+      if (n.label && n.s !== 'round' && n.s !== 'icon') e.append(textOf(n.label));
+      else if (n.label) e.setAttribute('aria-label', textOf(n.label));
+      if (n.off) e.disabled = true;
+      e.title = `action: ${n.a}${n.x ? ' (' + n.x + ')' : ''}`;
+      return e;
+    }
+    case 'switch': {
+      // A switch draws its own label, the toggle at the end.
+      const row = el('div', 'switchrow' + (n.off ? ' off' : '')), e = el('div', 'switch' + (n.on ? ' on' : ''));
+      e.title = 'action: ' + n.a + (n.off ? ' (off)' : '');
+      row.append(n.label ? node(n.label, ctx) : el('div'), e);
+      return row;
+    }
+    case 'menu': {
+      const e = el('button', 'b chip'); e.append(textOf(n.label), ' ⌄');
+      e.title = n.items.map(i => textOf(i.label)).join(' / ');
+      return e;
+    }
+    case 'divider': return el('hr');
+    case 'spacer': return el('div', 'grow');
+    case 'slot': {
+      const bits = [n.label && textOf(n.label), n.state, n.x, n.n != null && 'n=' + n.n].filter(Boolean);
+      return el('div', 'slot', `native: ${n.slot}${bits.length ? ' · ' + bits.join(' · ') : ''}`);
+    }
+    case 'avatar': {
+      const e = el('div', `avatar s-${n.s}${n.dot ? ' dot' : ''}`, n.url ? '' : n.ini);
+      e.style.background = n.url ? '#556' : HUES[n.hue % HUES.length];
+      e.title = n.url ? 'picture: ' + n.url : 'no picture';
+      return e;
+    }
+    case 'choice': {
+      // The label is the accessibility name only: the core draws the title as its own text.
+      const e = el('div', 'col'); e.style.gap = '6px';
+      if (n.label) e.setAttribute('aria-label', textOf(n.label));
+      const seg = el('div', 'choice');
+      n.items.forEach(i => { const s = el('span', i.on ? 'on' : '', textOf(i.label)); s.title = `action: ${n.a} (${i.x})`; seg.append(s); });
+      e.append(seg);
+      return e;
+    }
+    default: return el('div', 'err', `unknown node ${n.t}`);
+  }
+}
+
+function render() {
+  const out = document.getElementById('out');
+  out.textContent = '';
+  toMeasure.length = 0;
+  const only = document.getElementById('filter').value;
+  for (const c of vectors) {
+    if (only && c.name !== only) continue;
+    const ctx = { tap: () => {} };
+    if (c.screens) {
+      // A radio case: every visible part, each drawn as its own surface.
+      const box = el('section', 'case');
+      box.append(el('h2', '', `${c.name} · ${c.steps.length} steps · wake ${c.wake}`));
+      for (const [part, s] of Object.entries(c.screens)) {
+        if (!s) continue;
+        const sheet = el('div', 'sheet');
+        box.append(el('div', 'part', part), sheet);
+        if (s.lead) sheet.append(node(s.lead, ctx));
+        s.peek.forEach(n => sheet.append(node(n, ctx)));
+        if (s.body.length) { sheet.append(el('div', 'peekline')); s.body.forEach(n => sheet.append(node(n, ctx))); }
+        s.foot.forEach(n => sheet.append(node(n, ctx)));
+      }
+      box.append(el('div', 'part', 'commands: ' + c.commands.map(x => x.c).join(', ')));
+      out.append(box);
+      continue;
+    }
+    const box = el('section', 'case'), sheet = el('div', 'sheet');
+    box.append(el('h2', '', c.name + (c.taps.length ? ` · taps: ${c.taps.join(', ')}` : '')), sheet);
+    const s = c.screen;
+    if (s.lead) sheet.append(node(s.lead, ctx));
+    s.peek.forEach(n => sheet.append(node(n, ctx)));
+    sheet.append(el('div', 'peekline'));
+    s.body.forEach(n => sheet.append(node(n, ctx)));
+    s.foot.forEach(n => sheet.append(node(n, ctx)));
+    out.append(box);
+  }
+  requestAnimationFrame(() => toMeasure.forEach(f => f()));
+  const missing = [...out.querySelectorAll('.err')].length + (out.textContent.match(/⟦/g) || []).length;
+  document.getElementById('status').textContent = missing ? `${missing} missing icon/key` : '';
+}
+
+(async () => {
+  const [cat, vec, radio] = await Promise.all([
+    fetch('../../Shared/i18n/catalog.json').then(r => r.json()),
+    fetch('../../Tests/cockpit-ui-vectors.json').then(r => r.json()),
+    fetch('../../Tests/radio-ui-vectors.json').then(r => r.json()),
+  ]);
+  catalog = cat.strings;
+  const sets = { cockpit: vec.cases, radio: radio.cases };
+  const ls = document.getElementById('locale');
+  ['en', ...cat.locales].forEach(l => ls.append(new Option(l, l)));
+  const f = document.getElementById('filter'), set = document.getElementById('set');
+  const pick = () => {
+    vectors = sets[set.value];
+    f.length = 1;
+    vectors.forEach(c => f.append(new Option(c.name, c.name)));
+  };
+  set.onchange = () => { pick(); render(); };
+  pick();
+  ls.onchange = () => { locale = ls.value; document.documentElement.dir = ['ar', 'he'].includes(locale) ? 'rtl' : 'ltr'; render(); };
+  f.onchange = render;
+  document.getElementById('big').onchange = e => { document.documentElement.style.setProperty('--scale', e.target.checked ? 1.9 : 1); render(); };
+  render();
+})();
+</script>
+</body>
+</html>

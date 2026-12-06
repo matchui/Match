@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Match UI Studio · Live Web Renderer</title>
+  <link id="theme-css" rel="stylesheet" href="/theme.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span id="live-dot" class="brand-dot" title="Live reload connected"></span>
+      <span>Match UI Studio</span>
+    </div>
+
+    <div class="ctrl-group">
+      <select id="screen" title="Screen"></select>
+      <select id="case" title="Fixture case"></select>
+    </div>
+
+    <div class="sep"></div>
+
+    <div class="ctrl-group">
+      <select id="platform" title="Target platform style">
+        <option value="ios">iOS style</option>
+        <option value="android">Android style</option>
+      </select>
+      <select id="theme" title="Palette">
+        <option value="light">Light page</option>
+        <option value="dark">Dark page</option>
+        <option value="cockpit">Cockpit dark</option>
+      </select>
+      <select id="width" title="Viewport width">
+        <option value="390">390 px</option>
+        <option value="320">320 px</option>
+        <option value="430">430 px</option>
+        <option value="700">700 px</option>
+      </select>
+      <select id="locale" title="Locale"></select>
+      <label class="pill-toggle" title="Simulate largest accessibility text">
+        <input type="checkbox" id="big"> Big text
+      </label>
+      <label class="pill-toggle" title="Draw native DevSlot boxes for 1:1 parity comparison">
+        <input type="checkbox" id="parity-slots"> Parity slots
+      </label>
+    </div>
+
+    <div class="sep"></div>
+
+    <div class="ctrl-group">
+      <label class="pill-toggle" title="Also render real SwiftUI PNG side-by-side">
+        <input type="checkbox" id="lane-ios"> iOS
+      </label>
+      <label class="pill-toggle" title="Also render real Compose PNG side-by-side">
+        <input type="checkbox" id="lane-android"> Android
+      </label>
+      <button id="reset" type="button" title="Reset taps to fixture state">Reset</button>
+      <button id="toggle-inspector" type="button" class="active">Inspector</button>
+    </div>
+
+    <div class="status-bar">
+      <span id="status">starting…</span>
+    </div>
+  </header>
+
+  <div id="workspace" class="workspace">
+    <main class="stage">
+      <pre id="err" class="stage-error"></pre>
+      <div class="lanes-wrap">
+        <div class="lane-col">
+          <div class="lane-head">
+            <span>Web · Live Interactive Match Renderer</span>
+            <span id="lane-web-meta" class="lane-badge">390px · light · en</span>
+          </div>
+          <div id="device-frame" class="device-frame" style="width: 410px">
+            <div id="match-root" class="device-screen match-root" data-theme="light">
+              <div class="device-statusbar">
+                <span>9:41</span>
+                <span class="device-notch"></span>
+                <span class="device-status-icons">5G · 92%</span>
+              </div>
+              <div id="web-viewport" class="device-viewport"></div>
+              <div id="web-foot" class="device-foot"></div>
+            </div>
+          </div>
+        </div>
+        <div id="native-lanes" class="lanes-wrap" style="width:auto"></div>
+      </div>
+    </main>
+
+    <aside class="inspector">
+      <div class="inspector-tabs">
+        <button type="button" class="active" data-tab="facts">Facts</button>
+        <button type="button" data-tab="taps">Taps</button>
+        <button type="button" data-tab="cmds">Cmds <span id="cmd-count" class="count">0</span></button>
+        <button type="button" data-tab="tree">Tree</button>
+      </div>
+
+      <section id="pane-facts" class="inspector-pane active">
+        <h4>Facts JSON</h4>
+        <textarea id="facts" spellcheck="false"></textarea>
+        <div class="btn-row">
+          <button id="apply" type="button" class="act primary">Apply facts</button>
+          <button id="save" type="button" class="act">Save to fixture</button>
+        </div>
+      </section>
+
+      <section id="pane-taps" class="inspector-pane">
+        <h4>Available taps on screen</h4>
+        <div id="taps" class="tap-chips"></div>
+        <h4>Tap history</h4>
+        <pre id="tap-history" class="tree-json"></pre>
+        <div class="btn-row">
+          <button id="undo-tap" type="button" class="act">Undo last tap</button>
+        </div>
+      </section>
+
+      <section id="pane-cmds" class="inspector-pane">
+        <h4>Emitted commands (newest first)</h4>
+        <div id="cmds" class="cmd-list"></div>
+      </section>
+
+      <section id="pane-tree" class="inspector-pane">
+        <div class="btn-row" style="justify-content:space-between;align-items:center">
+          <h4 style="margin:0">Wire Screen JSON</h4>
+          <button id="copy-tree" type="button" class="act">Copy JSON</button>
+        </div>
+        <pre id="tree-json" class="tree-json"></pre>
+      </section>
+    </aside>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

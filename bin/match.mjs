@@ -1,0 +1,45 @@
+#!/usr/bin/env node
+// Unified Match CLI.
+//
+//   match jsx [--check|--rebaseline|--types]     Compile Match JSX screens
+//   match codegen [check|list|emit ...]          Generate Swift/Kotlin types from schema
+//   match regen [--stage]                        Regenerate schema + platform types
+//   match dev <fast|verify|web|shot|dump|...>    Fast render loop & studio
+//   match dump <ids|--all> [--check|--write]     Dump/verify JSX golden vectors
+
+import { spawnSync } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const [cmd, ...rest] = process.argv.slice(2);
+
+const routes = {
+  jsx: path.join(root, 'packages/jsx/build.mjs'),
+  build: path.join(root, 'packages/jsx/build.mjs'),
+  codegen: path.join(root, 'packages/codegen/build.mjs'),
+  schema: path.join(root, 'packages/codegen/build.mjs'),
+  regen: path.join(root, 'packages/codegen/regen.mjs'),
+  dev: path.join(root, 'packages/dev/match-dev.mjs'),
+  dump: path.join(root, 'packages/dev/jsx-dump.mjs'),
+};
+
+if (!cmd || cmd === '-h' || cmd === '--help' || !routes[cmd]) {
+  console.log(`match <command> [args...]
+
+Commands:
+  jsx, build   Compile Match JSX screens into OTA bundles (packages/jsx/build.mjs)
+  codegen      Emit Swift/Kotlin schema types (packages/codegen/build.mjs)
+  regen        Regenerate schema from Rust core + platform types (packages/codegen/regen.mjs)
+  dev          Fast render loop, studio, parity diff (packages/dev/match-dev.mjs)
+  dump         Dump or check JSX golden vectors (packages/dev/jsx-dump.mjs)
+`);
+  process.exit(cmd && cmd !== '-h' && cmd !== '--help' ? 1 : 0);
+}
+
+const r = spawnSync(process.execPath, [routes[cmd], ...rest], {
+  stdio: 'inherit',
+  cwd: process.cwd(),
+  env: process.env,
+});
+process.exit(r.status ?? 1);

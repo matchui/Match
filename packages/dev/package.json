@@ -1,0 +1,9 @@
+{
+  "name": "@matchui/dev",
+  "version": "0.1.0",
+  "type": "module",
+  "bin": {
+    "match-dev": "./match-dev.mjs",
+    "match-jsx-dump": "./jsx-dump.mjs"
+  }
+}
