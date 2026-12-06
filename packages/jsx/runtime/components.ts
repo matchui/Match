@@ -327,6 +327,7 @@ export const Menu = 'menu' as unknown as Primitive<{
   id?: string;
   label: TextProp;
   icon?: string;
+  compact?: boolean;
   items?: Child;
   children?: Child;
 }>;

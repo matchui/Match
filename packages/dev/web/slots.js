@@ -272,6 +272,9 @@ function sized(el, slot) {
     el.style.minWidth = w + 'px'
     el.style.maxWidth = w + 'px'
     el.style.flex = '0 0 auto'
+  } else if (box.length) {
+    el.style.width = '100%'
+    el.style.minWidth = '0'
   }
   if (h > 0) {
     el.style.height = h + 'px'

@@ -141,6 +141,8 @@ const HARNESS_HTML = `<!doctype html>
             clientW: Math.round(el.clientWidth),
           })
         } else if ((r.right > rootRight || r.left < rootLeft) && !el.closest('.m-hscroll')) {
+          const scrollable = el.parentElement?.closest('.m-tabs, .m-hscroll')
+          if (scrollable && ['auto', 'scroll'].includes(getComputedStyle(scrollable).overflowX)) continue
           overflows.push({
             cls: el.className,
             src: el.closest('[data-match-src]')?.dataset.matchSrc || null,

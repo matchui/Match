@@ -1176,6 +1176,7 @@ body {
   cursor: pointer;
 }
 .m-menu-trigger .m-icon { width: 14px; height: 14px; color: currentColor; }
+.m-menu-trigger.m-menu-compact { padding-inline: 9px; gap: 0; }
 .match-root[data-platform="android"] .m-menu-trigger {
   background: var(--m-raised);
   color: var(--m-ink);
@@ -1217,7 +1218,7 @@ body {
 }
 .m-menu-item:disabled { opacity: 0.4; cursor: not-allowed; }
 
-/* Avatar (s=36, m=44, l=56 on both iOS & Android) */
+/* Avatar (xs=20, s=32, m=44, l=56 on both iOS & Android) */
 .m-avatar {
   border-radius: 50%;
   flex: none;
@@ -1230,7 +1231,8 @@ body {
   background-position: center;
   user-select: none;
 }
-.m-avatar-s { width: 36px; height: 36px; font-size: 13.5px; }
+.m-avatar-xs { width: 20px; height: 20px; font-size: 7.5px; }
+.m-avatar-s { width: 32px; height: 32px; font-size: 12px; }
 .m-avatar-m { width: 44px; height: 44px; font-size: 16.5px; }
 .m-avatar-l { width: 56px; height: 56px; font-size: 21px; }
 .m-avatar.m-unheard::after {

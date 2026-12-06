@@ -423,8 +423,13 @@ export function renderMatchScreen(
         const trigger = el('button', 'm-menu-trigger')
         trigger.type = 'button'
         if (n.i) trigger.append(createIcon(n.i))
-        trigger.append(el('span', '', fmt.textOf(n.label)))
-        if (isAndroid) trigger.append(createIcon('chevron-down'))
+        if (n.compact) {
+          trigger.classList.add('m-menu-compact')
+          trigger.setAttribute('aria-label', fmt.textOf(n.label))
+        } else {
+          trigger.append(el('span', '', fmt.textOf(n.label)))
+        }
+        if (isAndroid && !n.compact) trigger.append(createIcon('chevron-down'))
         const pop = el('div', 'm-menu-pop')
         for (const item of n.items || []) {
           const it = el('button', 'm-menu-item')

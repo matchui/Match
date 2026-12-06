@@ -695,6 +695,7 @@ function renderIntrinsic(
     case 'menu': {
       base.label = renderTextProp(props.label, 'button');
       if (props.icon) base.i = props.icon;
+      if (props.compact) base.compact = true;
       const items: MatchNodeWire[] = [];
       if (props.items) flattenChildren(props.items, ctx, items);
       if (props.children) flattenChildren(props.children, ctx, items);
