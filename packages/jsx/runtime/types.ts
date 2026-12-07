@@ -98,6 +98,30 @@ export type TextWeight =
   | 'heavy'
   | 'black';
 
+
+export type MatchVecPaint = 'c' | string | number;
+export type MatchVecGradient =
+  | { k: 'l'; x1: number; y1: number; x2: number; y2: number; st: Array<[number, string]>; m?: number[] }
+  | { k: 'r'; cx: number; cy: number; r: number; fx?: number; fy?: number; st: Array<[number, string]>; m?: number[] };
+export interface MatchVecPath {
+  d: string;
+  f?: MatchVecPaint;
+  s?: MatchVecPaint;
+  sw?: number;
+  lc?: 'r' | 's';
+  lj?: 'r' | 'b';
+  ml?: number;
+  da?: number[];
+  fr?: 'e';
+  o?: number;
+}
+export interface MatchVector {
+  id: string;
+  vb: number[];
+  p: MatchVecPath[];
+  g?: MatchVecGradient[];
+}
+
 export interface MatchTextWire extends MatchNodeWire {
   t: 'text';
   k?: string;
@@ -157,6 +181,7 @@ export interface MatchScreenWire {
   peek: MatchNodeWire[];
   body: MatchNodeWire[];
   foot: MatchNodeWire[];
+  vecs?: Record<string, Omit<MatchVector, 'id'>>;
   dialog?: MatchDialogWire;
   sheet?: MatchSheetWire;
   bg?: string;

@@ -5,10 +5,12 @@ import SwiftUI
 public struct MatchRenderContext {
     public let onTap: (String, String) -> Void
     public let slot: (MatchSlot) -> AnyView
+    public let vectors: [String: MatchVector]
 
-    public init(onTap: @escaping (String, String) -> Void, slot: @escaping (MatchSlot) -> AnyView = { _ in AnyView(EmptyView()) }) {
+    public init(onTap: @escaping (String, String) -> Void, slot: @escaping (MatchSlot) -> AnyView = { _ in AnyView(EmptyView()) }, vectors: [String: MatchVector] = [:]) {
         self.onTap = onTap
         self.slot = slot
+        self.vectors = vectors
     }
 
     public func tap(_ t: MatchTap) { onTap(t.action, t.arg) }
@@ -416,7 +418,13 @@ private struct ImageNodeView: View {
 
     var body: some View {
         let view = Group {
-            if let sym = image.sfSymbol ?? MatchStyle.sfSymbol(image.icon) {
+            if let vec = image.vec, let vector = ctx.vectors[vec] {
+                MatchVectorDrawing(vector: vector, currentColor: MatchStyle.color(image.color) ?? .white)
+                    .frame(width: (image.w ?? image.size).map { CGFloat($0) }, height: (image.h ?? image.size).map { CGFloat($0) })
+                    .clipShape(RoundedRectangle(cornerRadius: CGFloat(image.radius ?? 0), style: .continuous))
+                    .rotationEffect(.degrees(image.rot ?? 0))
+                    .blur(radius: CGFloat(image.blur ?? 0))
+            } else if let sym = image.sfSymbol ?? MatchStyle.sfSymbol(image.icon) {
                 Image(systemName: sym)
                     .font(.system(size: CGFloat(image.size ?? 18), weight: image.weight == nil ? .semibold : MatchStyle.fontWeight(image.weight)))
                     .foregroundStyle(MatchStyle.color(image.color) ?? .white)

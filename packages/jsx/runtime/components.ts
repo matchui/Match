@@ -19,6 +19,7 @@ import type {
   MenuStyle,
   MatchNumWire,
   MatchTextWire,
+  MatchVector,
   RowFit,
   StatStyle,
   Surface,
@@ -256,6 +257,7 @@ export const Image = 'image' as unknown as Primitive<{
   url?: string;
   icon?: string;
   symbol?: string;
+  svg?: MatchVector;
   initials?: string;
   hue?: number;
   fit?: ImageFit;

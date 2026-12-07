@@ -22,6 +22,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { loadMatchConfig } from '../config/index.mjs';
+import { svgPlugin } from './svg.mjs';
 
 const cfg = loadMatchConfig();
 const ROOT = cfg.appRoot;
@@ -257,7 +258,7 @@ async function buildScreen(screenId, catalog, baseline) {
     charset: 'utf8',
     jsx: 'automatic',
     jsxImportSource: 'match-jsx',
-    plugins: [matchJsxResolvePlugin],
+    plugins: [matchJsxResolvePlugin, svgPlugin()],
     define: { __MATCH_STRINGS__: JSON.stringify(pack) },
     footer: {
       js: 'globalThis.__matchBundle = (__matchBundleExport && __matchBundleExport.default) ? __matchBundleExport.default : __matchBundleExport;',

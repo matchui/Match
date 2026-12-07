@@ -159,9 +159,10 @@ public struct MatchImage: Codable, Equatable, Sendable {
     public let dot: Bool?
     public let blur: Int?
     public let weight: String?
+    public let vec: String?
 
     enum CodingKeys: String, CodingKey {
-        case url, icon = "i", sfSymbol = "sf", initials = "ini", hue, fit, ratio = "rat", w, h, size = "sz", radius = "r", rot, color, ring, dot, blur, weight = "wt"
+        case url, icon = "i", sfSymbol = "sf", initials = "ini", hue, fit, ratio = "rat", w, h, size = "sz", radius = "r", rot, color, ring, dot, blur, weight = "wt", vec
     }
 }
 
@@ -281,9 +282,59 @@ public struct MatchScreen: Codable, Equatable, Sendable {
     public let peek: [MatchNode]
     public let body: [MatchNode]
     public let foot: [MatchNode]
+    public let vecs: [String: MatchVector]?
     public let dialog: MatchDialog?
     public let sheet: MatchSheet?
     public let bg: String?
     public let footFloat: Bool?
     public let anim: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case v, lead, peek, body, foot, vecs, dialog, sheet, bg, footFloat, anim
+    }
+
+    private struct DynamicKey: CodingKey {
+        var stringValue: String
+        var intValue: Int? { nil }
+        init?(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { return nil }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        v = try c.decode(Int.self, forKey: .v)
+        lead = try c.decodeIfPresent(MatchNode.self, forKey: .lead)
+        peek = try c.decodeIfPresent([MatchNode].self, forKey: .peek) ?? []
+        body = try c.decodeIfPresent([MatchNode].self, forKey: .body) ?? []
+        foot = try c.decodeIfPresent([MatchNode].self, forKey: .foot) ?? []
+        var decoded: [String: MatchVector] = [:]
+        if let nested = try? c.nestedContainer(keyedBy: DynamicKey.self, forKey: .vecs) {
+            for key in nested.allKeys {
+                if let vector = try? nested.decode(MatchVector.self, forKey: key) {
+                    decoded[key.stringValue] = vector
+                }
+            }
+        }
+        vecs = decoded.isEmpty ? nil : decoded
+        dialog = try c.decodeIfPresent(MatchDialog.self, forKey: .dialog)
+        sheet = try c.decodeIfPresent(MatchSheet.self, forKey: .sheet)
+        bg = try c.decodeIfPresent(String.self, forKey: .bg)
+        footFloat = try c.decodeIfPresent(Bool.self, forKey: .footFloat)
+        anim = try c.decodeIfPresent(Bool.self, forKey: .anim)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(v, forKey: .v)
+        try c.encodeIfPresent(lead, forKey: .lead)
+        try c.encode(peek, forKey: .peek)
+        try c.encode(body, forKey: .body)
+        try c.encode(foot, forKey: .foot)
+        try c.encodeIfPresent(vecs, forKey: .vecs)
+        try c.encodeIfPresent(dialog, forKey: .dialog)
+        try c.encodeIfPresent(sheet, forKey: .sheet)
+        try c.encodeIfPresent(bg, forKey: .bg)
+        try c.encodeIfPresent(footFloat, forKey: .footFloat)
+        try c.encodeIfPresent(anim, forKey: .anim)
+    }
 }

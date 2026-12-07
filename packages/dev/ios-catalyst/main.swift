@@ -40,7 +40,8 @@ struct CatalystScreenView: View {
     var body: some View {
         let ctx = MatchRenderContext(
             onTap: { _, _ in },
-            slot: { s in AnyView(CatalystSlotPlaceholder(slot: s)) }
+            slot: { s in AnyView(CatalystSlotPlaceholder(slot: s)) },
+            vectors: screen.vecs ?? [:]
         )
         let bodyNodes = screen.body
         let footNodes = screen.foot

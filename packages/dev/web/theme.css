@@ -1839,6 +1839,25 @@ body {
   margin-inline-end: 4px;
 }
 
+/* A screen's sheet (screen.sheet): an iOS page sheet. */
+.m-sheet-scrim { margin-top: 16px; display: flex; align-items: flex-end; }
+.m-sheet-scrim.m-sheet-overlay { position: absolute; inset: 0; margin: 0; z-index: 40; background: rgba(0, 0, 0, 0.45); }
+.m-sheet {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--m-raised);
+  color: var(--m-ink);
+  border-radius: 38px 38px 0 0;
+  padding: 10px 0 24px;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+.m-sheet-overlay .m-sheet { height: calc(100% - 58px); }
+.m-sheet-title { font-weight: 600; font-size: 17px; text-align: center; padding: 8px 16px; }
+.m-sheet-body { flex: 1; }
+.m-sheet-foot { padding: 0 16px; }
+
 /* A screen's dialog (screen.dialog), drawn as the platform alert after the content. */
 .m-dialog-scrim {
   margin-top: 16px;

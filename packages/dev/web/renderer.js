@@ -293,6 +293,98 @@ function renderChartSvg(n) {
   return wrap
 }
 
+
+let vecRenderSerial = 0
+const VEC_D_RE = /^[MLCZ0-9 .,eE+-]*$/
+const VEC_COLOR_RE = /^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/
+const finiteNum = (x) => Number.isFinite(Number(x))
+
+function vecPaint(paint, gradients, defs, uid, current) {
+  if (paint === undefined || paint === null) return null
+  if (paint === 'c') return current
+  if (typeof paint === 'string' && VEC_COLOR_RE.test(paint)) return paint
+  if (Number.isInteger(paint) && paint >= 0 && paint < gradients.length) {
+    const g = gradients[paint]
+    if (!g || (g.k !== 'l' && g.k !== 'r') || !Array.isArray(g.st) || !g.st.length || g.st.length > 32) return null
+    const id = `${uid}g${paint}`
+    const ge = document.createElementNS('http://www.w3.org/2000/svg', g.k === 'l' ? 'linearGradient' : 'radialGradient')
+    ge.setAttribute('id', id)
+    ge.setAttribute('gradientUnits', 'userSpaceOnUse')
+    const attrs = g.k === 'l' ? ['x1', 'y1', 'x2', 'y2'] : ['cx', 'cy', 'r', 'fx', 'fy']
+    for (const a of attrs) if (g[a] !== undefined) {
+      if (!finiteNum(g[a])) return null
+      ge.setAttribute(a, String(Number(g[a])))
+    }
+    if (g.m && Array.isArray(g.m) && g.m.length === 6 && g.m.every(finiteNum)) ge.setAttribute('gradientTransform', `matrix(${g.m.map(Number).join(' ')})`)
+    for (const stop of g.st) {
+      if (!Array.isArray(stop) || stop.length !== 2 || !finiteNum(stop[0]) || typeof stop[1] !== 'string' || !VEC_COLOR_RE.test(stop[1])) return null
+      const se = document.createElementNS('http://www.w3.org/2000/svg', 'stop')
+      se.setAttribute('offset', String(Math.max(0, Math.min(1, Number(stop[0])))))
+      se.setAttribute('stop-color', stop[1])
+      ge.appendChild(se)
+    }
+    defs.appendChild(ge)
+    return `url(#${id})`
+  }
+  return null
+}
+
+function renderVectorImage(n, vector, ctx) {
+  if (!vector || !Array.isArray(vector.vb) || vector.vb.length !== 4 || !vector.vb.every(finiteNum) || !Array.isArray(vector.p) || vector.p.length > 2000) return null
+  if (vector.g && (!Array.isArray(vector.g) || vector.g.length > 64)) return null
+  let chars = 0
+  let coords = 0
+  for (const p of vector.p) {
+    if (!p || typeof p.d !== 'string' || !VEC_D_RE.test(p.d)) return null
+    chars += p.d.length
+    coords += (p.d.match(/[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?/g) || []).length / 2
+  }
+  if (chars > 400000 || coords > 40000) return null
+
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  const vb = vector.vb.map(Number)
+  if (!(vb[2] > 0) || !(vb[3] > 0)) return null
+  svg.setAttribute('viewBox', vb.join(' '))
+  svg.setAttribute('preserveAspectRatio', 'xMidYMid meet')
+  svg.setAttribute('width', String(Number(n.w ?? n.sz ?? vb[2])))
+  svg.setAttribute('height', String(Number(n.h ?? n.sz ?? vb[3])))
+  svg.setAttribute('fill', 'none')
+  const uid = `mv${(++vecRenderSerial).toString(36)}`
+  const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs')
+  const gradients = vector.g || []
+  const current = 'currentColor'
+  for (const p of vector.p) {
+    const pe = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+    pe.setAttribute('d', p.d)
+    const fill = vecPaint(p.f, gradients, defs, uid, current)
+    const stroke = vecPaint(p.s, gradients, defs, uid, current)
+    pe.setAttribute('fill', fill || 'none')
+    if (p.fr === 'e') pe.setAttribute('fill-rule', 'evenodd')
+    if (stroke) {
+      pe.setAttribute('stroke', stroke)
+      if (finiteNum(p.sw)) pe.setAttribute('stroke-width', String(Number(p.sw)))
+      if (p.lc === 'r') pe.setAttribute('stroke-linecap', 'round')
+      else if (p.lc === 's') pe.setAttribute('stroke-linecap', 'square')
+      if (p.lj === 'r') pe.setAttribute('stroke-linejoin', 'round')
+      else if (p.lj === 'b') pe.setAttribute('stroke-linejoin', 'bevel')
+      if (finiteNum(p.ml)) pe.setAttribute('stroke-miterlimit', String(Number(p.ml)))
+      if (Array.isArray(p.da) && p.da.length && p.da.every(finiteNum)) pe.setAttribute('stroke-dasharray', p.da.map(Number).join(' '))
+    }
+    if (finiteNum(p.o) && Number(p.o) < 1) pe.setAttribute('opacity', String(Math.max(0, Math.min(1, Number(p.o)))))
+    svg.appendChild(pe)
+  }
+  if (defs.childNodes.length) svg.insertBefore(defs, svg.firstChild)
+
+  const wrap = el('div', 'm-vector')
+  wrap.style.cssText = `display:inline-block;width:${Number(n.w ?? n.sz ?? vb[2])}px;height:${Number(n.h ?? n.sz ?? vb[3])}px;color:${n.color || '#fff'};flex:0 0 auto;line-height:0`
+  if (n.r !== undefined) { wrap.style.borderRadius = n.r >= 999 ? '9999px' : n.r + 'px'; wrap.style.overflow = 'hidden' }
+  if (n.rot) wrap.style.transform = `rotate(${Number(n.rot) || 0}deg)`
+  if (n.blur) wrap.style.filter = `blur(${Number(n.blur) || 0}px)`
+  if (n.a) { wrap.style.cursor = 'pointer'; wrap.onclick = () => ctx.onTap(n.a, n.x || '') }
+  wrap.appendChild(svg)
+  return wrap
+}
+
 let glassSvgInjected = false
 /** Physically-based Snell's-law convex-bevel SDF displacement + RGB chromatic aberration filter
  *  (inspired by ybouane/liquidglass), baked once to a data URI so all canvas artboards share it at 60fps. */
@@ -611,6 +703,11 @@ export function renderMatchScreen(
       }
 
       case 'image': {
+        if (n.vec) {
+          const out = renderVectorImage(n, screen.vecs?.[n.vec], ctx)
+          if (out) return out
+          return el('span', 'm-vector-empty')
+        }
         if (n.url) {
           const img = el('img', 'm-img')
           img.src = n.url
@@ -656,7 +753,7 @@ export function renderMatchScreen(
             const k = renderNode(child)
             if (k.nodeType === 1) {
               k.style.flexShrink = '0'
-              k.style.whiteSpace = 'nowrap'
+              if (child.w === undefined) k.style.whiteSpace = 'nowrap'
               if (k.classList.contains('m-btn') && child.fill !== true && child.w === undefined) k.style.width = 'auto'
             }
             e.append(k)
@@ -746,19 +843,29 @@ export function renderMatchScreen(
     root.append(scrim)
   }
 
+  const overlayHost = container?.closest?.('.mc-phone-screen')
+  if (overlayHost) for (const x of overlayHost.querySelectorAll(':scope > .m-sheet-scrim')) x.remove()
   if (screen.sheet) {
+    // Drawn as an iOS page sheet over the phone when a frame exists, else after the content.
     const sh = screen.sheet
-    const scrim = el('div', 'm-dialog-scrim')
-    const box = el('div', `m-dialog m-dialog-${isAndroid ? 'android' : 'ios'}`)
+    const scrim = el('div', overlayHost ? 'm-sheet-scrim m-sheet-overlay' : 'm-sheet-scrim')
+    const box = el('div', 'm-sheet')
     box.setAttribute('role', 'dialog')
-    if (sh.title) box.append(el('div', 'm-dialog-title', fmt.textOf(sh.title)))
-    const bodyCol = el('div', 'm-col')
+    if (sh.bg) applyBgSpec(box, sh.bg)
+    if (sh.title) box.append(el('div', 'm-sheet-title', fmt.textOf(sh.title)))
+    const bodyCol = el('div', 'm-col m-sheet-body')
     bodyCol.style.gap = '10px'
     for (const n of sh.body || []) bodyCol.append(renderNode(n))
     box.append(bodyCol)
-    scrim.onclick = (ev) => { if (ev.target === scrim) ctx.onTap(sh.dismiss, '') }
+    if (sh.foot && sh.foot.length) {
+      const f = el('div', 'm-foot-inline m-sheet-foot')
+      for (const n of sh.foot) f.append(renderNode(n))
+      box.append(f)
+    }
+    scrim.onclick = (ev) => { if (ev.target === scrim && sh.dismiss) ctx.onTap(sh.dismiss, '') }
     scrim.append(box)
-    root.append(scrim)
+    if (overlayHost) overlayHost.append(scrim)
+    else root.append(scrim)
   }
 
   container.append(root)

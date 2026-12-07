@@ -17,6 +17,7 @@ import type {
   MatchSessionAPI,
   MatchSheetWire,
   MatchTextWire,
+  MatchVector,
   TextArgWire,
   TextStyle,
   Tone,
@@ -162,6 +163,7 @@ interface RenderContext {
   fnIds: WeakMap<object, number>;
   nextFnId: number;
   tapHandlers: Map<string, (arg: string) => void>;
+  vectors: Map<string, MatchVector>;
   commands: MatchCommandWire[];
   dirty: boolean;
 }
@@ -396,6 +398,29 @@ function flattenChildren(children: Child, ctx: RenderContext, out: MatchNodeWire
   }
   const node = withScope(ctx, vnode.scopePath, () => renderIntrinsic(vnode.type as string, vnode.props, ctx, vnode.key));
   if (node) out.push(node);
+}
+
+
+function validateVector(svg: any): MatchVector {
+  if (!svg || typeof svg !== 'object' || typeof svg.id !== 'string' || !Array.isArray(svg.vb) || svg.vb.length !== 4 || !svg.vb.every((n: any) => Number.isFinite(n)) || !Array.isArray(svg.p)) {
+    throw new Error('Image svg must be a compiled MatchVector ({ id, vb, p }) — import the .svg file rather than passing its path');
+  }
+  return svg as MatchVector;
+}
+
+function vectorFrame(svg: MatchVector, props: Record<string, any>): [number, number] {
+  const vbw = Math.max(Number(svg.vb[2]) || 1, 1e-6);
+  const vbh = Math.max(Number(svg.vb[3]) || 1, 1e-6);
+  const w = props.w !== undefined ? Number(props.w) : undefined;
+  const h = props.h !== undefined ? Number(props.h) : undefined;
+  if (w !== undefined && h !== undefined) return [w, h];
+  if (props.size !== undefined) {
+    const size = Number(props.size);
+    return vbw >= vbh ? [size, size * vbh / vbw] : [size * vbw / vbh, size];
+  }
+  if (w !== undefined) return [w, w * vbh / vbw];
+  if (h !== undefined) return [h * vbw / vbh, h];
+  return [vbw, vbh];
 }
 
 function renderTextProp(val: string | MatchTextWire | undefined, defaultStyle: TextStyle): MatchTextWire | undefined {
@@ -961,13 +986,26 @@ function renderIntrinsic(
       if (props.src || props.url) base.url = String(props.src ?? props.url);
       if (props.icon) base.i = props.icon;
       if (props.symbol) base.sf = props.symbol;
+      let vector: MatchVector | undefined;
+      if (props.svg !== undefined) {
+        vector = validateVector(props.svg);
+        ctx.vectors.set(vector.id, vector);
+        base.vec = vector.id;
+      }
       if (props.initials !== undefined) base.ini = props.initials;
       if (props.hue !== undefined) base.hue = props.hue;
       if (props.fit) base.fit = props.fit;
       if (props.ratio !== undefined) base.rat = props.ratio;
-      if (props.w !== undefined) base.w = props.w;
-      if (props.h !== undefined) base.h = props.h;
-      if (props.size !== undefined) base.sz = props.size;
+      if (vector) {
+        const [vw, vh] = vectorFrame(vector, props);
+        base.w = Math.round(vw * 100) / 100;
+        base.h = Math.round(vh * 100) / 100;
+        if (props.size !== undefined) base.sz = props.size;
+      } else {
+        if (props.w !== undefined) base.w = props.w;
+        if (props.h !== undefined) base.h = props.h;
+        if (props.size !== undefined) base.sz = props.size;
+      }
       if (props.radius !== undefined) base.r = props.radius;
       if (props.rot !== undefined) base.rot = props.rot;
       if (props.color) base.color = props.color;
@@ -1202,6 +1240,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
         fnIds: new WeakMap(),
         nextFnId: 0,
         tapHandlers: new Map(),
+        vectors: new Map(),
         commands: [],
         dirty: true,
       };
@@ -1214,6 +1253,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
         ctx.componentCounts.clear();
         ctx.actionCounts.clear();
         ctx.tapHandlers.clear();
+        ctx.vectors.clear();
         ctx.dirty = false;
         activeCtx = ctx;
         try {
@@ -1255,6 +1295,14 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
             flattenChildren(out, ctx, body);
           }
           const screen: MatchScreenWire = { v: 1, lead, peek, body, foot };
+          if (ctx.vectors.size) {
+            const vecs: Record<string, Omit<MatchVector, 'id'>> = {};
+            for (const [id, vector] of ctx.vectors) {
+              const { id: _id, ...body } = vector;
+              vecs[id] = body;
+            }
+            screen.vecs = vecs;
+          }
           if (dialog) screen.dialog = dialog;
           if (sheet) screen.sheet = sheet;
           if (bg) screen.bg = bg;

@@ -114,8 +114,16 @@ const P = {
   'star-outline': '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
 }
 
+const SF_NAME = /^[a-z0-9]+(\.[a-z0-9]+)*$/
+
+// Any table alias, or any name shaped like an SF Symbol (`ellipsis`, `play.fill`); unknown ones fall back on load error.
+function sfNameOf(name) {
+  if (SF_SYMBOLS[name]) return SF_SYMBOLS[name]
+  return typeof name === 'string' && SF_NAME.test(name) ? name : null
+}
+
 export function hasIcon(name) {
-  return Boolean(SF_SYMBOLS[name] || (typeof name === 'string' && name.includes('.')) || Object.prototype.hasOwnProperty.call(P, name))
+  return Boolean(sfNameOf(name) || Object.prototype.hasOwnProperty.call(P, name))
 }
 
 function legacyIcon(name, pt, wrap) {
@@ -138,7 +146,7 @@ function legacyIcon(name, pt, wrap) {
 export function createIcon(name, { rot, tone, size = 18, weight = 'semibold' } = {}) {
   const wrap = document.createElement('span')
   wrap.className = 'm-icon' + (tone ? ' m-tone-' + tone : '')
-  const sfName = SF_SYMBOLS[name] || (typeof name === 'string' && name.includes('.') ? name : null)
+  const sfName = sfNameOf(name)
 
   if (sfName) {
     wrap.classList.add('m-icon-sf')

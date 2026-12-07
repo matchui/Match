@@ -72,7 +72,7 @@ public struct MatchAppHost: View {
     }
 
     public var body: some View {
-        let ctx = MatchRenderContext(onTap: model.tap, slot: slot)
+        let ctx = MatchRenderContext(onTap: model.tap, slot: slot, vectors: model.screen?.vecs ?? [:])
         ZStack(alignment: .bottom) {
             if let background {
                 background().ignoresSafeArea()
