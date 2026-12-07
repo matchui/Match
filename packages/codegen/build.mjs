@@ -70,13 +70,12 @@ const ENUM_TYPES = {
   icon: ['MatchIcon', 'MIcon'],
   textStyle: ['MatchTextStyle', 'MTextStyle'],
   buttonStyle: ['MatchButtonStyle', 'MButtonStyle'],
-  statStyle: ['MatchStatStyle', 'MStatStyle'],
-  avatarSize: ['MatchAvatarSize', 'MAvatarSize'],
   fit: ['MatchFit', 'MFit'],
   align: ['MatchAlign', 'MAlign'],
   valign: ['MatchVAlign', 'MVAlign'],
   surface: ['MatchSurface', 'MSurface'],
   inputKind: ['MatchInputKind', 'MInputKind'],
+  menuStyle: ['MatchMenuStyle', 'MMenuStyle'],
 }
 
 /** Per node: its Swift payload struct and Kind case, its Kotlin class. */
@@ -84,11 +83,7 @@ function nodeNames(t) {
   const special = {
     text: { swift: 'MatchText', kase: 'text', kotlin: 'Text', wraps: 'MText' },
     button: { swift: 'MatchButton', kase: 'button', kotlin: 'Button', wraps: 'MButton' },
-    num: { swift: 'MatchNumNode', kase: 'num', kotlin: 'Num' },
-    icon: { swift: 'MatchIconNode', kase: 'icon', kotlin: 'Icon' },
-    switch: { swift: 'MatchSwitch', kase: 'toggle', kotlin: 'Switch' },
     list: { swift: 'MatchList', kase: 'list', kotlin: 'NodeList' },
-    hscroll: { swift: 'MatchHScroll', kase: 'hscroll', kotlin: 'HScroll' },
   }
   return special[t] ?? { swift: `Match${pascal(t)}`, kase: camel(t), kotlin: pascal(t) }
 }
@@ -118,28 +113,11 @@ function swiftType(f) {
   const base = {
     int: 'Int', double: 'Double', bool: 'Bool', flag: 'Bool', string: 'String', map: '[String: String]',
     text: 'MatchText', button: 'MatchButton', num: 'MatchNum', tap: 'MatchTap',
-    '[node]': '[MatchNode]', '[int]': '[Int]', '[double]': '[Double]', '[arg]': '[MatchArg]',
-    '[button]': '[MatchButton]', '[choiceItem]': '[MatchChoiceItem]',
+    '[node]': '[MatchNode]', '[int]': '[Int]', '[double]': '[Double]', '[string]': '[String]',
+    '[text]': '[MatchText]', '[arg]': '[MatchArg]', '[button]': '[MatchButton]',
   }[t] ?? ENUM_TYPES[t]?.[0]
   if (!base) throw new Error(`no Swift type for ${t}`)
-  // A list, map or a flag has a value even when absent; anything else optional is Optional.
-  return f.optional && t !== 'flag' && t !== 'map' && !t.startsWith('[') ? `${base}?` : base
-}
-
-function swiftDecode(f, c = 'c') {
-  const key = `.${swiftKey(f.wire)}`
-  const t = f.type
-  const ty = swiftType(f).replace(/\?$/, '')
-  if (t === 'flag') return `try ${c}.decodeIfPresent(Bool.self, forKey: ${key}) ?? false`
-  if (t === 'map') return `try ${c}.decodeIfPresent([String: String].self, forKey: ${key}) ?? [:]`
-  if (t === 'tap') return `MatchTap(action: try ${c}.decode(String.self, forKey: .a), arg: try ${c}.decodeIfPresent(String.self, forKey: .x) ?? "")`
-  if (t === 'int') {
-    return f.optional
-      ? `try ${c}.decodeIfPresent(Double.self, forKey: ${key}).map { Int($0) }`
-      : `Int(try ${c}.decode(Double.self, forKey: ${key}))`
-  }
-  if (t.startsWith('[') && f.optional) return `try ${c}.decodeIfPresent(${ty}.self, forKey: ${key}) ?? []`
-  return f.optional ? `try ${c}.decodeIfPresent(${ty}.self, forKey: ${key})` : `try ${c}.decode(${ty}.self, forKey: ${key})`
+  return f.optional ? `${base}?` : base
 }
 
 const swiftKey = (wire) => (SWIFT_KEYWORDS.has(wire) ? `\`${wire}\`` : wire)
@@ -160,29 +138,41 @@ function swiftDoc(doc, indent = '') {
   return doc ? `${indent}/// ${doc}\n` : ''
 }
 
-function swiftStruct(name, t, fields, doc) {
-  const keys = new Set(['t'])
+/** Synthesized Decodable struct — zero hand-generated `init(from:)` branches. */
+function swiftStruct(name, _t, fields, doc) {
+  // Expand `tap` into flat optional `action` ("a") + `arg` ("x") so Swift synthesizes Codable directly.
+  const expanded = []
+  let hasTap = false
   for (const f of fields) {
-    if (f.type === 'tap') { keys.add('a'); keys.add('x') } else keys.add(f.wire)
+    if (f.type === 'tap') {
+      hasTap = true
+      expanded.push({ name: 'action', wire: 'a', type: 'string', optional: true })
+      expanded.push({ name: 'arg', wire: 'x', type: 'string', optional: true })
+    } else {
+      expanded.push(f)
+    }
   }
   const lines = []
   lines.push(swiftDoc(doc) + `struct ${name}: Decodable, Equatable, Sendable {`)
-  for (const f of fields) lines.push(`    let ${f.name}: ${swiftType(f)}`)
+  for (const f of expanded) {
+    const ty = swiftType(f)
+    lines.push(`    let ${swiftKey(f.name)}: ${ty}`)
+  }
+  if (hasTap) {
+    lines.push('')
+    lines.push('    var tap: MatchTap? { action.map { MatchTap(action: $0, arg: arg ?? "") } }')
+  }
   lines.push('')
-  lines.push(`    private enum Keys: String, CodingKey { case ${[...keys].map(swiftKey).join(', ')} }`)
-  lines.push('')
-  lines.push(`    init(${fields.map((f) => `${f.name}: ${swiftType(f)}`).join(', ')}) {`)
-  for (const f of fields) lines.push(`        self.${f.name} = ${f.name}`)
+  lines.push('    enum CodingKeys: String, CodingKey {')
+  for (const f of expanded) {
+    const k = swiftKey(f.name)
+    lines.push(f.name === f.wire ? `        case ${k}` : `        case ${k} = "${f.wire}"`)
+  }
   lines.push('    }')
   lines.push('')
-  lines.push('    init(from decoder: Decoder) throws {')
-  lines.push('        let c = try decoder.container(keyedBy: Keys.self)')
-  if (t) {
-    lines.push(`        if let t = try c.decodeIfPresent(String.self, forKey: .t), t != "${t}" {`)
-    lines.push(`            throw DecodingError.dataCorruptedError(forKey: .t, in: c, debugDescription: "expected a ${t}, got \\(t)")`)
-    lines.push('        }')
-  }
-  for (const f of fields) lines.push(`        ${f.name} = ${swiftDecode(f)}`)
+  const initParams = expanded.map((f) => `${swiftKey(f.name)}: ${swiftType(f)}${f.optional ? ' = nil' : ''}`).join(', ')
+  lines.push(`    init(${initParams}) {`)
+  for (const f of expanded) lines.push(`        self.${swiftKey(f.name)} = ${swiftKey(f.name)}`)
   lines.push('    }')
   lines.push('}')
   return lines.join('\n')
@@ -477,8 +467,6 @@ function renderSwift() {
   out.push('    }')
   out.push('}')
   out.push('')
-  out.push(swiftStruct('MatchChoiceItem', null, schema.choiceItem, 'One option of a `choice`; tapping it sends the choice\'s action with `x`.'))
-  out.push('')
   out.push(swiftStruct('MatchDialog', null, schema.dialog, 'A dialog over the screen (at most one): a `red` action is destructive, style `cancel` the cancel one; a dismissal without a choice taps `dismiss`.'))
   out.push('')
   out.push(swiftStruct('MatchSheet', null, schema.sheet, 'A modal sheet over the screen (at most one): rendered natively by `MatchHostView` with zero manual core wiring.'))
@@ -491,7 +479,7 @@ function renderSwift() {
     out.push('')
   }
   const common = schema.common
-  out.push('/// One node of the tree. `id`, `tone` and `tap` (`a` + `x`) may sit on any node.')
+  out.push('/// One node of the tree. `id`, `tone`, `tap` (`a` + `x`), `flex` and `src` may sit on any node.')
   out.push('struct MatchNode: Decodable, Equatable, Sendable {')
   out.push('    indirect enum Kind: Equatable, Sendable {')
   for (const n of schema.nodes) {
@@ -507,17 +495,19 @@ function renderSwift() {
   out.push('    let id: String?')
   out.push('    let tone: MatchTone?')
   out.push('    let tap: MatchTap?')
-  out.push('    let weight: Int?')
+  out.push('    let flex: Int?')
   out.push('    let src: String?')
+  out.push('')
+  out.push('    var weight: Int? { flex }')
   out.push('')
   out.push(`    private enum Keys: String, CodingKey { case t, ${common.map((f) => f.wire).join(', ')} }`)
   out.push('')
-  out.push('    init(kind: Kind, id: String? = nil, tone: MatchTone? = nil, tap: MatchTap? = nil, weight: Int? = nil, src: String? = nil) {')
+  out.push('    init(kind: Kind, id: String? = nil, tone: MatchTone? = nil, tap: MatchTap? = nil, flex: Int? = nil, src: String? = nil) {')
   out.push('        self.kind = kind')
   out.push('        self.id = id')
   out.push('        self.tone = tone')
   out.push('        self.tap = tap')
-  out.push('        self.weight = weight')
+  out.push('        self.flex = flex')
   out.push('        self.src = src')
   out.push('    }')
   out.push('')
@@ -529,7 +519,7 @@ function renderSwift() {
   out.push('        tap = try c.decodeIfPresent(String.self, forKey: .a).map {')
   out.push('            MatchTap(action: $0, arg: (try? c.decodeIfPresent(String.self, forKey: .x)) ?? "")')
   out.push('        }')
-  out.push('        weight = try c.decodeIfPresent(Double.self, forKey: .w).map { Int($0) }')
+  out.push('        flex = try c.decodeIfPresent(Double.self, forKey: .flex).map { Int($0) }')
   out.push('        src = try c.decodeIfPresent(String.self, forKey: .src)')
   out.push('        switch t {')
   for (const n of schema.nodes) {
@@ -559,6 +549,8 @@ function renderSwift() {
   out.push('    let bg: String?')
   out.push('    /// When true, `foot` floats over the scrollable body with Liquid Glass chrome.')
   out.push('    let footFloat: Bool?')
+  out.push('    /// When true, replacing this screen animates matching-id nodes to their new frames.')
+  out.push('    let anim: Bool?')
   out.push('')
   out.push(`    static let version = ${schema.version}`)
   out.push('}')
@@ -688,46 +680,26 @@ function kotlinType(f) {
   const base = {
     int: 'Int', double: 'Double', bool: 'Boolean', flag: 'Boolean', string: 'String', map: 'Map<String, String>',
     text: 'MText', button: 'MButton', num: 'MNum', tap: 'MTap',
-    '[node]': 'List<MNode>', '[int]': 'List<Int>', '[double]': 'List<Double>', '[arg]': 'List<MArg>',
-    '[button]': 'List<MButton>', '[choiceItem]': 'List<MChoiceItem>',
+    '[node]': 'List<MNode>', '[int]': 'List<Int>', '[double]': 'List<Double>', '[string]': 'List<String>',
+    '[text]': 'List<MText>', '[arg]': 'List<MArg>', '[button]': 'List<MButton>',
   }[t] ?? ENUM_TYPES[t]?.[1]
   if (!base) throw new Error(`no Kotlin type for ${t}`)
   return f.optional && t !== 'flag' && t !== 'map' && !t.startsWith('[') ? `${base}?` : base
 }
 
-function kotlinRead(f, o = 'o') {
+function kotlinDefault(f) {
   const t = f.type
-  const w = `"${f.wire}"`
-  const req = (expr) => (f.optional ? expr : `need(${expr}, ${w})`)
-  switch (t) {
-    case 'int': return req(`${o}.int(${w})`)
-    case 'double': return req(`${o}.dbl(${w})`)
-    case 'bool': return req(`${o}.boolOrNull(${w})`)
-    case 'flag': return `${o}.bool(${w})`
-    case 'string': return req(`${o}.str(${w})`)
-    case 'map': return `${o}.obj(${w})?.entries?.associate { (k, v) -> k to ((v as? JsonPrimitive)?.content ?: v.toString()) }.orEmpty()`
-    case 'text': return req(`${o}.obj(${w})?.let(::parseText)`)
-    case 'button': return req(`${o}.obj(${w})?.let(::parseButton)`)
-    case 'num': return req(`${o}[${w}]?.let(::parseNum)`)
-    case 'tap': return `MTap(need(${o}.str("a"), "a"), ${o}.str("x").orEmpty())`
-    case '[node]': return `${o}.list(${w}).map(::parseNode)`
-    case '[int]': return `${o}.list(${w}).map { (it as? JsonPrimitive)?.intOrNull ?: error("${f.wire}: expected an int") }`
-    case '[double]': return `${o}.list(${w}).map { (it as? JsonPrimitive)?.doubleOrNull ?: error("${f.wire}: expected a double") }`
-    case '[arg]': return `${o}.list(${w}).map(::parseArg)`
-    case '[button]': return `${o}.list(${w}).map { parseButton(it as JsonObject) }`
-    case '[choiceItem]': return `${o}.list(${w}).map { parseChoiceItem(it as JsonObject) }`
-    default: {
-      const ty = ENUM_TYPES[t]?.[1]
-      if (!ty) throw new Error(`no Kotlin reader for ${t}`)
-      return req(`${o}.str(${w})?.let { ${ty}.of(it) ?: error("unknown ${t} $it") }`)
-    }
-  }
+  if (t === 'flag') return ' = false'
+  if (t === 'map') return ' = emptyMap()'
+  if (t.startsWith('[')) return ' = emptyList()'
+  if (f.optional) return ' = null'
+  return ''
 }
 
 function kotlinEnum(name, values, doc) {
   const valid = values.filter(Boolean)
-  const lines = [`/** ${doc} */`, `enum class ${name}(val wire: String) {`]
-  valid.forEach((v, i) => lines.push(`    ${pascal(v)}("${v}")${i === valid.length - 1 ? ';' : ','}`))
+  const lines = [`/** ${doc} */`, '@Serializable', `enum class ${name}(val wire: String) {`]
+  valid.forEach((v, i) => lines.push(`    @SerialName("${v}") ${pascal(v)}("${v}")${i === valid.length - 1 ? ';' : ','}`))
   lines.push('')
   lines.push('    companion object {')
   lines.push(`        private val byWire = entries.associateBy { it.wire }`)
@@ -757,9 +729,29 @@ function kotlinNames(name, rows, doc, nameOf = (r) => r.name, docOf = (r) => r.d
 }
 
 function kotlinDataClass(name, fields, doc) {
-  const lines = [`/** ${doc} */`, '@Immutable', `data class ${name}(`]
-  for (const f of fields) lines.push(`    val ${f.name}: ${kotlinType(f)},`)
-  lines.push(')')
+  const expanded = []
+  let hasTap = false
+  for (const f of fields) {
+    if (f.type === 'tap') {
+      hasTap = true
+      expanded.push({ name: 'action', wire: 'a', type: 'string', optional: true })
+      expanded.push({ name: 'arg', wire: 'x', type: 'string', optional: true })
+    } else {
+      expanded.push(f)
+    }
+  }
+  const lines = [`/** ${doc} */`, '@Immutable', '@Serializable', `data class ${name}(`]
+  for (const f of expanded) {
+    const ann = f.name !== f.wire ? `@SerialName("${f.wire}") ` : ''
+    lines.push(`    ${ann}val ${f.name}: ${kotlinType(f)}${kotlinDefault(f)},`)
+  }
+  if (hasTap) {
+    lines.push(') {')
+    lines.push('    val tap: MTap? get() = action?.let { MTap(it, arg.orEmpty()) }')
+    lines.push('}')
+  } else {
+    lines.push(')')
+  }
   return lines.join('\n')
 }
 
@@ -927,18 +919,31 @@ function renderKotlin() {
   out.push('package com.onlytrails.ui.match.generated')
   out.push('')
   out.push('import androidx.compose.runtime.Immutable')
+  out.push('import kotlinx.serialization.KSerializer')
+  out.push('import kotlinx.serialization.SerialName')
+  out.push('import kotlinx.serialization.Serializable')
+  out.push('import kotlinx.serialization.descriptors.SerialDescriptor')
+  out.push('import kotlinx.serialization.descriptors.buildClassSerialDescriptor')
+  out.push('import kotlinx.serialization.encoding.Decoder')
+  out.push('import kotlinx.serialization.encoding.Encoder')
   out.push('import kotlinx.serialization.json.Json')
   out.push('import kotlinx.serialization.json.JsonArray')
+  out.push('import kotlinx.serialization.json.JsonContentPolymorphicSerializer')
+  out.push('import kotlinx.serialization.json.JsonDecoder')
   out.push('import kotlinx.serialization.json.JsonElement')
   out.push('import kotlinx.serialization.json.JsonNull')
   out.push('import kotlinx.serialization.json.JsonObject')
   out.push('import kotlinx.serialization.json.JsonPrimitive')
-  out.push('import kotlinx.serialization.json.booleanOrNull')
   out.push('import kotlinx.serialization.json.buildJsonObject')
   out.push('import kotlinx.serialization.json.doubleOrNull')
   out.push('import kotlinx.serialization.json.intOrNull')
+  out.push('import kotlinx.serialization.json.jsonObject')
+  out.push('import kotlinx.serialization.json.jsonPrimitive')
   out.push('import kotlinx.serialization.json.longOrNull')
   out.push('import kotlinx.serialization.json.put')
+  out.push('')
+  out.push('private val MatchJson = Json { ignoreUnknownKeys = true; explicitNulls = false; isLenient = true }')
+  out.push('private fun JsonObject.str(k: String): String? = (this[k] as? JsonPrimitive)?.takeIf { it.isString }?.content')
   out.push('')
   out.push('// --- Enums ---------------------------------------------------------------')
   out.push('')
@@ -972,12 +977,41 @@ function renderKotlin() {
   out.push('')
   out.push('/** `[kind, value, decimals, unit]`: a number the core already rounded. */')
   out.push('@Immutable')
+  out.push('@Serializable(with = MNumSerializer::class)')
   out.push('data class MNum(val kind: MNumKind, val value: Double, val decimals: Int, val unit: MUnit)')
+  out.push('')
+  out.push('private object MNumSerializer : KSerializer<MNum> {')
+  out.push('    override val descriptor: SerialDescriptor = buildClassSerialDescriptor("MNum")')
+  out.push('    override fun deserialize(decoder: Decoder): MNum {')
+  out.push('        val a = (decoder as JsonDecoder).decodeJsonElement() as? JsonArray ?: error("a num is an array")')
+  out.push('        fun at(i: Int): Double = (a.getOrNull(i) as? JsonPrimitive)?.doubleOrNull ?: error("num[$i]")')
+  out.push('        return MNum(MNumKind.of(at(0).toInt()) ?: error("unknown num kind"), at(1), at(2).toInt(), MUnit.of(at(3).toInt()) ?: error("unknown unit"))')
+  out.push('    }')
+  out.push('    override fun serialize(encoder: Encoder, value: MNum) = error("encode unused")')
+  out.push('}')
   out.push('')
   out.push('/** A format argument of a text, in format order: one key each. */')
   out.push('@Immutable')
+  out.push('@Serializable(with = MArgSerializer::class)')
   out.push('sealed interface MArg {')
   for (const a of schema.args) out.push(`    data class ${pascal(a.name)}(val ${a.name === 'int' ? 'value' : a.name}: ${a.type === 'int' ? 'Long' : kotlinType(a)}) : MArg`)
+  out.push('}')
+  out.push('')
+  out.push('private object MArgSerializer : KSerializer<MArg> {')
+  out.push('    override val descriptor: SerialDescriptor = buildClassSerialDescriptor("MArg")')
+  out.push('    override fun deserialize(decoder: Decoder): MArg {')
+  out.push('        val jd = decoder as JsonDecoder')
+  out.push('        val o = jd.decodeJsonElement().jsonObject')
+  out.push('        return when {')
+  out.push('            "n" in o -> MArg.Num(jd.json.decodeFromJsonElement(MNum.serializer(), o.getValue("n")))')
+  out.push('            "v" in o -> MArg.Literal(o.getValue("v").jsonPrimitive.content)')
+  out.push('            "k" in o -> MArg.Key(o.getValue("k").jsonPrimitive.content)')
+  out.push('            "i" in o -> MArg.Int(o.getValue("i").jsonPrimitive.let { it.longOrNull ?: it.doubleOrNull?.toLong() ?: error("i") })')
+  out.push('            "text" in o -> MArg.Text(jd.json.decodeFromJsonElement(MText.serializer(), o.getValue("text")))')
+  out.push('            else -> error("empty text arg")')
+  out.push('        }')
+  out.push('    }')
+  out.push('    override fun serialize(encoder: Encoder, value: MArg) = error("encode unused")')
   out.push('}')
   out.push('')
   const text = schema.nodes.find((n) => n.t === 'text')
@@ -986,148 +1020,111 @@ function renderKotlin() {
   out.push('')
   out.push(kotlinDataClass('MButton', button.fields, `\`button\`: ${button.doc}.`))
   out.push('')
-  out.push(kotlinDataClass('MChoiceItem', schema.choiceItem, 'One option of a `choice`; tapping it sends the choice\'s action with `x`.'))
-  out.push('')
   out.push(kotlinDataClass('MDialog', schema.dialog, 'A dialog over the screen (at most one): a `Red` action is destructive, style `Cancel` the cancel one; a dismissal without a choice taps [dismiss].'))
   out.push('')
   out.push(kotlinDataClass('MSheet', schema.sheet, 'A modal sheet over the screen (at most one): rendered natively by `MatchView` with zero manual core wiring.'))
   out.push('')
-  out.push('// --- Nodes ---------------------------------------------------------------')
+  out.push('// --- Nodes (synthesized @Serializable tagged hierarchy) ------------------')
   out.push('')
-  out.push('/** One node of the tree. [id], [tone] and [tap] (`a` + `x`) may sit on any node. */')
+  out.push('/** One node of the tree. [id], [tone], [tap] (`a` + `x`), [flex] and [src] may sit on any node. */')
   out.push('@Immutable')
+  out.push('@Serializable(with = MNodeSerializer::class)')
   out.push('sealed interface MNode {')
   out.push('    val id: String?')
   out.push('    val tone: MTone?')
-  out.push('    val tap: MTap?')
-  out.push('    val weight: Int?')
+  out.push('    val a: String?')
+  out.push('    val x: String?')
+  out.push('    val flex: Int?')
   out.push('    val src: String?')
+  out.push('    val tap: MTap? get() = a?.let { MTap(it, x.orEmpty()) }')
   out.push('')
-  const head = 'override val id: String?, override val tone: MTone?, override val tap: MTap?'
-  const tail = 'override val weight: Int? = null, override val src: String? = null'
   for (const n of schema.nodes) {
     const nm = nodeNames(n.t)
+    const seen = new Set(['id', 'tone', 'a', 'x', 'flex', 'src'])
+    const extraFields = []
+    for (const f of n.fields) {
+      if (f.type === 'tap') continue
+      if (seen.has(f.wire) || seen.has(f.name)) continue
+      seen.add(f.wire)
+      seen.add(f.name)
+      extraFields.push(f)
+    }
     out.push(`    /** \`${n.t}\`: ${n.doc}. */`)
-    if (nm.wraps) {
-      out.push(`    data class ${nm.kotlin}(${head}, val ${n.t}: ${nm.wraps}, ${tail}) : MNode`)
-    } else if (n.fields.length) {
-      out.push(`    data class ${nm.kotlin}(`)
-      out.push(`        ${head},`)
-      for (const f of n.fields) out.push(`        val ${f.name}: ${kotlinType(f)},`)
-      out.push(`        ${tail},`)
-      out.push('    ) : MNode')
+    out.push('    @Serializable')
+    out.push(`    data class ${nm.kotlin}(`)
+    out.push('        override val id: String? = null,')
+    out.push('        override val tone: MTone? = null,')
+    out.push('        override val a: String? = null,')
+    out.push('        override val x: String? = null,')
+    out.push('        override val flex: Int? = null,')
+    out.push('        override val src: String? = null,')
+    for (const f of extraFields) {
+      const ann = f.name !== f.wire ? `@SerialName("${f.wire}") ` : ''
+      out.push(`        ${ann}val ${f.name}: ${kotlinType(f)}${kotlinDefault(f)},`)
+    }
+    if (nm.wraps === 'MText') {
+      out.push('    ) : MNode {')
+      out.push(`        val text: MText get() = MText(${text.fields.map((f) => `${f.name} = ${f.name}`).join(', ')})`)
+      out.push('    }')
+    } else if (nm.wraps === 'MButton') {
+      out.push('    ) : MNode {')
+      const args = button.fields.flatMap((f) => f.type === 'tap' ? ['action = a', 'arg = x'] : [`${f.name} = ${f.name}`])
+      out.push(`        val button: MButton get() = MButton(${args.join(', ')})`)
+      out.push('    }')
+    } else if (n.t === 'slot') {
+      out.push('    ) : MNode {')
+      out.push('        val form: String? get() = x')
+      out.push('    }')
     } else {
-      out.push(`    data class ${nm.kotlin}(${head}, ${tail}) : MNode`)
+      out.push('    ) : MNode')
     }
   }
   out.push('    /** A type this renderer does not know: a bug (debug asserts, release draws nothing). */')
-  out.push(`    data class Unknown(${head}, val type: String, ${tail}) : MNode`)
+  out.push('    @Serializable')
+  out.push('    data class Unknown(')
+  out.push('        override val id: String? = null,')
+  out.push('        override val tone: MTone? = null,')
+  out.push('        override val a: String? = null,')
+  out.push('        override val x: String? = null,')
+  out.push('        override val flex: Int? = null,')
+  out.push('        override val src: String? = null,')
+  out.push('        @SerialName("t") val type: String = "",')
+  out.push('    ) : MNode')
+  out.push('}')
+  out.push('')
+  out.push('private object MNodeSerializer : JsonContentPolymorphicSerializer<MNode>(MNode::class) {')
+  out.push('    override fun selectDeserializer(element: JsonElement) = when (element.jsonObject["t"]?.jsonPrimitive?.content) {')
+  for (const n of schema.nodes) {
+    const nm = nodeNames(n.t)
+    out.push(`        "${n.t}" -> MNode.${nm.kotlin}.serializer()`)
+  }
+  out.push('        else -> MNode.Unknown.serializer()')
+  out.push('    }')
   out.push('}')
   out.push('')
   out.push('/** One screen, `{v, lead, peek[], body[], foot[]}`. */')
   out.push('@Immutable')
-  out.push('data class MScreen(val version: Int, val lead: MNode?, val peek: List<MNode>, val body: List<MNode>, val foot: List<MNode>, val dialog: MDialog? = null, val sheet: MSheet? = null) {')
+  out.push('@Serializable')
+  out.push('data class MScreen(')
+  out.push('    @SerialName("v") val version: Int,')
+  out.push('    val lead: MNode? = null,')
+  out.push('    val peek: List<MNode> = emptyList(),')
+  out.push('    val body: List<MNode> = emptyList(),')
+  out.push('    val foot: List<MNode> = emptyList(),')
+  out.push('    val dialog: MDialog? = null,')
+  out.push('    val sheet: MSheet? = null,')
+  out.push('    val bg: String? = null,')
+  out.push('    val footFloat: Boolean = false,')
+  out.push('    val anim: Boolean = false,')
+  out.push(') {')
   out.push('    companion object {')
   out.push(`        const val VERSION = ${schema.version}`)
-  out.push('        val EMPTY = MScreen(VERSION, null, emptyList(), emptyList(), emptyList())')
+  out.push('        val EMPTY = MScreen(VERSION)')
   out.push('')
-  out.push('        /** Parses a screen; throws on JSON that is not one (a missing field, an unknown name). */')
-  out.push('        fun parse(json: String): MScreen = parse(Json.parseToJsonElement(json) as JsonObject)')
+  out.push('        /** Parses a screen using synthesized kotlinx.serialization. */')
+  out.push('        fun parse(json: String): MScreen = MatchJson.decodeFromString(serializer(), json)')
   out.push('')
-  out.push('        fun parse(o: JsonObject): MScreen = MScreen(')
-  out.push('            version = need(o.int("v"), "v"),')
-  out.push('            lead = o.obj("lead")?.let(::parseNode),')
-  out.push('            peek = o.list("peek").map(::parseNode),')
-  out.push('            body = o.list("body").map(::parseNode),')
-  out.push('            foot = o.list("foot").map(::parseNode),')
-  out.push('            dialog = o.obj("dialog")?.let(::parseDialog),')
-  out.push('            sheet = o.obj("sheet")?.let(::parseSheet),')
-  out.push('        )')
-  out.push('    }')
-  out.push('}')
-  out.push('')
-  out.push('// --- JSON → model ----------------------------------------------------------')
-  out.push('')
-  out.push('private fun <T> need(v: T?, key: String): T = v ?: error("missing $key")')
-  out.push('private fun JsonObject.str(k: String): String? = (this[k] as? JsonPrimitive)?.takeIf { it.isString }?.content')
-  out.push('private fun JsonObject.int(k: String): Int? = (this[k] as? JsonPrimitive)?.let { it.intOrNull ?: it.doubleOrNull?.toInt() }')
-  out.push('private fun JsonObject.dbl(k: String): Double? = (this[k] as? JsonPrimitive)?.doubleOrNull')
-  out.push('private fun JsonObject.boolOrNull(k: String): Boolean? = (this[k] as? JsonPrimitive)?.booleanOrNull')
-  out.push('private fun JsonObject.bool(k: String): Boolean = boolOrNull(k) == true')
-  out.push('private fun JsonObject.obj(k: String): JsonObject? = this[k] as? JsonObject')
-  out.push('private fun JsonObject.list(k: String): List<JsonElement> = (this[k] as? JsonArray).orEmpty()')
-  out.push('')
-  out.push('private fun parseNum(e: JsonElement): MNum {')
-  out.push('    val a = e as? JsonArray ?: error("a num is an array")')
-  out.push('    fun at(i: Int): Double = (a.getOrNull(i) as? JsonPrimitive)?.doubleOrNull ?: error("num[$i]")')
-  out.push('    return MNum(')
-  out.push('        MNumKind.of(at(0).toInt()) ?: error("unknown num kind ${at(0)}"),')
-  out.push('        at(1),')
-  out.push('        at(2).toInt(),')
-  out.push('        MUnit.of(at(3).toInt()) ?: error("unknown unit ${at(3)}"),')
-  out.push('    )')
-  out.push('}')
-  out.push('')
-  out.push('private fun parseArg(e: JsonElement): MArg {')
-  out.push('    val o = e as? JsonObject ?: error("an arg is an object")')
-  out.push('    return when {')
-  for (const a of schema.args) {
-    const read = {
-      num: `MArg.Num(parseNum(o.getValue("${a.wire}")))`,
-      string: `MArg.${pascal(a.name)}(o.str("${a.wire}") ?: error("${a.wire}"))`,
-      int: `MArg.Int((o["${a.wire}"] as? JsonPrimitive)?.let { it.longOrNull ?: it.doubleOrNull?.toLong() } ?: error("${a.wire}"))`,
-      text: `MArg.Text(parseText(o.getValue("${a.wire}") as JsonObject))`,
-    }[a.type]
-    out.push(`        "${a.wire}" in o -> ${read}`)
-  }
-  out.push('        else -> error("empty text arg")')
-  out.push('    }')
-  out.push('}')
-  out.push('')
-  const ctor = (fields, o = 'o') => fields.map((f) => `        ${f.name} = ${kotlinRead(f, o)},`)
-  out.push('private fun parseText(o: JsonObject): MText = MText(')
-  out.push(...ctor(text.fields))
-  out.push(')')
-  out.push('')
-  out.push('private fun parseButton(o: JsonObject): MButton = MButton(')
-  out.push(...ctor(button.fields))
-  out.push(')')
-  out.push('')
-  out.push('private fun parseChoiceItem(o: JsonObject): MChoiceItem = MChoiceItem(')
-  out.push(...ctor(schema.choiceItem))
-  out.push(')')
-  out.push('')
-  out.push('private fun parseDialog(o: JsonObject): MDialog = MDialog(')
-  out.push(...ctor(schema.dialog))
-  out.push(')')
-  out.push('')
-  out.push('private fun parseSheet(o: JsonObject): MSheet = MSheet(')
-  out.push(...ctor(schema.sheet))
-  out.push(')')
-  out.push('')
-  out.push('private fun parseNode(e: JsonElement): MNode {')
-  out.push('    val o = e as? JsonObject ?: error("a node is an object")')
-  out.push('    val id = o.str("id")')
-  out.push('    val tone = o.str("tone")?.let { MTone.of(it) ?: error("unknown tone $it") }')
-  out.push('    val tap = o.str("a")?.let { MTap(it, o.str("x").orEmpty()) }')
-  out.push('    val weight = o.int("w")')
-  out.push('    val src = o.str("src")')
-  out.push('    return when (val t = need(o.str("t"), "t")) {')
-  for (const n of schema.nodes) {
-    const nm = nodeNames(n.t)
-    if (nm.wraps) {
-      out.push(`        "${n.t}" -> MNode.${nm.kotlin}(id, tone, tap, parse${pascal(n.t)}(o), weight, src)`)
-    } else if (n.fields.length) {
-      out.push(`        "${n.t}" -> MNode.${nm.kotlin}(`)
-      out.push('            id, tone, tap,')
-      for (const f of n.fields) out.push(`            ${f.name} = ${kotlinRead(f)},`)
-      out.push('            weight = weight, src = src,')
-      out.push('        )')
-    } else {
-      out.push(`        "${n.t}" -> MNode.${nm.kotlin}(id, tone, tap, weight, src)`)
-    }
-  }
-  out.push('        else -> MNode.Unknown(id, tone, tap, t, weight, src)')
+  out.push('        fun parse(o: JsonObject): MScreen = MatchJson.decodeFromJsonElement(serializer(), o)')
   out.push('    }')
   out.push('}')
   out.push('')

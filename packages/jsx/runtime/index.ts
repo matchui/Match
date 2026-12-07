@@ -473,68 +473,93 @@ function renderIntrinsic(
   if (props.id) base.id = props.id;
   else if (key !== undefined && key !== null) base.id = String(key);
   if (props.tone) base.tone = props.tone;
-  if (props.weight !== undefined) base.w = props.weight;
+  if (props.weight !== undefined) base.flex = props.weight;
+  if (props.flex !== undefined) base.flex = props.flex;
+
+  const bgStr = (bg: any): string | undefined =>
+    bg === undefined || bg === null ? undefined : Array.isArray(bg) ? bg.join(',') : String(bg);
 
   switch (tag) {
+    // ── 1. stack (vertical / z-overlay / card / box / section / divider / dot / spacer) ──
+    case 'stack': {
+      const c: MatchNodeWire[] = [];
+      flattenChildren(props.children, ctx, c);
+      if (props.dir && props.dir !== 'v') base.dir = props.dir;
+      if (props.gap !== undefined) base.gap = props.gap;
+      if (props.align) base.align = props.align;
+      if (props.pad !== undefined) base.pad = props.pad;
+      if (props.padX !== undefined) base.px = props.padX;
+      if (props.padY !== undefined) base.py = props.padY;
+      if (props.surface) base.sf = props.surface;
+      const bg = bgStr(props.bg);
+      if (bg) base.bg = bg;
+      if (props.radius !== undefined) base.r = props.radius;
+      if (props.w !== undefined) base.w = props.w;
+      if (props.h !== undefined) base.h = props.h;
+      if (props.border !== undefined) base.bd = props.border;
+      if (props.borderWidth !== undefined) base.bw = props.borderWidth;
+      if (props.dashed) base.dash = true;
+      if (props.bleed) base.bleed = true;
+      if (props.fill !== undefined) base.fill = !!props.fill;
+      if (props.offsetX !== undefined) base.ox = props.offsetX;
+      if (props.offsetY !== undefined) base.oy = props.offsetY;
+      const a = registerTap(ctx, props.onTap, props.action, base.id);
+      if (a) base.a = a;
+      if (props.arg !== undefined && props.arg !== '') base.x = props.arg;
+      if (c.length > 0) base.c = c;
+      return base;
+    }
     case 'col': {
+      base.t = 'stack';
       const c: MatchNodeWire[] = [];
       flattenChildren(props.children, ctx, c);
       if (props.gap !== undefined) base.gap = props.gap;
       if (props.pad !== undefined && props.pad > 0) base.pad = props.pad;
+      if (props.padX !== undefined) base.px = props.padX;
+      if (props.padY !== undefined) base.py = props.padY;
       if (props.align) base.align = props.align;
       base.c = c;
       return base;
     }
-    case 'row': {
-      const c: MatchNodeWire[] = [];
-      flattenChildren(props.children, ctx, c);
-      if (props.gap !== undefined) base.gap = props.gap;
-      if (props.fit) base.fit = props.fit;
-      if (props.valign) base.va = props.valign;
-      if (props.pad !== undefined && props.pad > 0) base.pad = props.pad;
-      base.c = c;
-      return base;
-    }
-    case 'grid': {
-      const c: MatchNodeWire[] = [];
-      flattenChildren(props.children, ctx, c);
-      base.cols = props.cols ?? [2, 1];
-      if (props.gap !== undefined) base.gap = props.gap;
-      base.c = c;
-      return base;
-    }
     case 'card': {
+      base.t = 'stack';
       const c: MatchNodeWire[] = [];
       flattenChildren(props.children, ctx, c);
       const a = registerTap(ctx, props.onTap, props.action, base.id);
       if (a) base.a = a;
       if (props.arg !== undefined && props.arg !== '') base.x = props.arg;
-      if (props.surface) base.sf = props.surface;
-      if (props.bg) {
-        base.bg = Array.isArray(props.bg) ? props.bg.join(',') : String(props.bg);
-      }
+      base.sf = props.surface ?? 'default';
+      const bg = bgStr(props.bg);
+      if (bg) base.bg = bg;
       if (props.bleed) base.bleed = true;
       if (props.w !== undefined) base.w = props.w;
       if (props.h !== undefined) base.h = props.h;
-      if (props.radius !== undefined) base.r = props.radius;
+      base.r = props.radius !== undefined ? props.radius : 16;
       if (props.border !== undefined) base.bd = props.border;
       if (props.pad !== undefined) base.pad = props.pad;
+      else if (!props.bleed && props.padX === undefined && props.padY === undefined) base.pad = 14;
+      if (props.padX !== undefined) base.px = props.padX;
+      if (props.padY !== undefined) base.py = props.padY;
       if (props.gap !== undefined) base.gap = props.gap;
+      else if (!props.bleed) base.gap = 8;
       base.c = c;
       return base;
     }
     case 'box': {
+      base.t = 'stack';
+      base.dir = 'z';
       const c: MatchNodeWire[] = [];
       flattenChildren(props.children, ctx, c);
       const a = registerTap(ctx, props.onTap, props.action, base.id);
       if (a) base.a = a;
       if (props.arg !== undefined && props.arg !== '') base.x = props.arg;
-      if (props.align) base.al = props.align;
+      if (props.align) base.align = props.align;
       if (props.surface) base.sf = props.surface;
-      if (props.bg) {
-        base.bg = Array.isArray(props.bg) ? props.bg.join(',') : String(props.bg);
-      }
+      const bg = bgStr(props.bg);
+      if (bg) base.bg = bg;
       if (props.pad !== undefined) base.pad = props.pad;
+      if (props.padX !== undefined) base.px = props.padX;
+      if (props.padY !== undefined) base.py = props.padY;
       if (props.radius !== undefined) base.r = props.radius;
       if (props.w !== undefined) base.w = props.w;
       if (props.h !== undefined) base.h = props.h;
@@ -545,38 +570,152 @@ function renderIntrinsic(
       base.c = c;
       return base;
     }
-    case 'img': {
-      base.url = String(props.src ?? props.url ?? '');
-      if (props.fit) base.fit = props.fit;
-      if (props.ratio !== undefined) base.rat = props.ratio;
-      if (props.w !== undefined) base.w = props.w;
-      if (props.h !== undefined) base.h = props.h;
-      if (props.radius !== undefined) base.r = props.radius;
-      const a = registerTap(ctx, props.onTap, props.action, base.id);
-      if (a) base.a = a;
-      if (props.arg !== undefined && props.arg !== '') base.x = props.arg;
-      return base;
+    case 'spacer':
+      return { ...base, t: 'stack', flex: props.weight ?? 1, fill: true };
+    case 'dot':
+      return { ...base, t: 'stack', w: 8, h: 8, r: 999, sf: 'solid' };
+    case 'divider':
+      return props.vertical
+        ? { ...base, t: 'stack', w: 1, h: 24, sf: 'line' }
+        : { ...base, t: 'stack', h: 1, sf: 'line', fill: true };
+    case 'tile': {
+      const iconNode: MatchNodeWire = { t: 'image', i: props.icon };
+      if (props.tone) iconNode.tone = props.tone;
+      return {
+        ...base,
+        t: 'stack',
+        dir: 'z',
+        align: 'center',
+        w: 40,
+        h: 40,
+        r: 12,
+        sf: 'soft',
+        c: [iconNode],
+      };
     }
-    case 'list':
-    case 'hscroll': {
-      const c: MatchNodeWire[] = [];
-      flattenChildren(props.children, ctx, c);
-      if (props.gap !== undefined) base.gap = props.gap;
-      base.c = c;
-      return base;
+    case 'stat': {
+      const a = registerTap(ctx, props.onTap, props.action, base.id);
+      const labelRow: MatchNodeWire[] = [];
+      if (props.icon) labelRow.push({ t: 'image', i: props.icon, sz: 12, tone: 'dim' });
+      labelRow.push({ t: 'text', k: props.label, s: 'label', tone: 'dim' });
+      const valStyle = props.style === 'hero' ? 'hero' : 'value';
+      const out: MatchNodeWire = {
+        ...base,
+        t: 'stack',
+        gap: 2,
+        c: [
+          { t: 'row', gap: 4, va: 'center', c: labelRow },
+          { t: 'text', n: props.n, s: valStyle },
+        ],
+      };
+      if (a) out.a = a;
+      if (props.arg !== undefined && props.arg !== '') out.x = props.arg;
+      return out;
     }
     case 'section': {
       const c: MatchNodeWire[] = [];
       flattenChildren(props.children, ctx, c);
-      base.title = renderTextProp(props.title, 'eyebrow');
-      if (props.detail) base.detail = renderTextProp(props.detail, 'sub');
-      base.open = props.open !== undefined ? !!props.open : true;
+      const open = props.open !== undefined ? !!props.open : true;
+      const a = registerTap(ctx, props.onTap, props.action, base.id);
+      const headerTexts: MatchNodeWire[] = [renderTextProp(props.title, 'eyebrow')!];
+      if (props.detail) headerTexts.push(renderTextProp(props.detail, 'sub')!);
+      const headerChildren: MatchNodeWire[] = [{ t: 'stack', gap: 2, flex: 1, c: headerTexts }];
+      if (a) headerChildren.push({ t: 'image', i: open ? 'chevron-up' : 'chevron-down', sz: 14, tone: 'dim' });
+      const headerRow: MatchNodeWire = { t: 'row', gap: 8, va: 'center', c: headerChildren };
+      if (a) headerRow.a = a;
+      if (props.arg !== undefined && props.arg !== '') headerRow.x = props.arg;
+      return {
+        ...base,
+        t: 'stack',
+        gap: 8,
+        c: open ? [headerRow, ...c] : [headerRow],
+      };
+    }
+
+    // ── 2. row (horizontal / wrap / stack-on-overflow / negative-gap overlap) ──
+    case 'row': {
+      const c: MatchNodeWire[] = [];
+      flattenChildren(props.children, ctx, c);
+      if (props.gap !== undefined) base.gap = props.gap;
+      if (props.fit) base.fit = props.fit;
+      if (props.valign) base.va = props.valign;
+      if (props.justify) base.justify = props.justify;
+      if (props.pad !== undefined && props.pad > 0) base.pad = props.pad;
+      if (props.padX !== undefined) base.px = props.padX;
+      if (props.padY !== undefined) base.py = props.padY;
+      if (props.surface) base.sf = props.surface;
+      const bg = bgStr(props.bg);
+      if (bg) base.bg = bg;
+      if (props.radius !== undefined) base.r = props.radius;
+      if (props.border !== undefined) base.bd = props.border;
+      if (props.borderWidth !== undefined) base.bw = props.borderWidth;
+      if (props.w !== undefined) base.w = props.w;
+      if (props.h !== undefined) base.h = props.h;
+      if (props.fill !== undefined) base.fill = !!props.fill;
       const a = registerTap(ctx, props.onTap, props.action, base.id);
       if (a) base.a = a;
       if (props.arg !== undefined && props.arg !== '') base.x = props.arg;
       base.c = c;
       return base;
     }
+    case 'lead': {
+      const iconBox: MatchNodeWire = {
+        t: 'stack',
+        dir: 'z',
+        align: 'center',
+        w: 40,
+        h: 40,
+        r: 12,
+        sf: 'soft',
+        c: [{ t: 'image', i: props.icon, ...(props.rot !== undefined ? { rot: props.rot } : {}), ...(props.tone ? { tone: props.tone } : {}) }],
+      };
+      if (props.tone) iconBox.tone = props.tone;
+      const texts: MatchNodeWire[] = [renderTextProp(props.title, 'lead')!];
+      if (props.detail !== undefined) texts.push(renderTextProp(props.detail, 'detail')!);
+      if (props.note !== undefined) texts.push(renderTextProp(props.note, 'caption')!);
+      const rowChildren: MatchNodeWire[] = [iconBox, { t: 'stack', gap: 2, flex: 1, c: texts }];
+      const btns: MatchNodeWire[] = [];
+      if (props.buttons) flattenChildren(props.buttons, ctx, btns);
+      if (props.more && props.more > 0) {
+        btns.push({
+          t: 'button',
+          a: 'queue',
+          s: 'chip',
+          ...(props.open ? { lit: true } : {}),
+          label: { t: 'text', v: `+${props.more}`, s: 'badge' },
+        });
+      }
+      if (btns.length > 0) rowChildren.push({ t: 'row', gap: 6, va: 'center', c: btns });
+      const a = registerTap(ctx, props.onTap, props.action, base.id);
+      return {
+        ...base,
+        t: 'row',
+        gap: 10,
+        fit: 'stack',
+        va: 'center',
+        ...(a ? { a } : {}),
+        c: rowChildren,
+      };
+    }
+    case 'stars': {
+      const max = props.max ?? 5;
+      const val = props.value ?? 0;
+      const sz = props.size ?? 16;
+      const a = registerTap(ctx, props.onRate ?? props.onTap, props.action, base.id);
+      const stars: MatchNodeWire[] = [];
+      for (let i = 1; i <= max; i++) {
+        const filled = i <= Math.round(val);
+        const starImg: MatchNodeWire = { t: 'image', i: filled ? 'star' : 'star-outline', sz, tone: filled ? 'amber' : 'dim' };
+        if (a) {
+          stars.push({ t: 'button', a, x: String(i), s: 'plain', c: [starImg] });
+        } else {
+          stars.push(starImg);
+        }
+      }
+      return { ...base, t: 'row', gap: 2, va: 'center', c: stars };
+    }
+
+    // ── 3. text (catalog key, literal, formatted num, rich inline spans) ──
     case 'text': {
       if (props.text && typeof props.text === 'object') {
         const out: MatchNodeWire = { ...props.text };
@@ -584,11 +723,14 @@ function renderIntrinsic(
         if (props.id) out.id = props.id;
         else if (key !== undefined && key !== null) out.id = String(key);
         if (props.tone) out.tone = props.tone;
+        if (props.color) out.color = props.color;
         if (props.align) out.align = props.align;
         if (props.maxLines !== undefined) out.ml = props.maxLines;
-        if (props.weight !== undefined) out.w = props.weight;
+        if (props.weight !== undefined) out.flex = props.weight;
+        if (props.flex !== undefined) out.flex = props.flex;
         if (props.size !== undefined) out.sz = props.size;
         if (props.fontWeight !== undefined) out.wt = props.fontWeight;
+        if (props.mono) out.mono = true;
         return out;
       }
       const style: TextStyle = props.style ?? 'body';
@@ -596,46 +738,53 @@ function renderIntrinsic(
         base.k = props.k;
       } else if (props.v !== undefined) {
         base.v = props.v;
+      } else if (props.n !== undefined) {
+        base.n = props.n;
+      } else if (props.spans) {
+        base.spans = (props.spans as any[]).map((sp) =>
+          typeof sp === 'string'
+            ? { t: 'text', v: sp, s: style }
+            : {
+                t: 'text',
+                ...(sp.k ? { k: sp.k } : {}),
+                ...(sp.v !== undefined ? { v: String(sp.v) } : {}),
+                ...(sp.n !== undefined ? { n: sp.n } : {}),
+                s: sp.style ?? style,
+                ...(sp.tone ? { tone: sp.tone } : {}),
+                ...(sp.color ? { color: sp.color } : {}),
+                ...(sp.size !== undefined ? { sz: sp.size } : {}),
+                ...(sp.fontWeight ? { wt: sp.fontWeight } : {}),
+                ...(sp.mono ? { mono: true } : {}),
+              },
+        );
       } else if (typeof props.children === 'string' || typeof props.children === 'number') {
         base.v = String(props.children);
       }
       const wa2 = wireArgs(props.args);
       if (wa2) base.args = wa2;
       base.s = style;
+      if (props.color) base.color = props.color;
       if (props.align) base.align = props.align;
       if (props.maxLines !== undefined) base.ml = props.maxLines;
       if (props.size !== undefined) base.sz = props.size;
       if (props.fontWeight !== undefined) base.wt = props.fontWeight;
+      if (props.mono) base.mono = true;
       return base;
     }
     case 'num': {
+      base.t = 'text';
       base.n = props.n;
       base.s = props.style ?? 'value';
-      return base;
-    }
-    case 'icon': {
-      base.i = props.icon;
+      if (props.color) base.color = props.color;
       if (props.size !== undefined) base.sz = props.size;
-      if (props.symbol) base.sf = props.symbol;
+      if (props.fontWeight !== undefined) base.wt = props.fontWeight;
       return base;
     }
-    case 'tile': {
-      base.i = props.icon;
-      return base;
-    }
-    case 'stat': {
-      base.k = props.label;
-      if (props.icon) base.i = props.icon;
-      base.n = props.n;
-      base.s = props.style ?? 'small';
-      const a = registerTap(ctx, props.onTap, props.action, base.id);
-      if (a) base.a = a;
-      if (props.arg !== undefined && props.arg !== '') base.x = props.arg;
-      return base;
-    }
+
+    // ── 4. button (controls, custom tappables, chips, menus, choice, tabs) ──
     case 'button': {
       const a = registerTap(ctx, props.onTap, props.action, base.id);
-      base.a = a ?? '';
+      if (a) base.a = a;
       if (props.arg !== undefined && props.arg !== '') base.x = props.arg;
       if (props.label !== undefined) base.label = renderTextProp(props.label, 'button');
       if (props.icon) base.i = props.icon;
@@ -646,42 +795,196 @@ function renderIntrinsic(
       if (props.busy) base.busy = true;
       if (props.fill !== undefined) base.fill = !!props.fill;
       if (props.surface) base.sf = props.surface;
+      const bg = bgStr(props.bg);
+      if (bg) base.bg = bg;
+      if (props.color) base.color = props.color;
+      if (props.border !== undefined) base.bd = props.border;
+      if (props.radius !== undefined) base.r = props.radius;
+      if (props.w !== undefined) base.w = props.w;
+      if (props.h !== undefined) base.h = props.h;
+      if (props.pad !== undefined) base.pad = props.pad;
+      if (props.padX !== undefined) base.px = props.padX;
+      if (props.padY !== undefined) base.py = props.padY;
+      if (props.compact) base.compact = true;
+      if (props.menuStyle) base.ms = props.menuStyle;
+      if (props.items) {
+        const items: MatchNodeWire[] = [];
+        flattenChildren(props.items, ctx, items);
+        base.items = items;
+      }
+      if (props.children !== undefined) {
+        const c: MatchNodeWire[] = [];
+        flattenChildren(props.children, ctx, c);
+        if (c.length > 0) base.c = c;
+      }
       return base;
     }
-    case 'switch': {
+    case 'menu': {
+      base.t = 'button';
+      base.label = renderTextProp(props.label, 'button');
+      if (props.icon) base.i = props.icon;
+      if (props.compact) base.compact = true;
+      base.ms = props.style ?? 'fill';
+      const items: MatchNodeWire[] = [];
+      if (props.items) flattenChildren(props.items, ctx, items);
+      if (props.children) flattenChildren(props.children, ctx, items);
+      base.items = items;
+      return base;
+    }
+    case 'chip': {
       const a = registerTap(ctx, props.onTap, props.action, base.id);
-      base.a = a ?? '';
+      if (a) {
+        base.t = 'button';
+        base.a = a;
+        if (props.arg !== undefined && props.arg !== '') base.x = props.arg;
+        base.label = renderTextProp(props.label, 'badge');
+        if (props.icon) base.i = props.icon;
+        base.s = 'chip';
+        if (props.lit) base.lit = true;
+        if (props.surface) base.sf = props.surface;
+        return base;
+      }
+      const c: MatchNodeWire[] = [];
+      if (props.icon) c.push({ t: 'image', i: props.icon, sz: 11, ...(props.tone ? { tone: props.tone } : {}) });
+      c.push(renderTextProp(props.label, 'badge')!);
+      return {
+        ...base,
+        t: 'row',
+        gap: 4,
+        va: 'center',
+        px: 9,
+        py: 4,
+        r: 999,
+        sf: props.surface ?? (props.lit ? 'soft' : 'default'),
+        c,
+      };
+    }
+    case 'choice': {
+      const a = registerTap(ctx, props.onSelect ?? props.onTap, props.action, base.id) ?? '';
+      const items = renderChoiceItems(props.items);
+      const btns: MatchNodeWire[] = items.map((it) => ({
+        t: 'button',
+        a,
+        x: it.x,
+        s: 'chip',
+        fill: true,
+        ...(it.on ? { lit: true } : {}),
+        label: it.label,
+      }));
+      return {
+        ...base,
+        t: 'stack',
+        gap: 6,
+        c: [
+          renderTextProp(props.label, 'label')!,
+          { t: 'row', gap: 6, fit: 'stack', c: btns },
+        ],
+      };
+    }
+    case 'tabs': {
+      const a = registerTap(ctx, props.onSelect ?? props.onTap, props.action, base.id) ?? '';
+      const items = renderChoiceItems(props.items);
+      const btns: MatchNodeWire[] = items.map((it) => ({
+        t: 'button',
+        a,
+        x: it.x,
+        s: 'chip',
+        ...(it.on ? { lit: true } : {}),
+        label: it.label,
+      }));
+      if (props.style === 'scroll') {
+        return { ...base, t: 'list', dir: 'h', gap: 6, c: btns };
+      }
+      return {
+        ...base,
+        t: 'row',
+        gap: 6,
+        ...(props.style === 'glass' ? { sf: 'glass', r: 999, pad: 4 } : {}),
+        c: btns,
+      };
+    }
+
+    // ── 5. input (text / search / number / multiline / slider) ──
+    case 'input': {
+      const a = registerTap(ctx, props.onCommit ?? props.onTap, props.action, base.id);
+      if (a) base.a = a;
+      if (props.label !== undefined) base.label = renderTextProp(props.label, 'label');
+      if (props.placeholder !== undefined) base.ph = renderTextProp(props.placeholder, 'body');
+      base.v = props.value ?? '';
+      base.kind = props.kind ?? 'text';
+      if (props.off) base.off = true;
+      if (props.min !== undefined) base.min = props.min;
+      if (props.max !== undefined) base.max = props.max;
+      if (props.step !== undefined) base.step = props.step;
+      const bg = bgStr(props.bg);
+      if (bg) base.bg = bg;
+      if (props.color) base.color = props.color;
+      if (props.radius !== undefined) base.r = props.radius;
+      if (props.size !== undefined) base.sz = props.size;
+      return base;
+    }
+    case 'slider': {
+      base.t = 'input';
+      base.kind = 'slider';
+      base.v = String(props.value ?? 0);
+      if (props.min !== undefined) base.min = props.min;
+      if (props.max !== undefined) base.max = props.max;
+      if (props.step !== undefined) base.step = props.step;
+      if (props.disabled) base.off = true;
+      const a = registerTap(ctx, props.onChange ?? props.onTap, props.action, base.id);
+      if (a) base.a = a;
+      return base;
+    }
+
+    // ── 6. toggle (boolean switch) ──
+    case 'toggle':
+    case 'switch': {
+      base.t = 'toggle';
+      const a = registerTap(ctx, props.onTap, props.action, base.id);
+      if (a) base.a = a;
       if (props.arg !== undefined && props.arg !== '') base.x = props.arg;
       base.on = !!props.on;
       base.label = renderTextProp(props.label, 'body');
       if (props.off) base.off = true;
       return base;
     }
-    case 'choice': {
-      const a = registerTap(ctx, props.onSelect ?? props.onTap, props.action, base.id);
-      base.a = a ?? '';
-      base.label = renderTextProp(props.label, 'label');
-      base.items = renderChoiceItems(props.items);
+
+    // ── 7. image (remote/data image, semantic icon/SF Symbol, initials avatar) ──
+    case 'image':
+    case 'img': {
+      base.t = 'image';
+      if (props.src || props.url) base.url = String(props.src ?? props.url);
+      if (props.icon) base.i = props.icon;
+      if (props.symbol) base.sf = props.symbol;
+      if (props.initials !== undefined) base.ini = props.initials;
+      if (props.hue !== undefined) base.hue = props.hue;
+      if (props.fit) base.fit = props.fit;
+      if (props.ratio !== undefined) base.rat = props.ratio;
+      if (props.w !== undefined) base.w = props.w;
+      if (props.h !== undefined) base.h = props.h;
+      if (props.size !== undefined) base.sz = props.size;
+      if (props.radius !== undefined) base.r = props.radius;
+      if (props.rot !== undefined) base.rot = props.rot;
+      if (props.color) base.color = props.color;
+      if (props.ring) base.ring = true;
+      if (props.dot) base.dot = true;
+      if (props.blur !== undefined) base.blur = props.blur;
+      const a = registerTap(ctx, props.onTap, props.action, base.id);
+      if (a) base.a = a;
+      if (props.arg !== undefined && props.arg !== '') base.x = props.arg;
       return base;
     }
-    case 'tabs': {
-      const a = registerTap(ctx, props.onSelect ?? props.onTap, props.action, base.id);
-      base.a = a ?? '';
-      base.items = renderChoiceItems(props.items);
-      if (props.style) base.st = props.style;
-      return base;
-    }
-    case 'input': {
-      const a = registerTap(ctx, props.onCommit ?? props.onTap, props.action, base.id);
-      base.a = a ?? '';
-      base.label = renderTextProp(props.label, 'label');
-      if (props.placeholder !== undefined) base.ph = renderTextProp(props.placeholder, 'body');
-      base.v = props.value ?? '';
-      base.kind = props.kind ?? 'text';
-      if (props.off) base.off = true;
+    case 'icon': {
+      base.t = 'image';
+      base.i = props.icon;
+      if (props.size !== undefined) base.sz = props.size;
+      if (props.symbol) base.sf = props.symbol;
+      if (props.color) base.color = props.color;
+      if (props.rot !== undefined) base.rot = props.rot;
       return base;
     }
     case 'avatar': {
+      base.t = 'image';
       const user = String(props.user ?? props.id ?? '');
       base.id = user;
       if (props.url) base.url = props.url;
@@ -689,77 +992,73 @@ function renderIntrinsic(
       base.hue = props.hue !== undefined ? props.hue : computeHue(user);
       if (props.dot) base.dot = true;
       if (props.ring) base.ring = true;
-      base.s = props.size ?? 'm';
+      const szMap: Record<string, number> = { xs: 20, s: 32, m: 44, l: 56 };
+      base.sz = typeof props.size === 'number' ? props.size : (szMap[props.size ?? 'm'] ?? 44);
+      base.r = 999;
       return base;
     }
-    case 'menu': {
-      base.label = renderTextProp(props.label, 'button');
-      if (props.icon) base.i = props.icon;
-      if (props.compact) base.compact = true;
-      const items: MatchNodeWire[] = [];
-      if (props.items) flattenChildren(props.items, ctx, items);
-      if (props.children) flattenChildren(props.children, ctx, items);
-      base.items = items;
+
+    // ── 8. list (vertical list, horizontal scroll, adaptive grid) ──
+    case 'list': {
+      const c: MatchNodeWire[] = [];
+      flattenChildren(props.children, ctx, c);
+      if (props.dir && props.dir !== 'v') base.dir = props.dir;
+      if (props.cols) base.cols = props.cols;
+      if (props.gap !== undefined) base.gap = props.gap;
+      base.c = c;
       return base;
     }
-    case 'lead': {
-      base.i = props.icon;
-      if (props.rot !== undefined) base.rot = props.rot;
-      base.title = renderTextProp(props.title, 'lead');
-      if (props.detail !== undefined) base.detail = renderTextProp(props.detail, 'detail');
-      if (props.note !== undefined) base.note = renderTextProp(props.note, 'caption');
-      if (props.buttons) {
-        const btns: MatchNodeWire[] = [];
-        flattenChildren(props.buttons, ctx, btns);
-        if (btns.length > 0) base.btns = btns;
+    case 'hscroll': {
+      base.t = 'list';
+      base.dir = 'h';
+      const c: MatchNodeWire[] = [];
+      flattenChildren(props.children, ctx, c);
+      if (props.gap !== undefined) base.gap = props.gap;
+      base.c = c;
+      return base;
+    }
+    case 'grid': {
+      base.t = 'list';
+      const c: MatchNodeWire[] = [];
+      flattenChildren(props.children, ctx, c);
+      base.cols = props.cols ?? [2, 1];
+      if (props.gap !== undefined) base.gap = props.gap;
+      base.c = c;
+      return base;
+    }
+
+    // ── 9. chart (bar, ring, line, area) ──
+    case 'chart': {
+      base.kind = props.kind ?? 'line';
+      if (props.value !== undefined) base.v = props.value;
+      if (props.points) base.pts = props.points;
+      if (props.xLabels) base.xl = props.xLabels;
+      if (props.yLabels) base.yl = props.yLabels;
+      if (props.h !== undefined) base.h = props.h;
+      if (props.size !== undefined) base.sz = props.size;
+      if (props.strokeWidth !== undefined) base.bw = props.strokeWidth;
+      if (props.color) base.color = props.color;
+      if (props.bg) base.bg = bgStr(props.bg);
+      if (props.grid !== undefined) base.grid = props.grid;
+      if (props.dot) base.dot = true;
+      if (props.children !== undefined) {
+        const c: MatchNodeWire[] = [];
+        flattenChildren(props.children, ctx, c);
+        if (c.length > 0) base.c = c;
       }
-      if (props.more && props.more > 0) {
-        base.more = props.more;
-        if (props.open) base.open = true;
-      }
-      const a = registerTap(ctx, props.onTap, props.action, base.id);
-      if (a) base.a = a;
       return base;
     }
-    case 'chip': {
-      base.label = renderTextProp(props.label, 'badge');
-      if (props.icon) base.i = props.icon;
-      if (props.lit) base.lit = true;
-      if (props.surface) base.sf = props.surface;
-      const a = registerTap(ctx, props.onTap, props.action, base.id);
-      if (a) base.a = a;
-      if (props.arg !== undefined && props.arg !== '') base.x = props.arg;
-      return base;
-    }
-    case 'slot': {
-      base.slot = props.name;
-      if (props.label !== undefined) base.label = renderTextProp(props.label, 'body');
-      if (props.state !== undefined) base.state = props.state;
-      if (props.arg !== undefined) base.x = props.arg;
-      if (props.n !== undefined) base.n = props.n;
-      if (props.box !== undefined) base.box = props.box;
-      if (props.p !== undefined) base.p = props.p;
-      return base;
-    }
-    case 'spacer':
-    case 'dot':
-      return base;
-    case 'divider':
-      if (props.vertical) base.v = true;
-      return base;
-    case 'bar':
+    case 'bar': {
+      base.t = 'chart';
+      base.kind = 'bar';
       base.v = props.value ?? 0;
       if (props.h !== undefined) base.h = props.h;
-      return base;
-    case 'stars': {
-      base.v = props.value ?? 0;
-      if (props.max !== undefined) base.max = props.max;
-      if (props.size !== undefined) base.sz = props.size;
-      const a = registerTap(ctx, props.onRate ?? props.onTap, props.action, base.id);
-      if (a) base.a = a;
+      if (props.color) base.color = props.color;
       return base;
     }
     case 'ring': {
+      base.t = 'chart';
+      base.kind = 'ring';
       base.v = props.value ?? 0;
       if (props.size !== undefined) base.sz = props.size;
       if (props.strokeWidth !== undefined) base.bw = props.strokeWidth;
@@ -769,14 +1068,16 @@ function renderIntrinsic(
       base.c = c;
       return base;
     }
-    case 'slider': {
-      base.v = props.value ?? 0;
-      if (props.min !== undefined) base.min = props.min;
-      if (props.max !== undefined) base.max = props.max;
-      if (props.step !== undefined) base.step = props.step;
-      if (props.disabled) base.off = true;
-      const a = registerTap(ctx, props.onChange ?? props.onTap, props.action, base.id);
-      if (a) base.a = a;
+
+    // ── 10. slot (native host widget) ──
+    case 'slot': {
+      base.slot = props.name;
+      if (props.label !== undefined) base.label = renderTextProp(props.label, 'body');
+      if (props.state !== undefined) base.state = props.state;
+      if (props.arg !== undefined) base.x = props.arg;
+      if (props.n !== undefined) base.n = props.n;
+      if (props.box !== undefined) base.box = props.box;
+      if (props.p !== undefined) base.p = props.p;
       return base;
     }
     default:
@@ -928,6 +1229,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
 
           let bg: string | undefined;
           let footFloat: boolean | undefined;
+          let animate: boolean | undefined;
 
           if (out && typeof out === 'object' && out.type === '__screen__') {
             if (out.props.lead) {
@@ -942,6 +1244,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
             if (out.props.sheet) sheet = renderSheet(out.props.sheet, ctx);
             if (out.props.bg) bg = out.props.bg;
             if (out.props.footFloat) footFloat = true;
+            if (out.props.animate) animate = true;
           } else if (out) {
             flattenChildren(out, ctx, body);
           }
@@ -950,6 +1253,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
           if (sheet) screen.sheet = sheet;
           if (bg) screen.bg = bg;
           if (footFloat) screen.footFloat = true;
+          if (animate) screen.anim = true;
           for (const [path, scope] of ctx.scopes) {
             if (!scope.visited) ctx.scopes.delete(path);
           }

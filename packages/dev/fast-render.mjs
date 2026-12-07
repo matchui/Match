@@ -71,7 +71,7 @@ const HARNESS_HTML = `<!doctype html>
 <body>
   <div id="render-root" class="match-root" data-theme="light" data-platform="ios" data-mode="parity"></div>
   <script type="module">
-    import { renderMatchScreen } from '/renderer.js'
+    import { renderMatchScreen, resetMatchScreenAnim } from '/renderer.js'
 
     let catalog = null
     async function ensureCatalog() {
@@ -101,6 +101,7 @@ const HARNESS_HTML = `<!doctype html>
       rootEl.setAttribute('dir', rtl ? 'rtl' : 'ltr')
       rootEl.style.setProperty('--m-scale', String(scale))
 
+      resetMatchScreenAnim(rootEl)
       const res = renderMatchScreen(item.screen, {
         catalog: cat,
         locale: item.locale || 'en',
@@ -132,7 +133,10 @@ const HARNESS_HTML = `<!doctype html>
         if (st.display === 'none' || st.visibility === 'hidden') continue
         const r = el.getBoundingClientRect()
         if (r.width === 0 || r.height === 0) continue
-        if (el.scrollWidth > el.clientWidth + 2 && st.overflowX !== 'auto' && st.overflowX !== 'scroll') {
+        // A maxLines:1 text truncates with an ellipsis on purpose on every
+        // platform; that is the design, not an overflow.
+        const intentionalEllipsis = st.textOverflow === 'ellipsis' && st.overflowX === 'hidden'
+        if (!intentionalEllipsis && el.scrollWidth > el.clientWidth + 2 && st.overflowX !== 'auto' && st.overflowX !== 'scroll') {
           overflows.push({
             cls: el.className,
             src: el.closest('[data-match-src]')?.dataset.matchSrc || null,

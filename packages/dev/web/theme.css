@@ -1184,6 +1184,31 @@ body {
   border-radius: 16px;
   font-weight: 600;
 }
+/* menu style="chip": exactly the neutral, unlit chip on both platforms */
+.m-menu-trigger.m-menu-chip,
+.match-root[data-platform="android"] .m-menu-trigger.m-menu-chip {
+  background: var(--m-raised);
+  color: var(--m-tone, var(--m-ink));
+  border: 1px solid var(--m-line);
+  border-radius: 99px;
+  padding: 6px 10px;
+  min-height: 30px;
+  gap: 5px;
+  font: 600 0.867em/1.1 var(--font-sans);
+}
+.m-menu-trigger.m-menu-chip .m-icon { width: 13px; height: 13px; }
+/* menu style="link": bare green text + icon, no background or border */
+.m-menu-trigger.m-menu-link,
+.match-root[data-platform="android"] .m-menu-trigger.m-menu-link {
+  background: none;
+  color: var(--m-tone, var(--m-green));
+  border: 0;
+  border-radius: 0;
+  padding: 6px 4px;
+  min-height: 32px;
+  gap: 5px;
+  font: 600 0.867em/1.1 var(--font-sans);
+}
 .m-menu-pop {
   position: absolute;
   top: calc(100% + 6px);
@@ -1525,26 +1550,40 @@ body {
 .match-root[data-platform="ios"][data-theme="dark"] .m-glass,
 .match-root[data-platform="ios"][data-theme="cockpit"] .m-glass {
   background: linear-gradient(
-    155deg,
-    rgba(46, 54, 49, 0.58) 0%,
-    rgba(24, 30, 27, 0.38) 54%,
-    rgba(38, 46, 42, 0.48) 100%
+    148deg,
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(255, 255, 255, 0.04) 48%,
+    rgba(255, 255, 255, 0.09) 100%
   );
-  border-color: rgba(255, 255, 255, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.20);
   box-shadow:
-    0 14px 36px rgba(0, 0, 0, 0.44),
-    0 2px 8px rgba(0, 0, 0, 0.28),
-    inset 0 1.25px 0.75px rgba(255, 255, 255, 0.34),
-    inset 0 -1px 1.5px rgba(255, 255, 255, 0.12),
-    inset 0 0 16px rgba(255, 255, 255, 0.06);
+    0 12px 32px rgba(0, 0, 0, 0.42),
+    0 2px 8px rgba(0, 0, 0, 0.24),
+    inset 0 1.25px 0.75px rgba(255, 255, 255, 0.38),
+    inset 1px 0 0.75px rgba(255, 255, 255, 0.16),
+    inset 0 -1px 1.25px rgba(255, 255, 255, 0.14),
+    inset 0 0 18px rgba(255, 255, 255, 0.05);
 }
 .match-root[data-platform="ios"] .m-glass.m-glass-tint {
   background: linear-gradient(
-    155deg,
-    color-mix(in srgb, var(--m-tone, var(--m-green)) 34%, rgba(255, 255, 255, 0.36)) 0%,
-    color-mix(in srgb, var(--m-tone, var(--m-green)) 22%, rgba(255, 255, 255, 0.18)) 100%
+    148deg,
+    color-mix(in srgb, var(--m-glass-tint, var(--m-tone, var(--m-green))) 30%, rgba(255, 255, 255, 0.22)) 0%,
+    color-mix(in srgb, var(--m-glass-tint, var(--m-tone, var(--m-green))) 18%, rgba(255, 255, 255, 0.06)) 100%
   );
-  border-color: color-mix(in srgb, var(--m-tone, var(--m-green)) 45%, rgba(255, 255, 255, 0.65));
+  border: 1px solid color-mix(in srgb, var(--m-glass-tint, var(--m-tone, var(--m-green))) 46%, rgba(255, 255, 255, 0.36));
+}
+.match-root[data-platform="ios"][data-theme="dark"] .m-glass.m-glass-tint,
+.match-root[data-platform="ios"][data-theme="cockpit"] .m-glass.m-glass-tint {
+  background: linear-gradient(
+    148deg,
+    color-mix(in srgb, var(--m-glass-tint, var(--m-tone, var(--m-green))) 28%, rgba(255, 255, 255, 0.10)) 0%,
+    color-mix(in srgb, var(--m-glass-tint, var(--m-tone, var(--m-green))) 14%, rgba(0, 0, 0, 0.26)) 100%
+  );
+  border: 1px solid color-mix(in srgb, var(--m-glass-tint, var(--m-tone, var(--m-green))) 42%, rgba(255, 255, 255, 0.24));
+  box-shadow:
+    0 12px 28px rgba(0, 0, 0, 0.38),
+    inset 0 1.25px 0.75px color-mix(in srgb, var(--m-glass-tint, #ffffff) 35%, rgba(255, 255, 255, 0.38)),
+    inset 0 -1px 1.25px rgba(255, 255, 255, 0.12);
 }
 .match-root[data-platform="ios"] .m-btn-glass {
   min-height: 40px;

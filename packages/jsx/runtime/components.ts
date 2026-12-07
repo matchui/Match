@@ -11,9 +11,12 @@ import type {
   AvatarSize,
   BoxAlign,
   ButtonStyle,
+  ChartKind,
   ChoiceItemSpec,
   ImageFit,
   InputKind,
+  Justify,
+  MenuStyle,
   MatchNumWire,
   MatchTextWire,
   RowFit,
@@ -38,6 +41,7 @@ export const Screen = '__screen__' as unknown as Primitive<{
   sheet?: Child;
   bg?: string;
   footFloat?: boolean;
+  animate?: boolean;
   children?: Child;
 }>;
 
@@ -88,10 +92,43 @@ export const Sheet = '__sheet__' as unknown as Primitive<{
   children?: Child;
 }>;
 
+export const Stack = 'stack' as unknown as Primitive<{
+  id?: string;
+  dir?: 'v' | 'z';
+  gap?: number;
+  align?: Align | BoxAlign;
+  pad?: number;
+  padX?: number;
+  padY?: number;
+  surface?: Surface;
+  tone?: Tone;
+  bg?: string | string[];
+  radius?: number;
+  w?: number;
+  h?: number;
+  border?: string;
+  borderWidth?: number;
+  dashed?: boolean;
+  bleed?: boolean;
+  fill?: boolean;
+  offsetX?: number;
+  offsetY?: number;
+  action?: string;
+  arg?: string;
+  weight?: number;
+  flex?: number;
+  onTap?: (arg: string) => void;
+  children?: Child;
+}>;
+
 export const Col = 'col' as unknown as Primitive<{
   id?: string;
   gap?: number;
   pad?: number;
+  /** Horizontal padding in dp/pt; wins over `pad` on that axis. */
+  padX?: number;
+  /** Vertical padding in dp/pt; wins over `pad` on that axis. */
+  padY?: number;
   align?: Align;
   weight?: number;
   children?: Child;
@@ -103,8 +140,26 @@ export const Row = 'row' as unknown as Primitive<{
   gap?: number;
   fit?: RowFit;
   valign?: VAlign;
+  justify?: Justify;
   pad?: number;
+  /** Horizontal padding in dp/pt; wins over `pad` on that axis. */
+  padX?: number;
+  /** Vertical padding in dp/pt; wins over `pad` on that axis. */
+  padY?: number;
+  surface?: Surface;
+  tone?: Tone;
+  bg?: string | string[];
+  radius?: number;
+  border?: string;
+  borderWidth?: number;
+  w?: number;
+  h?: number;
+  fill?: boolean;
+  action?: string;
+  arg?: string;
   weight?: number;
+  flex?: number;
+  onTap?: (arg: string) => void;
   children?: Child;
 }>;
 
@@ -150,6 +205,10 @@ export const Card = 'card' as unknown as Primitive<{
   border?: string;
   /** Inner padding in dp/pt (defaults to 14, or 0 when `bleed`). */
   pad?: number;
+  /** Horizontal inner padding; wins over `pad` on that axis. */
+  padX?: number;
+  /** Vertical inner padding; wins over `pad` on that axis. */
+  padY?: number;
   /** Vertical child spacing in dp/pt (defaults to 8, or 0 when `bleed`). */
   gap?: number;
   action?: string;
@@ -167,6 +226,10 @@ export const Box = 'box' as unknown as Primitive<{
   tone?: Tone;
   bg?: string | string[];
   pad?: number;
+  /** Horizontal padding in dp/pt; wins over `pad` on that axis. */
+  padX?: number;
+  /** Vertical padding in dp/pt; wins over `pad` on that axis. */
+  padY?: number;
   radius?: number;
   w?: number;
   h?: number;
@@ -182,18 +245,48 @@ export const Box = 'box' as unknown as Primitive<{
   children?: Child;
 }>;
 
-export const Image = 'img' as unknown as Primitive<{
+export const Image = 'image' as unknown as Primitive<{
   id?: string;
-  src: string;
+  src?: string;
+  url?: string;
+  icon?: string;
+  symbol?: string;
+  initials?: string;
+  hue?: number;
   fit?: ImageFit;
   ratio?: number;
   w?: number;
   h?: number;
+  size?: number;
   radius?: number;
+  rot?: number;
+  color?: string;
+  tone?: Tone;
+  ring?: boolean;
+  dot?: boolean;
+  blur?: number;
   action?: string;
   arg?: string;
   weight?: number;
   onTap?: (arg: string) => void;
+}>;
+
+export const Chart = 'chart' as unknown as Primitive<{
+  id?: string;
+  kind?: ChartKind;
+  value?: number;
+  points?: number[];
+  xLabels?: string[];
+  yLabels?: string[];
+  h?: number;
+  size?: number;
+  strokeWidth?: number;
+  tone?: Tone;
+  color?: string;
+  bg?: string;
+  grid?: number;
+  dot?: boolean;
+  children?: Child;
 }>;
 
 export const Section = 'section' as unknown as Primitive<{
@@ -208,17 +301,36 @@ export const Section = 'section' as unknown as Primitive<{
   children?: Child;
 }>;
 
+export interface TextSpan {
+  k?: Key;
+  v?: string | number;
+  n?: MatchNumWire;
+  style?: TextStyle;
+  tone?: Tone;
+  color?: string;
+  size?: number;
+  fontWeight?: TextWeight;
+  mono?: boolean;
+}
+
 export const Text = 'text' as unknown as <K extends Key>(props: {
   id?: string;
   k?: K;
   v?: string;
+  n?: MatchNumWire;
+  spans?: (string | TextSpan)[];
   text?: MatchTextWire;
   args?: CatalogArgs[K];
   style?: TextStyle;
   tone?: Tone;
+  color?: string;
   align?: Align;
   maxLines?: number;
+  size?: number;
+  fontWeight?: TextWeight;
+  mono?: boolean;
   weight?: number;
+  flex?: number;
   children?: string | number;
 }) => VNode;
 
@@ -227,6 +339,9 @@ export const Num = 'num' as unknown as Primitive<{
   n: MatchNumWire;
   style?: TextStyle;
   tone?: Tone;
+  color?: string;
+  size?: number;
+  fontWeight?: TextWeight;
   weight?: number;
 }>;
 
@@ -236,6 +351,8 @@ export const Icon = 'icon' as unknown as Primitive<{
   size?: number;
   symbol?: string;
   tone?: Tone;
+  color?: string;
+  rot?: number;
 }>;
 
 export const Tile = 'tile' as unknown as Primitive<{
@@ -279,14 +396,28 @@ export const Button = 'button' as unknown as Primitive<{
   style?: ButtonStyle;
   surface?: Surface;
   tone?: Tone;
+  bg?: string | string[];
+  color?: string;
+  border?: string;
+  radius?: number;
+  w?: number;
+  h?: number;
+  pad?: number;
+  padX?: number;
+  padY?: number;
   lit?: boolean;
   off?: boolean;
   busy?: boolean;
   fill?: boolean;
+  compact?: boolean;
+  menuStyle?: MenuStyle;
+  items?: Child;
   weight?: number;
+  flex?: number;
+  children?: Child;
 }>;
 
-export const Switch = 'switch' as unknown as Primitive<{
+export const Toggle = 'toggle' as unknown as Primitive<{
   id?: string;
   on: boolean;
   label: TextProp;
@@ -295,6 +426,8 @@ export const Switch = 'switch' as unknown as Primitive<{
   arg?: string;
   onTap?: (arg: string) => void;
 }>;
+
+export const Switch = Toggle;
 
 export const Choice = 'choice' as unknown as Primitive<{
   id?: string;
@@ -327,6 +460,9 @@ export const Menu = 'menu' as unknown as Primitive<{
   id?: string;
   label: TextProp;
   icon?: string;
+  tone?: Tone;
+  /** Trigger look: `fill` (default green capsule/chip), `chip` (a neutral unlit chip), `link` (bare green text). */
+  style?: MenuStyle;
   compact?: boolean;
   items?: Child;
   children?: Child;

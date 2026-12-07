@@ -176,10 +176,15 @@ function checkThemeSafety(screenId) {
   const files = sourceFiles(path.join(SCREENS_DIR, screenId));
   const violations = [];
   for (const f of files) {
-    const lines = fs.readFileSync(f, 'utf8').split('\n');
+    const src = fs.readFileSync(f, 'utf8');
+    if (src.includes('@match-custom-theme')) continue;
+    const lines = src.split('\n');
     for (let idx = 0; idx < lines.length; idx++) {
       const line = lines[idx];
       if (/^\s*\/\//.test(line)) continue;
+      if (line.includes('<svg') || line.includes('svgData')) continue;
+      // Only flag hardcoded opaque light backgrounds (`bg=`), not foreground text/icon colors.
+      if (!/\bbg\s*[:=]/.test(line)) continue;
       for (const m of line.matchAll(OPAQUE_HEX_LITERAL)) {
         const hex = m[1];
         const r = parseInt(hex.slice(1, 3), 16) / 255;

@@ -14,8 +14,10 @@ export type Tone =
   | 'orange';
 
 export type Align = 'leading' | 'center' | 'trailing';
-export type VAlign = 'top' | 'center' | 'bottom';
-export type Surface = 'default' | 'glass' | 'glass-tint' | 'elevated' | 'inset' | 'solid' | 'soft';
+export type VAlign = 'top' | 'center' | 'bottom' | 'baseline';
+export type Surface = 'default' | 'glass' | 'glass-tint' | 'elevated' | 'inset' | 'solid' | 'soft' | 'line';
+export type Justify = 'start' | 'center' | 'end' | 'between' | 'around';
+export type ChartKind = 'bar' | 'ring' | 'line' | 'area';
 
 export type TextStyle =
   | 'display'
@@ -48,7 +50,8 @@ export type ButtonStyle =
 export type StatStyle = 'hero' | 'small';
 export type RowFit = 'stack' | 'wrap';
 export type AvatarSize = 'xs' | 's' | 'm' | 'l';
-export type InputKind = 'text' | 'multiline' | 'search';
+export type InputKind = 'text' | 'multiline' | 'search' | 'email' | 'password' | 'number' | 'slider';
+export type MenuStyle = 'fill' | 'chip' | 'link';
 export type BoxAlign = 'top-start' | 'top-end' | 'top' | 'bottom-start' | 'bottom-end' | 'bottom' | 'center';
 export type ImageFit = 'cover' | 'contain' | 'fit-width';
 export type TabsStyle = 'pills' | 'segmented' | 'scroll' | 'glass';
@@ -155,6 +158,7 @@ export interface MatchScreenWire {
   sheet?: MatchSheetWire;
   bg?: string;
   footFloat?: boolean;
+  anim?: boolean;
 }
 
 export interface MatchCommandWire {
