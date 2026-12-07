@@ -91,7 +91,7 @@ function applySurface(e, n) {
     const stops = String(n.bg).split(',').map((s) => s.trim()).filter(Boolean)
     e.style.background = stops.length > 1 ? `linear-gradient(180deg, ${stops.join(', ')})` : stops[0]
   }
-  if (n.bd && n.t === 'card') e.style.border = `1px solid ${n.bd}`
+  if (n.bd && n.t === 'card') e.style.border = n.bd === 'none' ? '0' : `1px solid ${n.bd}`
   if (n.r !== undefined) e.style.borderRadius = n.r + 'px'
   if (n.w) { e.style.width = n.w + 'px'; e.style.flex = '0 0 auto' }
   if (n.h) e.style.height = n.h + 'px'
@@ -129,9 +129,18 @@ function gridReadsWithinTwoLines(grid) {
   return true
 }
 
-function nodeGrowsInRow(child) {
+// On box/card/img, `w` is an explicit pixel width—not a flex weight.
+function hasFlexWeight(child) {
   if (!child || typeof child !== 'object') return false
-  if (typeof child.w === 'number') return child.w > 0
+  if (child.t === 'box' || child.t === 'card' || child.t === 'img') return false
+  return typeof child.w === 'number' && child.w > 0
+}
+
+function nodeGrowsInRow(child, hasExplicitWeight = false) {
+  if (!child || typeof child !== 'object') return false
+  if (hasFlexWeight(child)) return true
+  if (child.t === 'box' || child.t === 'card' || child.t === 'img') return false
+  if (hasExplicitWeight) return false
   if (child.t === 'col' || child.t === 'stat' || child.t === 'list' || child.t === 'bar') return true
   if (child.t === 'button') return typeof child.fill === 'boolean' ? child.fill : (child.s === 'primary' || child.s === 'outline')
   return false
@@ -156,6 +165,47 @@ function ensureMenuCloseListener() {
   })
 }
 
+// Glisse-inspired SVG displacement lens filter for iOS 26 Liquid Glass refraction.
+let glassSvgInjected = false
+function ensureLiquidGlassSvg() {
+  if (glassSvgInjected || typeof document === 'undefined') return
+  glassSvgInjected = true
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  svg.setAttribute('aria-hidden', 'true')
+  svg.style.cssText = 'position:fixed;width:0;height:0;pointer-events:none;overflow:hidden'
+  const mapSvg = encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">' +
+      '<defs>' +
+        '<linearGradient id="gx" x1="0" y1="0" x2="1" y2="0">' +
+          '<stop offset="0%" stop-color="#ff8080"/>' +
+          '<stop offset="12%" stop-color="#808080"/>' +
+          '<stop offset="88%" stop-color="#808080"/>' +
+          '<stop offset="100%" stop-color="#008080"/>' +
+        '</linearGradient>' +
+        '<linearGradient id="gy" x1="0" y1="0" x2="0" y2="1">' +
+          '<stop offset="0%" stop-color="#80ff80"/>' +
+          '<stop offset="14%" stop-color="#808080"/>' +
+          '<stop offset="86%" stop-color="#808080"/>' +
+          '<stop offset="100%" stop-color="#800080"/>' +
+        '</linearGradient>' +
+      '</defs>' +
+      '<rect width="200" height="200" fill="#808080"/>' +
+      '<rect width="200" height="200" fill="url(#gx)" style="mix-blend-mode:overlay"/>' +
+      '<rect width="200" height="200" fill="url(#gy)" style="mix-blend-mode:overlay"/>' +
+    '</svg>'
+  )
+  svg.innerHTML = `
+    <defs>
+      <filter id="match-liquid-glass" x="-8%" y="-8%" width="116%" height="116%" color-interpolation-filters="sRGB">
+        <feImage href="data:image/svg+xml,${mapSvg}" result="lensMap" preserveAspectRatio="none"/>
+        <feDisplacementMap in="SourceGraphic" in2="lensMap" scale="14" xChannelSelector="R" yChannelSelector="G" result="refracted"/>
+        <feGaussianBlur in="refracted" stdDeviation="0.4" result="soft"/>
+      </filter>
+    </defs>
+  `
+  document.body?.appendChild(svg)
+}
+
 export function renderMatchScreen(
   screen,
   {
@@ -171,6 +221,7 @@ export function renderMatchScreen(
   },
 ) {
   ensureMenuCloseListener()
+  ensureLiquidGlassSvg()
   const fmt = createFormatter(catalog, locale)
   const measures = []
   const isAndroid = platform === 'android'
@@ -195,8 +246,9 @@ export function renderMatchScreen(
       case 'list': {
         const e = el('div', n.t === 'list' ? 'm-list' : 'm-col')
         e.style.gap = (n.gap ?? 8) + 'px'
+        if (n.pad !== undefined) e.style.padding = n.pad + 'px'
         if (n.align === 'center') e.style.alignItems = 'center'
-        else if (n.align === 'trailing') e.style.alignItems = 'flex-end'
+        else if (n.align === 'trailing' || n.align === 'end') e.style.alignItems = 'flex-end'
         for (const child of n.c || []) e.append(renderNode(child))
         return e
       }
@@ -213,7 +265,8 @@ export function renderMatchScreen(
 
       case 'row': {
         const children = n.c || []
-        const hasGrower = children.some(nodeGrowsInRow)
+        const hasExplicitWeight = children.some(hasFlexWeight)
+        const hasGrower = children.some((c) => nodeGrowsInRow(c, hasExplicitWeight))
         const hasTile = children.some((c) => c.t === 'tile')
         const spread = n.fit === 'stack' && !hasGrower && children.length >= 2
         const e = el(
@@ -223,12 +276,18 @@ export function renderMatchScreen(
             (spread ? ' m-spread' : ''),
         )
         e.style.gap = (n.gap ?? 8) + 'px'
+        if (n.pad !== undefined) e.style.padding = n.pad + 'px'
+        if (n.valign === 'top') e.style.alignItems = 'flex-start'
+        else if (n.valign === 'bottom') e.style.alignItems = 'flex-end'
+        else if (n.valign === 'center') e.style.alignItems = 'center'
         for (const child of children) {
           if (hasGrower && child.t === 'spacer') continue
           const k = renderNode(child)
-          if (nodeGrowsInRow(child)) {
+          if (nodeGrowsInRow(child, hasExplicitWeight)) {
             k.classList.add('m-grow')
-            if (typeof child.w === 'number' && child.w > 0) k.style.flex = `${child.w} 1 0`
+            if (hasFlexWeight(child)) k.style.flex = `${child.w} 1 0`
+          } else if (child.t === 'col' || child.t === 'text' || child.t === 'num') {
+            k.style.flex = '0 0 auto'
           }
           if (trailsWhenStacked(child)) k.classList.add('m-trail-stacked')
           e.append(k)
@@ -264,7 +323,17 @@ export function renderMatchScreen(
       case 'text': {
         const e = el('div', `m-text m-t-${n.s || 'body'}`, fmt.textOf(n))
         if (n.align === 'center') { e.style.textAlign = 'center'; e.style.width = '100%' }
-        else if (n.align === 'trailing') { e.style.textAlign = 'right'; e.style.width = '100%' }
+        else if (n.align === 'trailing' || n.align === 'end') { e.style.textAlign = 'right'; e.style.width = '100%' }
+        if (n.ml === 1) {
+          e.style.whiteSpace = 'nowrap'
+          e.style.overflow = 'hidden'
+          e.style.textOverflow = 'ellipsis'
+        } else if (typeof n.ml === 'number' && n.ml > 1) {
+          e.style.display = '-webkit-box'
+          e.style.webkitLineClamp = String(n.ml)
+          e.style.webkitBoxOrient = 'vertical'
+          e.style.overflow = 'hidden'
+        }
         return addTone(e, n.tone, true)
       }
 
@@ -316,11 +385,20 @@ export function renderMatchScreen(
 
       case 'card': {
         const isTap = !!n.a
-        const e = el(isTap ? 'button' : 'div', 'm-card' + (n.tone ? ' m-card-tinted' : '') + (isTap ? ' m-tappable' : ''))
+        const isGlass = n.sf === 'glass' || n.sf === 'glass-tint'
+        const e = el(
+          isTap ? 'button' : 'div',
+          'm-card' +
+            (n.tone ? ' m-card-tinted' : '') +
+            (isGlass ? ' m-glass' + (n.sf === 'glass-tint' ? ' m-glass-tint' : '') : '') +
+            (isTap ? ' m-tappable' : ''),
+        )
         if (isTap) e.type = 'button'
         addTone(e, n.tone)
         applySurface(e, n)
         if (n.bleed) e.style.padding = '0'
+        else if (n.pad !== undefined) e.style.padding = n.pad + 'px'
+        if (n.gap !== undefined) e.style.gap = n.gap + 'px'
         for (const child of n.c || []) e.append(renderNode(child))
         if (isTap) {
           e.title = `tap: ${n.a}${n.x ? ' (' + n.x + ')' : ''}`
@@ -371,9 +449,10 @@ export function renderMatchScreen(
         const lbl = n.label ? fmt.textOf(n.label) : ''
         const isPlainCircle = (style === 'plain' || style === 'cancel') && !lbl && !!n.i
         const effectiveTone = n.tone || n.label?.tone
+        const isGlassBtn = style === 'glass' || style === 'glass-prominent'
         const e = el(
           'button',
-          `m-btn m-btn-${style}${isPlainCircle ? ' m-btn-plain-circle' : ''}${n.lit ? ' m-lit' : ''}${n.off ? ' m-off' : ''}`,
+          `m-btn m-btn-${style}${isGlassBtn ? ' m-glass' : ''}${style === 'glass-prominent' ? ' m-glass-tint' : ''}${isPlainCircle ? ' m-btn-plain-circle' : ''}${n.lit ? ' m-lit' : ''}${n.off ? ' m-off' : ''}`,
         )
         if (n.fill === true) e.style.width = '100%'
         else if (n.fill === false) e.style.width = 'auto'
@@ -392,6 +471,7 @@ export function renderMatchScreen(
         } else if (lbl) {
           e.setAttribute('aria-label', lbl)
         }
+        if (n.ti) e.append(createIcon(n.ti))
         if (n.off) e.disabled = true
         e.title = `action: ${n.a}${n.x ? ' (' + n.x + ')' : ''}`
         e.onclick = (ev) => {
@@ -517,10 +597,11 @@ export function renderMatchScreen(
       }
 
       case 'tabs': {
-        const e = el('div', 'm-tabs')
+        const isGlass = n.s === 'glass'
+        const e = el('div', 'm-tabs' + (isGlass ? ' m-tabs-glass' : ''))
         e.setAttribute('role', 'tablist')
         for (const item of n.items || []) {
-          const tab = el('button', 'm-tab' + (item.on ? ' on' : ''), fmt.textOf(item.label))
+          const tab = el('button', 'm-tab' + (isGlass ? ' m-glass' : '') + (item.on ? ' on' : ''), fmt.textOf(item.label))
           tab.type = 'button'
           tab.setAttribute('role', 'tab')
           tab.setAttribute('aria-selected', String(!!item.on))
@@ -570,11 +651,21 @@ export function renderMatchScreen(
 
       case 'chip': {
         const isTap = !!n.a
-        const e = el(isTap ? 'button' : 'span', 'm-chip' + (n.lit ? ' m-lit' : '') + (isTap ? ' m-tappable' : ''))
+        const isBadge = !isTap && n.label?.s === 'badge'
+        const isGlass = n.sf === 'glass' || n.sf === 'glass-tint'
+        const e = el(
+          isTap ? 'button' : 'span',
+          'm-chip' +
+            (isBadge ? ' m-chip-badge' : '') +
+            (isGlass ? ' m-glass' + (n.sf === 'glass-tint' ? ' m-glass-tint' : '') : '') +
+            (n.lit ? ' m-lit' : '') +
+            (isTap ? ' m-tappable' : ''),
+        )
         if (isTap) e.type = 'button'
         addTone(e, n.tone)
         if (n.i) e.append(createIcon(n.i))
         if (n.label) e.append(el('span', '', fmt.textOf(n.label)))
+        if (n.ti) e.append(createIcon(n.ti))
         if (isTap) {
           e.onclick = () => ctx.onTap(n.a, n.x || '')
         }
@@ -583,17 +674,21 @@ export function renderMatchScreen(
 
       case 'box': {
         // Z-stack: every child shares one grid cell; al places it.
-        const e = el('div', 'm-box')
+        const isGlass = n.sf === 'glass' || n.sf === 'glass-tint'
+        const e = el('div', 'm-box' + (isGlass ? ' m-glass' + (n.sf === 'glass-tint' ? ' m-glass-tint' : '') : ''))
         e.style.display = 'grid'
+        addTone(e, n.tone)
         applySurface(e, n)
+        if (n.fill === false && !n.w) { e.style.width = 'fit-content'; e.style.flex = '0 0 auto' }
         if (n.pad !== undefined) e.style.padding = n.pad + 'px'
         if (n.bd) e.style.border = `${n.bw || 1}px ${n.dash ? 'dashed' : 'solid'} ${n.bd}`
         const [v, h] = BOX_ALIGN[n.al] || ['stretch', 'stretch']
         for (const child of n.c || []) {
           const c = renderNode(child)
+          const [cv, ch] = (child && child.t === 'box' && child.al && BOX_ALIGN[child.al]) || [v, h]
           c.style.gridArea = '1 / 1'
-          c.style.alignSelf = v
-          c.style.justifySelf = h
+          c.style.alignSelf = cv
+          c.style.justifySelf = ch
           e.append(c)
         }
         return e

@@ -263,41 +263,158 @@ function raceDial(slot, textOf) {
   return card
 }
 
-function sized(el, slot) {
-  const box = Array.isArray(slot.box) ? slot.box : []
+const SLOT_INTRINSIC_SIZES = {
+  search_field: [0, 40],
+  invite_poster: [0, 152],
+  route_width: [0, 32],
+  other_width: [0, 32],
+  other_opacity: [0, 32],
+  nav_progress: [0, 8],
+  status_spinner: [32, 32],
+  explore_featured: [0, 176],
+  trim_preview_map: [0, 150],
+  map_style_preview: [0, 220],
+  ad_map: [0, 180],
+  heart_zone_bar: [0, 12],
+  heart_chart: [0, 120],
+  preview_profile: [0, 84],
+  eyes_free_ring: [160, 160],
+  backby_time: [0, 88],
+  backby_contacts: [0, 56],
+}
+
+function hashStr(s) {
+  let h = 2166136261
+  for (let i = 0; i < s.length; i++) {
+    h = Math.imul(h ^ s.charCodeAt(i), 16777619)
+  }
+  return Math.abs(h)
+}
+
+function trailThumb(slot, name) {
+  const id = name.slice('trail_thumb:'.length)
+  const h = hashStr(id)
+  const box = Array.isArray(slot.box) ? slot.box : [44, 44]
+  const w = Number(box[0] || 44)
+  const hh = Number(box[1] || 44)
+  const isCluster = (slot.n || 0) > 1
+  const colors = ['#2D6A4F', '#C17A0F', '#C93B2B', '#2D6A4F']
+  const stroke = colors[h % colors.length]
+  const paths = [
+    'M 10 34 C 14 26, 18 20, 24 22 C 29 24, 32 16, 35 10',
+    'M 22 11 C 32 11, 35 20, 32 28 C 29 35, 16 35, 12 28 C 9 21, 13 11, 22 11 Z',
+    'M 10 24 C 16 14, 28 14, 34 22 C 28 31, 16 31, 10 24 Z',
+    'M 11 33 L 33 13',
+    'M 11 32 C 16 29, 20 18, 25 18 C 30 18, 31 11, 35 12',
+  ]
+  const card = el('div', 'm-slot-thumb')
+  card.style.cssText = `box-sizing:border-box;width:${w}px;height:${hh}px;border-radius:10px;background:var(--m-sunken);border:0.5px solid var(--m-line);display:flex;align-items:center;justify-content:center;overflow:hidden;flex:0 0 auto;`
+  if (isCluster) {
+    card.innerHTML = `<svg width="${w}" height="${hh}" viewBox="0 0 44 44" aria-hidden="true">
+      <path d="M 13 28 C 16 20, 21 15, 29 11" fill="none" stroke="#C93B2B" stroke-width="2.4" stroke-linecap="round"/>
+      <path d="M 13 28 C 19 22, 26 20, 34 21" fill="none" stroke="#2D6A4F" stroke-width="2.4" stroke-linecap="round"/>
+      <path d="M 13 28 C 20 28, 27 30, 34 33" fill="none" stroke="#C17A0F" stroke-width="2.4" stroke-linecap="round"/>
+      <circle cx="13" cy="28" r="3" fill="var(--m-ink)"/>
+    </svg>`
+  } else {
+    const d = paths[h % paths.length]
+    card.innerHTML = `<svg width="${w}" height="${hh}" viewBox="0 0 44 44" aria-hidden="true">
+      <path d="${d}" fill="none" stroke="${stroke}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>`
+  }
+  return card
+}
+
+function searchFieldSlot() {
+  const wrap = el('div', 'm-slot-card')
+  wrap.style.cssText = 'box-sizing:border-box;width:100%;height:40px;border-radius:20px;padding:0 14px;display:flex;align-items:center;gap:8px;color:var(--m-dim);font-size:14px;border:1px solid var(--m-line);'
+  wrap.innerHTML = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span>Search trails, places, events…</span>`
+  return wrap
+}
+
+function sliderSlot(slot) {
+  const wrap = el('div', '')
+  const frac = Math.max(0, Math.min(1, slot.n != null ? (slot.n > 1 ? slot.n / 10 : slot.n) : 0.5))
+  wrap.style.cssText = 'box-sizing:border-box;width:100%;height:32px;display:flex;align-items:center;padding:0 4px;'
+  wrap.innerHTML = `<div style="position:relative;width:100%;height:4px;border-radius:2px;background:var(--m-line);">
+    <div style="width:${Math.round(frac * 100)}%;height:100%;border-radius:2px;background:var(--m-green);"></div>
+    <div style="position:absolute;top:50%;left:${Math.round(frac * 100)}%;transform:translate(-50%,-50%);width:20px;height:20px;border-radius:50%;background:#fff;border:1px solid var(--m-line);box-shadow:0 1px 3px rgba(0,0,0,.18);"></div>
+  </div>`
+  return wrap
+}
+
+function navProgressSlot(slot) {
+  const pct = Math.max(0, Math.min(100, Math.round((slot.n ?? 0.45) * 100)))
+  const color = slot.state === 'off_route' ? 'var(--m-red)' : 'var(--m-green)'
+  const wrap = el('div', '')
+  wrap.style.cssText = 'box-sizing:border-box;width:100%;height:6px;border-radius:3px;background:var(--m-line);overflow:hidden;'
+  wrap.innerHTML = `<div style="width:${pct}%;height:100%;border-radius:3px;background:${color};"></div>`
+  return wrap
+}
+
+function spinnerSlot() {
+  const wrap = el('div', '')
+  wrap.style.cssText = 'box-sizing:border-box;width:32px;height:32px;display:flex;align-items:center;justify-content:center;'
+  wrap.innerHTML = `<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="var(--m-line)" stroke-width="2.5"/><path d="M12 3a9 9 0 0 1 9 9" fill="none" stroke="var(--m-green)" stroke-width="2.5" stroke-linecap="round"/></svg>`
+  return wrap
+}
+
+function invitePosterSlot() {
+  const card = el('div', 'm-slot-card')
+  card.style.cssText = 'box-sizing:border-box;width:100%;height:152px;border-radius:16px;background:linear-gradient(135deg,#1C4B3B,#2D6A4F 60%,#40916C);color:#fff;padding:16px;display:flex;flex-direction:column;justify-content:flex-end;gap:4px;'
+  card.innerHTML = `<span style="font-size:10px;font-weight:700;letter-spacing:.08em;opacity:.8;">TRAIL EVENT</span><span style="font-size:16px;font-weight:700;">Doi Suthep Sunrise Hike</span>`
+  return card
+}
+
+function sized(nodeEl, slot, baseName) {
+  const fallbackBox = SLOT_INTRINSIC_SIZES[baseName] || []
+  const box = Array.isArray(slot.box) && slot.box.length ? slot.box : fallbackBox
   const w = Number(box[0] || 0)
   const h = Number(box[1] || 0)
+  nodeEl.style.boxSizing = 'border-box'
   if (w > 0) {
-    el.style.width = w + 'px'
-    el.style.minWidth = w + 'px'
-    el.style.maxWidth = w + 'px'
-    el.style.flex = '0 0 auto'
+    nodeEl.style.width = w + 'px'
+    nodeEl.style.minWidth = w + 'px'
+    nodeEl.style.maxWidth = w + 'px'
+    nodeEl.style.flex = '0 0 auto'
   } else if (box.length) {
-    el.style.width = '100%'
-    el.style.minWidth = '0'
+    nodeEl.style.width = '100%'
+    nodeEl.style.minWidth = '0'
   }
   if (h > 0) {
-    el.style.height = h + 'px'
-    el.style.minHeight = h + 'px'
-    el.style.maxHeight = h + 'px'
-    el.style.overflow = 'hidden'
+    nodeEl.style.height = h + 'px'
+    nodeEl.style.minHeight = h + 'px'
+    nodeEl.style.maxHeight = h + 'px'
+    nodeEl.style.overflow = 'hidden'
   }
-  return el
+  if (nodeEl.classList.contains('m-slot-fallback') && ((w > 0 && w <= 84) || (h > 0 && h <= 48))) {
+    nodeEl.classList.add('m-slot-compact')
+  }
+  return nodeEl
 }
 
 export function renderSlot(slot, ctx) {
   const name = slot.slot || ''
+  const baseName = name.includes(':') ? name.slice(0, name.indexOf(':')) : name
   if (ctx?.slotMode === 'parity') {
-    return sized(el('div', 'm-slot-parity', `slot: ${name}`), slot)
+    const p = el('div', 'm-slot-parity', `slot: ${name}`)
+    p.title = `slot: ${name}`
+    return sized(p, slot, baseName)
   }
-  if (name === 'compass_dial') return sized(compassDial(slot, ctx.textOf), slot)
-  if (name === 'cell_bars') return sized(cellBars(slot, ctx.textOf), slot)
-  if (name === 'trail_map_card') return sized(trailMapCard(slot, ctx.textOf), slot)
-  if (name === 'elevation_profile' || name === 'elevation') return sized(elevationProfile(slot), slot)
-  if (name === 'weather_forecast') return sized(weatherForecast(), slot)
-  if (name === 'photos') return sized(photosStrip(slot), slot)
-  if (name === 'offline_storage_bar') return sized(offlineStorageBar(), slot)
-  if (name === 'race_dial') return sized(raceDial(slot, ctx.textOf), slot)
+  if (name.startsWith('trail_thumb:')) return sized(trailThumb(slot, name), slot, baseName)
+  if (name === 'search_field') return sized(searchFieldSlot(), slot, baseName)
+  if (name === 'route_width' || name === 'other_width' || name === 'other_opacity') return sized(sliderSlot(slot), slot, baseName)
+  if (name === 'nav_progress') return sized(navProgressSlot(slot), slot, baseName)
+  if (name === 'status_spinner') return sized(spinnerSlot(), slot, baseName)
+  if (name === 'invite_poster') return sized(invitePosterSlot(), slot, baseName)
+  if (name === 'compass_dial') return sized(compassDial(slot, ctx.textOf), slot, baseName)
+  if (name === 'cell_bars') return sized(cellBars(slot, ctx.textOf), slot, baseName)
+  if (name === 'trail_map_card' || name === 'map_style_preview' || name === 'trim_preview_map' || name === 'ad_map') return sized(trailMapCard(slot, ctx.textOf), slot, baseName)
+  if (name === 'elevation_profile' || name === 'elevation' || name === 'preview_profile') return sized(elevationProfile(slot), slot, baseName)
+  if (name === 'weather_forecast') return sized(weatherForecast(), slot, baseName)
+  if (name === 'photos') return sized(photosStrip(slot), slot, baseName)
+  if (name === 'offline_storage_bar') return sized(offlineStorageBar(), slot, baseName)
+  if (name === 'race_dial') return sized(raceDial(slot, ctx.textOf), slot, baseName)
 
   const bits = [
     slot.label && ctx.textOf(slot.label),
@@ -305,5 +422,10 @@ export function renderSlot(slot, ctx) {
     slot.x,
     slot.n != null ? 'n=' + slot.n : null,
   ].filter(Boolean)
-  return sized(el('div', 'm-slot-fallback', `slot: ${name}${bits.length ? ' · ' + bits.join(' · ') : ''}`), slot)
+  const full = `slot: ${name}${bits.length ? ' · ' + bits.join(' · ') : ''}`
+  const box = Array.isArray(slot.box) && slot.box.length ? slot.box : (SLOT_INTRINSIC_SIZES[baseName] || [])
+  const compact = (Number(box[0] || 0) > 0 && Number(box[0]) <= 84) || (Number(box[1] || 0) > 0 && Number(box[1]) <= 48)
+  const fb = el('div', 'm-slot-fallback', compact ? baseName : full)
+  fb.title = full
+  return sized(fb, slot, baseName)
 }

@@ -445,12 +445,12 @@ body {
 .match-root {
   --m-scale: 1;
   /* iOS Light Page Palette (Theme.swift OT.* + MatchColors.page) */
-  --m-bg: #ECEEE9;
+  --m-bg: #F3F1EC;
   --m-raised: #FFFFFF;
-  --m-sunken: #F1F3EF;
+  --m-sunken: #ECEAE4;
   --m-chip-bg: #FFFFFF;
-  --m-line: #E4E8E0;
-  --m-outline-border: #E4E8E0;
+  --m-line: #E2DFD7;
+  --m-outline-border: #E2DFD7;
   --m-ink: #15171A;
   --m-soft: #3A4038;
   --m-dim: #6B726A;
@@ -459,7 +459,7 @@ body {
 
   --m-green: #1A8A5A;
   --m-green-ink: #FFFFFF;
-  --m-amber: #E0A94A;
+  --m-amber: #B86B00;
   --m-red: #C0392B;
   --m-blue: #2E78C9;
   --m-violet: #C77DFF;
@@ -679,9 +679,9 @@ body {
 .m-t-caption { font-size: 0.800em; font-weight: 400; color: var(--m-caption); line-height: 1.28; }
 .m-t-hero    { font-size: 2.267em; font-weight: 700; color: var(--m-ink); line-height: 1.1; font-variant-numeric: tabular-nums; }
 .m-t-value   { font-size: 1.133em; font-weight: 700; color: var(--m-ink); line-height: 1.2; font-variant-numeric: tabular-nums; }
-.m-t-lead    { font-size: 1.000em; font-weight: 700; color: var(--m-ink); line-height: 1.25; }
+.m-t-lead    { font-size: 1.000em; font-weight: 600; color: var(--m-ink); line-height: 1.25; letter-spacing: -0.01em; }
 .m-t-detail  { font-size: 0.867em; font-weight: 400; color: var(--m-dim); line-height: 1.28; }
-.m-t-mono    { font-size: 0.867em; font-weight: 400; font-family: var(--font-mono); color: var(--m-ink); }
+.m-t-mono    { font-size: 0.900em; font-weight: 600; font-family: var(--font-sans); font-variant-numeric: tabular-nums; color: var(--m-ink); }
 .m-t-button  { font-size: 1.000em; font-weight: 600; color: var(--m-ink); }
 .m-t-eyebrow { font-size: 0.733em; font-weight: 800; color: var(--m-dim); text-transform: uppercase; letter-spacing: 0.08em; line-height: 1.2; }
 .m-t-badge   {
@@ -1470,6 +1470,101 @@ body {
   border-color: transparent;
 }
 .m-chip.m-tappable { cursor: pointer; }
+.m-chip.m-chip-badge {
+  min-height: 20px;
+  min-width: 20px;
+  padding: 0 6px;
+  justify-content: center;
+  font-size: 0.72em;
+  font-weight: 700;
+  line-height: 1;
+  border: 2px solid var(--m-bg);
+  transform: translate(3px, 3px);
+}
+
+/* ── iOS 26 Liquid Glass (Glisse-inspired refraction, specular rim & depth) ── */
+.match-root[data-platform="ios"] .m-glass {
+  position: relative;
+  background: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.56) 0%,
+    rgba(255, 255, 255, 0.28) 52%,
+    rgba(255, 255, 255, 0.42) 100%
+  );
+  backdrop-filter: blur(18px) saturate(195%) brightness(1.06);
+  -webkit-backdrop-filter: blur(18px) saturate(195%) brightness(1.06);
+  border: 1px solid rgba(255, 255, 255, 0.62);
+  box-shadow:
+    0 12px 32px rgba(18, 26, 20, 0.14),
+    0 2px 8px rgba(18, 26, 20, 0.08),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.92),
+    inset 1px 0 1px rgba(255, 255, 255, 0.52),
+    inset 0 -1.5px 2px rgba(255, 255, 255, 0.34),
+    inset 0 0 18px rgba(255, 255, 255, 0.22);
+}
+@supports (backdrop-filter: url(#match-liquid-glass)) {
+  .match-root[data-platform="ios"] .m-glass {
+    backdrop-filter: url(#match-liquid-glass) blur(14px) saturate(200%) brightness(1.06);
+  }
+}
+.match-root[data-platform="ios"] .m-glass::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.42) 0%,
+    rgba(255, 255, 255, 0.08) 38%,
+    rgba(255, 255, 255, 0) 62%,
+    rgba(255, 255, 255, 0.22) 100%
+  );
+  mix-blend-mode: overlay;
+}
+.match-root[data-platform="ios"][data-theme="dark"] .m-glass,
+.match-root[data-platform="ios"][data-theme="cockpit"] .m-glass {
+  background: linear-gradient(
+    155deg,
+    rgba(46, 54, 49, 0.58) 0%,
+    rgba(24, 30, 27, 0.38) 54%,
+    rgba(38, 46, 42, 0.48) 100%
+  );
+  border-color: rgba(255, 255, 255, 0.22);
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.44),
+    0 2px 8px rgba(0, 0, 0, 0.28),
+    inset 0 1.25px 0.75px rgba(255, 255, 255, 0.34),
+    inset 0 -1px 1.5px rgba(255, 255, 255, 0.12),
+    inset 0 0 16px rgba(255, 255, 255, 0.06);
+}
+.match-root[data-platform="ios"] .m-glass.m-glass-tint {
+  background: linear-gradient(
+    155deg,
+    color-mix(in srgb, var(--m-tone, var(--m-green)) 34%, rgba(255, 255, 255, 0.36)) 0%,
+    color-mix(in srgb, var(--m-tone, var(--m-green)) 22%, rgba(255, 255, 255, 0.18)) 100%
+  );
+  border-color: color-mix(in srgb, var(--m-tone, var(--m-green)) 45%, rgba(255, 255, 255, 0.65));
+}
+.match-root[data-platform="ios"] .m-btn-glass {
+  min-height: 40px;
+  padding: 8px 14px;
+  border-radius: 9999px;
+  color: var(--m-tone, var(--m-ink));
+}
+.match-root[data-platform="ios"] .m-btn-glass-prominent {
+  min-height: 44px;
+  padding: 10px 16px;
+  border-radius: 9999px;
+  color: #ffffff;
+  font-weight: 700;
+}
+.match-root[data-platform="android"] .m-glass {
+  background: color-mix(in srgb, var(--m-raised) 88%, transparent);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--m-line);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+}
 
 /* Peek divider (only shown in Web Studio non-parity mode) */
 .m-peek-divider {
@@ -1519,16 +1614,31 @@ body {
 /* ── Rich Dev Slot Cards ───────────────────────────────────────────────── */
 
 .m-slot-fallback {
+  box-sizing: border-box;
   border: 1px dashed var(--m-line);
   border-radius: 14px;
-  padding: 14px 12px;
+  padding: 10px 12px;
   background: var(--m-sunken);
   color: var(--m-dim);
-  font: 500 0.82em/1.35 var(--font-mono);
+  font: 500 0.82em/1.3 var(--font-mono);
   text-align: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.m-slot-fallback.m-slot-compact {
+  padding: 2px 4px;
+  border-radius: 10px;
+  font-size: 9px;
+  line-height: 1.1;
+  white-space: nowrap;
 }
 
 .m-slot-card {
+  box-sizing: border-box;
   border-radius: 14px;
   background: var(--m-sunken);
   border: 1px solid var(--m-line);
