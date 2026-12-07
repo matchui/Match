@@ -143,6 +143,7 @@ export interface MatchDialogWire {
 export interface MatchSheetWire {
   id: string;
   title?: MatchTextWire;
+  bg?: string;
   body: MatchNodeWire[];
   foot: MatchNodeWire[];
   dismiss: string;

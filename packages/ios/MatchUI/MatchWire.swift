@@ -18,7 +18,7 @@ public struct MatchText: Codable, Equatable, Sendable {
     public let color: String?
     public let align: String?
     public let maxLines: Int?
-    public let size: Int?
+    public let size: Double?
     public let weight: String?
     public let mono: Bool?
 
@@ -34,23 +34,23 @@ public struct MatchText: Codable, Equatable, Sendable {
 
 public struct MatchStack: Codable, Equatable, Sendable {
     public let dir: String?
-    public let gap: Int?
+    public let gap: Double?
     public let align: String?
-    public let pad: Int?
-    public let padX: Int?
-    public let padY: Int?
+    public let pad: Double?
+    public let padX: Double?
+    public let padY: Double?
     public let surface: String?
     public let bg: String?
-    public let radius: Int?
-    public let w: Int?
-    public let h: Int?
+    public let radius: Double?
+    public let w: Double?
+    public let h: Double?
     public let border: String?
-    public let borderWidth: Int?
+    public let borderWidth: Double?
     public let dashed: Bool?
     public let bleed: Bool?
     public let fill: Bool?
-    public let offsetX: Int?
-    public let offsetY: Int?
+    public let offsetX: Double?
+    public let offsetY: Double?
     public let children: [MatchNode]?
 
     enum CodingKeys: String, CodingKey {
@@ -59,20 +59,20 @@ public struct MatchStack: Codable, Equatable, Sendable {
 }
 
 public struct MatchRow: Codable, Equatable, Sendable {
-    public let gap: Int?
+    public let gap: Double?
     public let fit: String?
     public let valign: String?
     public let justify: String?
-    public let pad: Int?
-    public let padX: Int?
-    public let padY: Int?
+    public let pad: Double?
+    public let padX: Double?
+    public let padY: Double?
     public let surface: String?
     public let bg: String?
-    public let radius: Int?
+    public let radius: Double?
     public let border: String?
-    public let borderWidth: Int?
-    public let w: Int?
-    public let h: Int?
+    public let borderWidth: Double?
+    public let w: Double?
+    public let h: Double?
     public let fill: Bool?
     public let children: [MatchNode]?
 
@@ -97,12 +97,12 @@ public struct MatchButton: Codable, Equatable, Sendable {
     public let bg: String?
     public let color: String?
     public let border: String?
-    public let radius: Int?
-    public let w: Int?
-    public let h: Int?
-    public let pad: Int?
-    public let padX: Int?
-    public let padY: Int?
+    public let radius: Double?
+    public let w: Double?
+    public let h: Double?
+    public let pad: Double?
+    public let padX: Double?
+    public let padY: Double?
     public let items: [MatchButton]?
     public let compact: Bool?
     public let children: [MatchNode]?
@@ -147,10 +147,10 @@ public struct MatchImage: Codable, Equatable, Sendable {
     public let hue: Int?
     public let fit: String?
     public let ratio: Double?
-    public let w: Int?
-    public let h: Int?
-    public let size: Int?
-    public let radius: Int?
+    public let w: Double?
+    public let h: Double?
+    public let size: Double?
+    public let radius: Double?
     public let rot: Double?
     public let color: String?
     public let ring: Bool?
@@ -165,7 +165,7 @@ public struct MatchImage: Codable, Equatable, Sendable {
 public struct MatchList: Codable, Equatable, Sendable {
     public let dir: String?
     public let cols: [Int]?
-    public let gap: Int?
+    public let gap: Double?
     public let children: [MatchNode]?
 
     enum CodingKeys: String, CodingKey { case dir, cols, gap, children = "c" }
@@ -177,9 +177,9 @@ public struct MatchChart: Codable, Equatable, Sendable {
     public let points: [Double]?
     public let xLabels: [String]?
     public let yLabels: [String]?
-    public let h: Int?
-    public let size: Int?
-    public let strokeWidth: Int?
+    public let h: Double?
+    public let size: Double?
+    public let strokeWidth: Double?
     public let color: String?
     public let bg: String?
     public let grid: Int?
@@ -216,6 +216,7 @@ public struct MatchDialog: Codable, Equatable, Sendable {
 public struct MatchSheet: Codable, Equatable, Sendable {
     public let id: String
     public let title: MatchText?
+    public let bg: String?
     public let body: [MatchNode]
     public let foot: [MatchNode]
     public let dismiss: String

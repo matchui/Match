@@ -8,7 +8,7 @@ public final class MatchAppModel: ObservableObject {
     @Published public private(set) var errorMessage: String?
     private var runtime: MatchJSXRuntime?
 
-    public init(bundleName: String) {
+    public init(bundleName: String, initialFactsJson: String = "{}") {
         guard let url = Bundle.main.url(forResource: bundleName, withExtension: "js"),
               let script = try? String(contentsOf: url, encoding: .utf8) else {
             errorMessage = "Missing bundle \(bundleName).js"
@@ -16,6 +16,9 @@ public final class MatchAppModel: ObservableObject {
         }
         do {
             let rt = try MatchJSXRuntime(script: script)
+            if initialFactsJson != "{}" {
+                rt.update(factsJson: initialFactsJson)
+            }
             self.runtime = rt
             self.screen = rt.screen()
         } catch {
@@ -36,16 +39,44 @@ public final class MatchAppModel: ObservableObject {
 public struct MatchAppHost: View {
     @StateObject private var model: MatchAppModel
     private let slot: (MatchSlot) -> AnyView
+    private let background: (() -> AnyView)?
+    private let backgroundScrollable: Bool
+    private let sheetBg: String?
 
-    public init(bundleName: String, @ViewBuilder slot: @escaping (MatchSlot) -> some View = { _ in EmptyView() }) {
-        _model = StateObject(wrappedValue: MatchAppModel(bundleName: bundleName))
+    public init(
+        bundleName: String,
+        initialFactsJson: String = "{}",
+        sheetBg: String? = nil,
+        @ViewBuilder slot: @escaping (MatchSlot) -> some View = { _ in EmptyView() }
+    ) {
+        _model = StateObject(wrappedValue: MatchAppModel(bundleName: bundleName, initialFactsJson: initialFactsJson))
         self.slot = { AnyView(slot($0)) }
+        self.background = nil
+        self.backgroundScrollable = true
+        self.sheetBg = sheetBg
+    }
+
+    public init<BG: View>(
+        bundleName: String,
+        initialFactsJson: String = "{}",
+        sheetBg: String? = nil,
+        scrollable: Bool = false,
+        @ViewBuilder background: @escaping () -> BG,
+        @ViewBuilder slot: @escaping (MatchSlot) -> some View = { _ in EmptyView() }
+    ) {
+        _model = StateObject(wrappedValue: MatchAppModel(bundleName: bundleName, initialFactsJson: initialFactsJson))
+        self.slot = { AnyView(slot($0)) }
+        self.background = { AnyView(background()) }
+        self.backgroundScrollable = scrollable
+        self.sheetBg = sheetBg
     }
 
     public var body: some View {
         let ctx = MatchRenderContext(onTap: model.tap, slot: slot)
         ZStack(alignment: .bottom) {
-            if let bg = model.screen?.bg {
+            if let background {
+                background().ignoresSafeArea()
+            } else if let bg = model.screen?.bg {
                 MatchBackdrop(spec: bg).ignoresSafeArea()
             } else {
                 Color.black.ignoresSafeArea()
@@ -54,25 +85,44 @@ public struct MatchAppHost: View {
             if let err = model.errorMessage {
                 Text(err).foregroundStyle(.red).padding()
             } else if let screen = model.screen {
-                ScrollView(showsIndicators: false) {
+                if background != nil && !backgroundScrollable {
                     VStack(alignment: .leading, spacing: 14) {
                         ForEach(Array((screen.peek + screen.body).enumerated()), id: \.offset) { _, node in
                             MatchNodeView(node: node, ctx: ctx)
                         }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    .padding(.bottom, screen.foot.isEmpty ? 24 : 96)
-                }
-
-                if !screen.foot.isEmpty {
-                    VStack(spacing: 8) {
-                        ForEach(Array(screen.foot.enumerated()), id: \.offset) { _, node in
-                            MatchNodeView(node: node, ctx: ctx)
+                        Spacer(minLength: 0)
+                        if !screen.foot.isEmpty {
+                            VStack(spacing: 8) {
+                                ForEach(Array(screen.foot.enumerated()), id: \.offset) { _, node in
+                                    MatchNodeView(node: node, ctx: ctx)
+                                }
+                            }
                         }
                     }
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
                     .padding(.bottom, 8)
+                } else {
+                    ScrollView(showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 14) {
+                            ForEach(Array((screen.peek + screen.body).enumerated()), id: \.offset) { _, node in
+                                MatchNodeView(node: node, ctx: ctx)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                        .padding(.bottom, screen.foot.isEmpty ? 24 : 96)
+                    }
+
+                    if !screen.foot.isEmpty {
+                        VStack(spacing: 8) {
+                            ForEach(Array(screen.foot.enumerated()), id: \.offset) { _, node in
+                                MatchNodeView(node: node, ctx: ctx)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 8)
+                    }
                 }
             }
         }
@@ -96,10 +146,16 @@ public struct MatchAppHost: View {
                             }
                         }
                     }
-                    .padding(20)
+                    .padding(18)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .background(Color(red: 0.085, green: 0.09, blue: 0.088).ignoresSafeArea())
+                .background {
+                    if let bg = sh.bg ?? sheetBg {
+                        MatchBackdrop(spec: bg).ignoresSafeArea()
+                    } else {
+                        Color(red: 0.085, green: 0.09, blue: 0.088).ignoresSafeArea()
+                    }
+                }
                 .presentationDetents([.large, .medium])
                 .presentationDragIndicator(.visible)
                 .preferredColorScheme(.dark)

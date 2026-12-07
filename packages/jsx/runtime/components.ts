@@ -86,6 +86,7 @@ export function ErrorDialog(props: {
 export const Sheet = '__sheet__' as unknown as Primitive<{
   id: string;
   title?: TextProp;
+  bg?: string;
   foot?: Child;
   dismiss?: string;
   onDismiss?: () => void;

@@ -460,6 +460,9 @@ function renderSheet(val: Child, ctx: RenderContext): MatchSheetWire | undefined
   if (p.title !== undefined && p.title !== null) {
     wire.title = renderTextProp(p.title, 'title');
   }
+  if (typeof p.bg === 'string' && p.bg) {
+    wire.bg = p.bg;
+  }
   return wire;
 }
 

@@ -63,6 +63,19 @@ public enum MatchStyle {
             "x": "xmark", "delete": "delete.left.fill", "trending-up": "chart.line.uptrend.xyaxis",
             "info": "info.circle", "send": "paperplane", "check": "checkmark", "search": "magnifyingglass",
             "star": "star.fill", "star-outline": "star",
+            "clock": "clock", "map-pin": "mappin.and.ellipse", "share": "square.and.arrow.up",
+            "mail": "envelope.fill", "ticket": "ticket.fill", "more-horizontal": "ellipsis",
+            "menu": "line.3.horizontal", "cloud-sun": "cloud.sun", "compass": "safari.fill",
+            "message-circle": "bubble.left.fill", "chevron-left": "chevron.left",
+            "sparkles": "sparkles", "calendar": "calendar", "check-circle": "checkmark.circle.fill",
+            "calendar-plus": "calendar.badge.plus", "safari": "safari", "flag": "flag",
+            "poster": "doc.richtext", "qr-viewfinder": "qrcode.viewfinder", "link": "link",
+            "airplane": "airplane", "airplane-departure": "airplane.departure",
+            "airplane-arrival": "airplane.arrival", "lock": "lock.fill",
+            "copy": "doc.on.doc", "download": "arrow.down.to.line",
+            "walk": "figure.walk", "seat": "figure.seated.seatbelt",
+            "passport": "book.closed.fill", "person": "person.crop.circle.fill",
+            "arrow-up-right": "arrow.up.right.circle.fill", "arrow-down-right": "arrow.down.right.circle.fill",
         ]
         return map[icon] ?? icon
     }
@@ -92,11 +105,20 @@ public struct MatchBackdrop: View {
 
 private extension View {
     @ViewBuilder
+    func matchClipIfNeeded(radius: CGFloat, enabled: Bool) -> some View {
+        if enabled {
+            self.clipShape(RoundedRectangle(cornerRadius: radius >= 999 ? 999 : radius, style: .continuous))
+        } else {
+            self
+        }
+    }
+
+    @ViewBuilder
     func matchGlass(surface: String?, tint: Color? = nil, interactive: Bool = false, radius: CGFloat) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius >= 999 ? 999 : radius, style: .continuous)
         if surface == "glass" || surface == "glass-tint" {
             if #available(iOS 26.0, *) {
-                let base: Glass = (surface == "glass-tint" && tint != nil) ? .regular.tint(tint!.opacity(0.28)) : .regular
+                let base: Glass = (surface == "glass-tint" && tint != nil) ? .regular.tint(tint!.opacity(0.55)) : .regular
                 self.glassEffect(interactive ? base.interactive() : base, in: shape)
             } else {
                 self.background(.ultraThinMaterial, in: shape)
@@ -177,11 +199,11 @@ private struct StackNodeView: View {
                 .frame(width: stack.w.map { CGFloat($0) }, height: stack.h.map { CGFloat($0) }, alignment: boxAlign(stack.align))
                 .frame(maxWidth: (stack.fill == true || expanded) && stack.w == nil ? .infinity : nil, alignment: boxAlign(stack.align))
                 .background { if !isGlass, let bg = stack.bg { MatchBackdrop(spec: bg) } }
-                .clipShape(RoundedRectangle(cornerRadius: r >= 999 ? 999 : r, style: .continuous))
+                .matchClipIfNeeded(radius: r, enabled: !isGlass && (r > 0 || stack.bleed == true))
                 .overlay {
                     if !isGlass, let bd = stack.border, bd != "none", let c = MatchStyle.color(bd) {
                         RoundedRectangle(cornerRadius: r >= 999 ? 999 : r, style: .continuous)
-                            .stroke(c, lineWidth: CGFloat(stack.borderWidth ?? 1))
+                            .strokeBorder(c, lineWidth: CGFloat(stack.borderWidth ?? 1))
                     }
                 }
                 .matchGlass(surface: stack.surface, tint: MatchStyle.color(stack.bg), interactive: tap != nil, radius: r)
@@ -248,11 +270,11 @@ private struct RowNodeView: View {
             alignment: row.justify == "center" ? .center : (row.justify == "end" ? .trailing : .leading)
         )
         .background { if !isGlass, let bg = row.bg { MatchBackdrop(spec: bg) } }
-        .clipShape(RoundedRectangle(cornerRadius: r >= 999 ? 999 : r, style: .continuous))
+        .matchClipIfNeeded(radius: r, enabled: !isGlass && r > 0)
         .overlay {
             if !isGlass, let bd = row.border, bd != "none", let c = MatchStyle.color(bd) {
                 RoundedRectangle(cornerRadius: r >= 999 ? 999 : r, style: .continuous)
-                    .stroke(c, lineWidth: CGFloat(row.borderWidth ?? 1))
+                    .strokeBorder(c, lineWidth: CGFloat(row.borderWidth ?? 1))
             }
         }
         .matchGlass(surface: row.surface, tint: MatchStyle.color(row.bg), interactive: tap != nil, radius: r)
@@ -343,19 +365,41 @@ private struct ButtonNodeView: View {
             .frame(width: button.w.map { CGFloat($0) }, height: button.h.map { CGFloat($0) })
             .frame(maxWidth: (button.fill == true || expanded) && button.w == nil ? .infinity : nil)
             .background { if !isGlass, let bg = button.bg { MatchBackdrop(spec: bg) } }
-            .clipShape(RoundedRectangle(cornerRadius: r >= 999 ? 999 : r, style: .continuous))
+            .matchClipIfNeeded(radius: r, enabled: !isGlass && r > 0)
             .overlay {
                 if !isGlass, let bd = button.border, bd != "none", let c = MatchStyle.color(bd) {
-                    RoundedRectangle(cornerRadius: r >= 999 ? 999 : r, style: .continuous).stroke(c, lineWidth: 1)
+                    RoundedRectangle(cornerRadius: r >= 999 ? 999 : r, style: .continuous).strokeBorder(c, lineWidth: 1)
                 }
             }
             .matchGlass(surface: isGlass ? (button.surface ?? "glass") : nil, tint: MatchStyle.color(button.bg), interactive: true, radius: r)
 
-        Button {
-            if let tap { ctx.tap(tap) }
-        } label: { styledContent }
-            .buttonStyle(.plain)
-            .disabled(button.off ?? false)
+        if let items = button.items, !items.isEmpty {
+            Menu {
+                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                    if item.style == "divider" || (item.label == nil && item.icon == nil) {
+                        Divider()
+                    } else {
+                        Button(role: item.tone == "red" ? .destructive : nil) {
+                            if let t = item.tap { ctx.tap(t) }
+                        } label: {
+                            if let sym = MatchStyle.sfSymbol(item.icon) {
+                                Label(item.label?.renderedString ?? "", systemImage: sym)
+                            } else {
+                                Text(item.label?.renderedString ?? "")
+                            }
+                        }
+                        .disabled(item.off ?? false)
+                    }
+                }
+            } label: { styledContent }
+                .disabled(button.off ?? false)
+        } else {
+            Button {
+                if let tap { ctx.tap(tap) }
+            } label: { styledContent }
+                .buttonStyle(.plain)
+                .disabled(button.off ?? false)
+        }
     }
 }
 
@@ -429,6 +473,7 @@ private struct ListNodeView: View {
                     ForEach(Array(kids.enumerated()), id: \.offset) { _, ch in MatchNodeView(node: ch, ctx: ctx) }
                 }
             }
+            .scrollClipDisabled()
             .fixedSize(horizontal: false, vertical: true)
         } else {
             LazyVStack(alignment: .leading, spacing: gap) {
