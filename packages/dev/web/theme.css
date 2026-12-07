@@ -1225,6 +1225,7 @@ body {
   gap: 2px;
 }
 .m-menu-wrap.open .m-menu-pop { display: flex; }
+.m-menu-separator { height: 1px; margin: 5px 8px; background: var(--m-line); }
 .m-menu-item {
   border: 0;
   background: transparent;

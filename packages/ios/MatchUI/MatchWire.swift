@@ -74,10 +74,12 @@ public struct MatchRow: Codable, Equatable, Sendable {
     public let w: Double?
     public let h: Double?
     public let fill: Bool?
+    public let offsetX: Double?
+    public let offsetY: Double?
     public let children: [MatchNode]?
 
     enum CodingKeys: String, CodingKey {
-        case gap, fit, valign = "va", justify, pad, padX = "px", padY = "py", surface = "sf", bg, radius = "r", border = "bd", borderWidth = "bw", w, h, fill, children = "c"
+        case gap, fit, valign = "va", justify, pad, padX = "px", padY = "py", surface = "sf", bg, radius = "r", border = "bd", borderWidth = "bw", w, h, fill, offsetX = "ox", offsetY = "oy", children = "c"
     }
 }
 
@@ -156,9 +158,10 @@ public struct MatchImage: Codable, Equatable, Sendable {
     public let ring: Bool?
     public let dot: Bool?
     public let blur: Int?
+    public let weight: String?
 
     enum CodingKeys: String, CodingKey {
-        case url, icon = "i", sfSymbol = "sf", initials = "ini", hue, fit, ratio = "rat", w, h, size = "sz", radius = "r", rot, color, ring, dot, blur
+        case url, icon = "i", sfSymbol = "sf", initials = "ini", hue, fit, ratio = "rat", w, h, size = "sz", radius = "r", rot, color, ring, dot, blur, weight = "wt"
     }
 }
 

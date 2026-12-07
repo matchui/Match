@@ -1,3 +1,5 @@
+import { SF_SYMBOLS } from './icons-sf.js'
+
 // Complete inline SVG icon library for all 91 Match UI icons
 // (rust/nav-core/src/ui.rs :: ICON_GLYPHS). Every icon uses stroke="currentColor"
 // on a crisp 24x24 grid so it inherits tone and adapts to light/dark themes.
@@ -113,23 +115,73 @@ const P = {
 }
 
 export function hasIcon(name) {
-  return Object.prototype.hasOwnProperty.call(P, name)
+  return Boolean(SF_SYMBOLS[name] || (typeof name === 'string' && name.includes('.')) || Object.prototype.hasOwnProperty.call(P, name))
 }
 
-export function createIcon(name, { rot, tone } = {}) {
-  const wrap = document.createElement('span')
-  wrap.className = 'm-icon' + (tone ? ' m-tone-' + tone : '')
-  if (!hasIcon(name)) {
+function legacyIcon(name, pt, wrap) {
+  if (!Object.prototype.hasOwnProperty.call(P, name)) {
     wrap.className += ' m-icon-missing'
     wrap.textContent = '?' + name
     wrap.title = 'Missing icon: ' + name
     return wrap
   }
+  wrap.style.width = pt + 'px'
+  wrap.style.height = pt + 'px'
   wrap.innerHTML =
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" ' +
     'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
     P[name] +
     '</svg>'
+  return wrap
+}
+
+export function createIcon(name, { rot, tone, size = 18, weight = 'semibold' } = {}) {
+  const wrap = document.createElement('span')
+  wrap.className = 'm-icon' + (tone ? ' m-tone-' + tone : '')
+  const sfName = SF_SYMBOLS[name] || (typeof name === 'string' && name.includes('.') ? name : null)
+
+  if (sfName) {
+    wrap.classList.add('m-icon-sf')
+    wrap.style.position = 'relative'
+    wrap.style.display = 'inline-block'
+    wrap.style.width = 'fit-content'
+    wrap.style.height = 'fit-content'
+    wrap.style.verticalAlign = 'middle'
+
+    const url = `/__sf/${encodeURIComponent(sfName)}.png?pt=${encodeURIComponent(size)}&weight=${encodeURIComponent(weight)}`
+    const img = document.createElement('img')
+    img.alt = ''
+    img.setAttribute('aria-hidden', 'true')
+    img.style.cssText = 'visibility:hidden;display:block;border:0;pointer-events:none'
+    img.srcset = `${url} 3x`
+    img.src = url
+
+    const mask = document.createElement('span')
+    mask.setAttribute('aria-hidden', 'true')
+    mask.style.cssText = 'position:absolute;inset:0;background:currentColor;pointer-events:none'
+    mask.style.webkitMaskImage = `url("${url}")`
+    mask.style.maskImage = `url("${url}")`
+    mask.style.webkitMaskSize = '100% 100%'
+    mask.style.maskSize = '100% 100%'
+    mask.style.webkitMaskRepeat = 'no-repeat'
+    mask.style.maskRepeat = 'no-repeat'
+    mask.style.webkitMaskPosition = 'center'
+    mask.style.maskPosition = 'center'
+
+    img.onerror = () => {
+      wrap.classList.remove('m-icon-sf')
+      wrap.textContent = ''
+      wrap.style.position = ''
+      wrap.style.display = ''
+      wrap.style.verticalAlign = ''
+      legacyIcon(name, size, wrap)
+      if (rot != null) wrap.style.transform = `rotate(${rot}deg)`
+    }
+    wrap.append(img, mask)
+  } else {
+    legacyIcon(name, size, wrap)
+  }
+
   if (rot != null) {
     wrap.style.transform = `rotate(${rot}deg)`
   }

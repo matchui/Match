@@ -655,6 +655,8 @@ function renderIntrinsic(
       if (props.w !== undefined) base.w = props.w;
       if (props.h !== undefined) base.h = props.h;
       if (props.fill !== undefined) base.fill = !!props.fill;
+      if (props.offsetX !== undefined) base.ox = props.offsetX;
+      if (props.offsetY !== undefined) base.oy = props.offsetY;
       const a = registerTap(ctx, props.onTap, props.action, base.id);
       if (a) base.a = a;
       if (props.arg !== undefined && props.arg !== '') base.x = props.arg;
@@ -984,6 +986,7 @@ function renderIntrinsic(
       if (props.symbol) base.sf = props.symbol;
       if (props.color) base.color = props.color;
       if (props.rot !== undefined) base.rot = props.rot;
+      if (props.weight) base.wt = props.weight;
       return base;
     }
     case 'avatar': {

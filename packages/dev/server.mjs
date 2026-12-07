@@ -6,6 +6,7 @@ import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
 import { root, work, buildCore, wasmPath, render, locales } from './match-dev.mjs'
+import { handleSFSymbolRequest } from './sf-symbols/sf-symbols.mjs'
 
 const here = path.dirname(new URL(import.meta.url).pathname)
 const webDir = path.join(here, 'web')
@@ -94,6 +95,9 @@ export async function serve({ port }) {
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x')
     try {
+      if (url.pathname.startsWith('/__sf/')) {
+        if (await handleSFSymbolRequest(req, res, url)) return
+      }
       if (url.pathname === '/events') {
         res.writeHead(200, {
           'content-type': 'text/event-stream',

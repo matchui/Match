@@ -156,6 +156,8 @@ export const Row = 'row' as unknown as Primitive<{
   w?: number;
   h?: number;
   fill?: boolean;
+  offsetX?: number;
+  offsetY?: number;
   action?: string;
   arg?: string;
   weight?: number;
@@ -174,6 +176,8 @@ export const Grid = 'grid' as unknown as Primitive<{
 
 export const List = 'list' as unknown as Primitive<{
   id?: string;
+  dir?: 'v' | 'h';
+  cols?: number[];
   gap?: number;
   weight?: number;
   children?: Child;
@@ -354,6 +358,7 @@ export const Icon = 'icon' as unknown as Primitive<{
   tone?: Tone;
   color?: string;
   rot?: number;
+  weight?: TextWeight;
 }>;
 
 export const Tile = 'tile' as unknown as Primitive<{

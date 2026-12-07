@@ -45,7 +45,8 @@ export type ButtonStyle =
   | 'icon'
   | 'cancel'
   | 'glass'
-  | 'glass-prominent';
+  | 'glass-prominent'
+  | 'divider';
 
 export type StatStyle = 'hero' | 'small';
 export type RowFit = 'stack' | 'wrap';
@@ -97,11 +98,12 @@ export type TextWeight =
   | 'heavy'
   | 'black';
 
-export interface MatchTextWire {
+export interface MatchTextWire extends MatchNodeWire {
   t: 'text';
   k?: string;
   v?: string;
   args?: TextArgWire[];
+  spans?: MatchTextWire[];
   s?: TextStyle;
   tone?: Tone;
   align?: Align;

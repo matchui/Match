@@ -523,12 +523,17 @@ export function renderMatchScreen(
           const wrap = el('div', 'm-menu-wrap')
           const trig = el('button', 'm-menu-trigger')
           trig.type = 'button'
-          if (n.i) trig.append(createIcon(n.i))
+          if (n.i) trig.append(createIcon(n.i, { size: 16, weight: 'semibold' }))
           if (!n.compact && n.label) trig.append(el('span', '', fmt.textOf(n.label)))
           const pop = el('div', 'm-menu-pop')
           for (const item of n.items) {
+            if (item.s === 'divider' || (!item.label && !item.i)) {
+              pop.append(el('div', 'm-menu-separator'))
+              continue
+            }
             const mi = el('button', 'm-menu-item', item.label ? fmt.textOf(item.label) : '')
             mi.type = 'button'
+            if (item.i) mi.prepend(createIcon(item.i, { size: 16, weight: 'semibold' }))
             if (item.off) mi.disabled = true
             mi.onclick = (ev) => {
               ev.stopPropagation()
@@ -558,9 +563,9 @@ export function renderMatchScreen(
           for (const child of n.c) e.append(renderNode(child))
         } else {
           if (n.busy) e.append(el('span', 'm-spin'))
-          else if (n.i) e.append(createIcon(n.i))
+          else if (n.i) e.append(createIcon(n.i, { size: 16, weight: 'semibold' }))
           if (n.label) e.append(el('span', '', fmt.textOf(n.label)))
-          if (n.ti) e.append(createIcon(n.ti))
+          if (n.ti) e.append(createIcon(n.ti, { size: 13, weight: 'semibold' }))
         }
         e.onclick = () => { if (!n.off && n.a) ctx.onTap(n.a, n.x || '') }
         return e
@@ -628,8 +633,7 @@ export function renderMatchScreen(
           if (n.ring) av.style.boxShadow = '0 0 0 2px var(--m-bg, #000)'
           return av
         }
-        const ic = createIcon(n.i || 'info', { rot: n.rot, tone: n.tone })
-        if (n.sz) { ic.style.width = n.sz + 'px'; ic.style.height = n.sz + 'px' }
+        const ic = createIcon(n.i || 'info', { rot: n.rot, tone: n.tone, size: n.sz ?? 18, weight: n.wt || 'semibold' })
         if (n.color) ic.style.color = n.color
         if (n.a) { ic.style.cursor = 'pointer'; ic.onclick = () => ctx.onTap(n.a, n.x || '') }
         return ic

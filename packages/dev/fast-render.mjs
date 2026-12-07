@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 import { loadMatchConfig } from '../config/index.mjs'
+import { handleSFSymbolRequest } from './sf-symbols/sf-symbols.mjs'
 
 const here = path.dirname(new URL(import.meta.url).pathname)
 const cfg = loadMatchConfig()
@@ -192,8 +193,11 @@ const HARNESS_HTML = `<!doctype html>
 
 function startStaticServer() {
   const catalogBuf = fs.readFileSync(path.join(root, 'Shared/i18n/catalog.json'))
-  const server = http.createServer((req, res) => {
+  const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1')
+    if (url.pathname.startsWith('/__sf/')) {
+      if (await handleSFSymbolRequest(req, res, url)) return
+    }
     if (url.pathname === '/harness.html') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
       return res.end(HARNESS_HTML)

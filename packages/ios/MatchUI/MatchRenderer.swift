@@ -53,31 +53,7 @@ public enum MatchStyle {
 
     public static func sfSymbol(_ icon: String?) -> String? {
         guard let icon else { return nil }
-        let map: [String: String] = [
-            "home": "house.fill", "credit-card": "creditcard", "users": "person.2", "globe": "globe",
-            "plus": "plus", "chevron-down": "chevron.down", "chevron-right": "chevron.right", "chevron-up": "chevron.up",
-            "arrow-up-down": "arrow.up.arrow.down", "arrow-down": "arrow.down", "arrow-up": "arrow.up", "arrow-left": "arrow.left",
-            "help-circle": "questionmark.circle", "bell": "bell", "wallet": "wallet.bifold.fill",
-            "sliders-vertical": "slider.vertical.3", "gift": "gift", "qr-code": "qrcode",
-            "rotate-ccw": "clock.arrow.circlepath", "repeat": "arrow.triangle.2.circlepath",
-            "x": "xmark", "delete": "delete.left.fill", "trending-up": "chart.line.uptrend.xyaxis",
-            "info": "info.circle", "send": "paperplane", "check": "checkmark", "search": "magnifyingglass",
-            "star": "star.fill", "star-outline": "star",
-            "clock": "clock", "map-pin": "mappin.and.ellipse", "share": "square.and.arrow.up",
-            "mail": "envelope.fill", "ticket": "ticket.fill", "more-horizontal": "ellipsis",
-            "menu": "line.3.horizontal", "cloud-sun": "cloud.sun", "compass": "safari.fill",
-            "message-circle": "bubble.left.fill", "chevron-left": "chevron.left",
-            "sparkles": "sparkles", "calendar": "calendar", "check-circle": "checkmark.circle.fill",
-            "calendar-plus": "calendar.badge.plus", "safari": "safari", "flag": "flag",
-            "poster": "doc.richtext", "qr-viewfinder": "qrcode.viewfinder", "link": "link",
-            "airplane": "airplane", "airplane-departure": "airplane.departure",
-            "airplane-arrival": "airplane.arrival", "lock": "lock.fill",
-            "copy": "doc.on.doc", "download": "arrow.down.to.line",
-            "walk": "figure.walk", "seat": "figure.seated.seatbelt",
-            "passport": "book.closed.fill", "person": "person.crop.circle.fill",
-            "arrow-up-right": "arrow.up.right.circle.fill", "arrow-down-right": "arrow.down.right.circle.fill",
-        ]
-        return map[icon] ?? icon
+        return MatchIconMap.table[icon] ?? icon
     }
 }
 
@@ -278,6 +254,7 @@ private struct RowNodeView: View {
             }
         }
         .matchGlass(surface: row.surface, tint: MatchStyle.color(row.bg), interactive: tap != nil, radius: r)
+        .offset(x: CGFloat(row.offsetX ?? 0), y: CGFloat(row.offsetY ?? 0))
 
         if let tap {
             layout
@@ -441,7 +418,7 @@ private struct ImageNodeView: View {
         let view = Group {
             if let sym = image.sfSymbol ?? MatchStyle.sfSymbol(image.icon) {
                 Image(systemName: sym)
-                    .font(.system(size: CGFloat(image.size ?? 18), weight: .semibold))
+                    .font(.system(size: CGFloat(image.size ?? 18), weight: image.weight == nil ? .semibold : MatchStyle.fontWeight(image.weight)))
                     .foregroundStyle(MatchStyle.color(image.color) ?? .white)
                     .rotationEffect(.degrees(image.rot ?? 0))
             } else if let urlStr = image.url, let url = URL(string: urlStr) {
