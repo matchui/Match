@@ -546,6 +546,7 @@ export const Num = 'num' as unknown as Primitive<VisualProps & {
   size?: number;
   fontWeight?: TextWeight;
   numericTransition?: boolean;
+  maxLines?: number;
   weight?: number;
 }>;
 
