@@ -375,15 +375,17 @@ private func matchIndexed(_ nodes: [MatchNode]) -> [MatchIndexedNode] {
 public struct MatchChildren: View {
     let nodes: [MatchNode]
     let ctx: MatchRenderContext
+    let stretch: Bool
 
-    public init(_ nodes: [MatchNode], ctx: MatchRenderContext) {
+    public init(_ nodes: [MatchNode], ctx: MatchRenderContext, stretch: Bool = false) {
         self.nodes = nodes
         self.ctx = ctx
+        self.stretch = stretch
     }
 
     public var body: some View {
         ForEach(matchIndexed(nodes)) { item in
-            MatchNodeView(node: item.node, ctx: ctx)
+            MatchNodeView(node: item.node, ctx: ctx, forceExpand: stretch)
         }
     }
 }
@@ -847,10 +849,12 @@ private struct MatchCachedAsyncImage: View {
 public struct MatchNodeView: View {
     public let node: MatchNode
     public let ctx: MatchRenderContext
+    public let forceExpand: Bool
 
-    public init(node: MatchNode, ctx: MatchRenderContext) {
+    public init(node: MatchNode, ctx: MatchRenderContext, forceExpand: Bool = false) {
         self.node = node
         self.ctx = ctx
+        self.forceExpand = forceExpand
     }
 
     private var handlesOwnSurface: Bool {
@@ -860,8 +864,17 @@ public struct MatchNodeView: View {
         }
     }
 
+    private var surfaceAlignment: Alignment {
+        if case .text(let t) = node.kind {
+            if t.align == "center" { return .center }
+            if t.align == "trailing" { return .trailing }
+            return .leading
+        }
+        return .center
+    }
+
     public var body: some View {
-        let expanded = (node.flex ?? 0) > 0
+        let expanded = forceExpand || (node.flex ?? 0) > 0
         let base = AnyView(Group {
             switch node.kind {
             case .stack(let s): StackNodeView(node: node, stack: s, expanded: expanded, ctx: ctx)
@@ -886,7 +899,7 @@ public struct MatchNodeView: View {
             if handlesOwnSurface {
                 base
             } else {
-                base.matchSurfaceChrome(node, expanded: expanded, interactive: node.tap != nil)
+                base.matchSurfaceChrome(node, expanded: expanded, interactive: node.tap != nil, frameAlignment: surfaceAlignment)
             }
         }
         .matchNodeChrome(node, ctx: ctx)
@@ -1452,10 +1465,22 @@ private struct InputNodeView: View {
                     }
                 }
                 switch input.pickStyle {
-                case "segmented": picker.pickerStyle(.segmented)
-                case "wheel": picker.pickerStyle(.wheel)
-                case "inline": picker.pickerStyle(.inline)
-                default: picker.pickerStyle(.menu)
+                case "segmented":
+                    picker.pickerStyle(.segmented)
+                case "wheel":
+                    picker.pickerStyle(.wheel)
+                case "inline":
+                    picker.pickerStyle(.inline)
+                default:
+                    if let lbl = input.label, !lbl.renderedString.isEmpty {
+                        HStack {
+                            Text(lbl.renderedString)
+                            Spacer(minLength: 8)
+                            picker.labelsHidden().pickerStyle(.menu)
+                        }
+                    } else {
+                        picker.pickerStyle(.menu)
+                    }
                 }
 
             case "photo":
@@ -1646,11 +1671,11 @@ private struct ListNodeView: View {
 
         if let miw = list.minItemW, miw > 0 {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: CGFloat(miw)), spacing: gap)], spacing: gap) {
-                MatchChildren(kids, ctx: ctx)
+                MatchChildren(kids, ctx: ctx, stretch: true)
             }
         } else if let cols = list.cols, let count = cols.first, count > 0 {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: gap), count: count), spacing: gap) {
-                MatchChildren(kids, ctx: ctx)
+                MatchChildren(kids, ctx: ctx, stretch: true)
             }
         } else if list.dir == "sv" {
             // P8: Nested vertical ScrollView + ScrollViewReader + defaultScrollAnchor
