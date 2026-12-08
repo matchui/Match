@@ -314,6 +314,7 @@ export interface MatchSessionAPI {
   advance(ms: number): boolean;
   nextTimerMs(): number;
   restore?(stateJson: string): boolean;
+  screenObject?(part?: string): MatchScreenWire;
   screenJson(part?: string): string;
   commandsJson(): string;
   stateJson(): string;

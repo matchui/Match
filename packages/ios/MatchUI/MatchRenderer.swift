@@ -9,17 +9,20 @@ public struct MatchRenderContext {
     public let onTap: (String, String) -> Void
     public let slot: (MatchSlot) -> AnyView
     public let vectors: [String: MatchVector]
+    public let vectorsVersion: Int
     public let namespace: Namespace.ID?
 
     public init(
         onTap: @escaping (String, String) -> Void,
         slot: @escaping (MatchSlot) -> AnyView = { _ in AnyView(EmptyView()) },
         vectors: [String: MatchVector] = [:],
+        vectorsVersion: Int = 0,
         namespace: Namespace.ID? = nil
     ) {
         self.onTap = onTap
         self.slot = slot
         self.vectors = vectors
+        self.vectorsVersion = vectorsVersion
         self.namespace = namespace
     }
 
@@ -67,8 +70,43 @@ public enum MatchTheme {
 }
 
 public enum MatchStyle {
+    @inline(__always)
+    private static func hexNibble(_ b: UInt8) -> UInt64? {
+        switch b {
+        case 48...57: return UInt64(b - 48)       // '0'...'9'
+        case 65...70: return UInt64(b - 55)       // 'A'...'F'
+        case 97...102: return UInt64(b - 87)      // 'a'...'f'
+        default: return nil
+        }
+    }
+
     public static func color(_ raw: String?) -> Color? {
-        guard let raw else { return nil }
+        guard let raw, !raw.isEmpty else { return nil }
+        // Fast path: #RRGGBB or #RRGGBBAA directly from UTF-8 bytes (zero String allocations)
+        let utf8 = raw.utf8
+        if utf8.first == 35 /* '#' */ {
+            let count = utf8.count
+            if count == 7 || count == 9 {
+                var val: UInt64 = 0
+                var idx = utf8.index(after: utf8.startIndex)
+                var ok = true
+                while idx < utf8.endIndex {
+                    guard let n = hexNibble(utf8[idx]) else { ok = false; break }
+                    val = (val << 4) | n
+                    utf8.formIndex(after: &idx)
+                }
+                if ok {
+                    if count == 7 {
+                        return Color(red: Double((val >> 16) & 0xFF) / 255, green: Double((val >> 8) & 0xFF) / 255, blue: Double(val & 0xFF) / 255)
+                    } else {
+                        return Color(red: Double((val >> 24) & 0xFF) / 255, green: Double((val >> 16) & 0xFF) / 255, blue: Double((val >> 8) & 0xFF) / 255, opacity: Double(val & 0xFF) / 255)
+                    }
+                }
+            }
+        }
+        if let semantic = MatchTheme.toneColor(raw) { return semantic }
+        if raw == "transparent" || raw == "clear" { return .clear }
+        if raw == "line" { return Color.primary.opacity(0.14) }
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if s == "transparent" || s == "clear" { return .clear }
         if let semantic = MatchTheme.toneColor(s) { return semantic }
@@ -360,7 +398,7 @@ private func matchMenuItems(_ items: [MatchButton], ctx: MatchRenderContext) -> 
     }
 }
 
-// MARK: - Stable Identity Child Helper (P2)
+// MARK: - Stable Identity Child Helper (P2, zero-allocation RandomAccessCollection)
 
 private struct MatchIndexedNode: Identifiable {
     let offset: Int
@@ -368,8 +406,18 @@ private struct MatchIndexedNode: Identifiable {
     var id: String { node.id ?? "#\(offset)" }
 }
 
-private func matchIndexed(_ nodes: [MatchNode]) -> [MatchIndexedNode] {
-    nodes.enumerated().map { MatchIndexedNode(offset: $0.offset, node: $0.element) }
+private struct MatchIndexedNodes: RandomAccessCollection {
+    let nodes: [MatchNode]
+    var startIndex: Int { nodes.startIndex }
+    var endIndex: Int { nodes.endIndex }
+    subscript(position: Int) -> MatchIndexedNode {
+        MatchIndexedNode(offset: position, node: nodes[position])
+    }
+}
+
+@inline(__always)
+private func matchIndexed(_ nodes: [MatchNode]) -> MatchIndexedNodes {
+    MatchIndexedNodes(nodes: nodes)
 }
 
 public struct MatchChildren: View {
@@ -385,7 +433,7 @@ public struct MatchChildren: View {
 
     public var body: some View {
         ForEach(matchIndexed(nodes)) { item in
-            MatchNodeView(node: item.node, ctx: ctx, forceExpand: stretch)
+            MatchNodeView(node: item.node, ctx: ctx, forceExpand: stretch).equatable()
         }
     }
 }
@@ -667,7 +715,18 @@ private struct MatchMatchedGeoModifier: ViewModifier {
     }
 }
 
-private struct MatchNodeChromeModifier: ViewModifier {
+private struct MatchAnimModifier: ViewModifier {
+    let node: MatchNode
+    func body(content: Content) -> some View {
+        if let anim = node.anim {
+            content.animation(MatchStyle.animation(anim), value: node)
+        } else {
+            content
+        }
+    }
+}
+
+private struct MatchInteractiveChromeModifier: ViewModifier {
     let node: MatchNode
     let ctx: MatchRenderContext
     @State private var showPopover = false
@@ -675,13 +734,6 @@ private struct MatchNodeChromeModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .modifier(MatchGeometryChromeModifier(node: node))
-            .modifier(MatchMatchedGeoModifier(matchId: node.matchId, namespace: ctx.namespace))
-            .transition(node.transition != nil ? MatchStyle.transition(node.transition) : .identity)
-            .animation(node.anim != nil ? MatchStyle.animation(node.anim) : nil, value: node)
-            .modifier(MatchEventsModifier(on: node.on, ctx: ctx))
-            .modifier(MatchContextMenuModifier(items: node.contextMenu, ctx: ctx))
-            .modifier(MatchSwipeActionsModifier(swipe: node.swipeActions, ctx: ctx))
             .modifier(MatchPopoverModifier(nodes: node.popover, show: $showPopover, ctx: ctx))
             .modifier(MatchSensoryModifier(kind: node.sensory, trigger: sensoryTick))
             .simultaneousGesture(
@@ -690,6 +742,14 @@ private struct MatchNodeChromeModifier: ViewModifier {
                     if let pop = node.popover, !pop.isEmpty { showPopover = true }
                 }
             )
+    }
+}
+
+private struct MatchA11yMiscModifier: ViewModifier {
+    let node: MatchNode
+
+    func body(content: Content) -> some View {
+        content
             .redacted(reason: node.redacted == true ? .placeholder : [])
             .badge(node.badge.map(Text.init))
             .tint(MatchStyle.color(node.tint))
@@ -700,29 +760,91 @@ private struct MatchNodeChromeModifier: ViewModifier {
     }
 }
 
+private struct MatchNodeChromeModifier: ViewModifier {
+    let node: MatchNode
+    let ctx: MatchRenderContext
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        let flags = node.chromeFlags
+        if !flags.hasOuterChrome {
+            content
+        } else {
+            let s1 = Group {
+                if flags.contains(.geometry) { content.modifier(MatchGeometryChromeModifier(node: node)) }
+                else { content }
+            }
+            let s2 = Group {
+                if flags.contains(.matchedGeo) { s1.modifier(MatchMatchedGeoModifier(matchId: node.matchId, namespace: ctx.namespace)) }
+                else { s1 }
+            }
+            let s3 = Group {
+                if flags.contains(.transition) { s2.transition(MatchStyle.transition(node.transition)) }
+                else { s2 }
+            }
+            let s4 = Group {
+                if flags.contains(.anim) { s3.modifier(MatchAnimModifier(node: node)) }
+                else { s3 }
+            }
+            let s5 = Group {
+                if flags.contains(.events) { s4.modifier(MatchEventsModifier(on: node.on, ctx: ctx)) }
+                else { s4 }
+            }
+            let s6 = Group {
+                if flags.contains(.contextMenu) { s5.modifier(MatchContextMenuModifier(items: node.contextMenu, ctx: ctx)) }
+                else { s5 }
+            }
+            let s7 = Group {
+                if flags.contains(.swipeActions) { s6.modifier(MatchSwipeActionsModifier(swipe: node.swipeActions, ctx: ctx)) }
+                else { s6 }
+            }
+            let s8 = Group {
+                if flags.contains(.popoverOrSensory) { s7.modifier(MatchInteractiveChromeModifier(node: node, ctx: ctx)) }
+                else { s7 }
+            }
+            if flags.contains(.a11yOrMisc) {
+                s8.modifier(MatchA11yMiscModifier(node: node))
+            } else {
+                s8
+            }
+        }
+    }
+}
+
 private struct MatchEventsModifier: ViewModifier {
     let on: MatchEvents?
     let ctx: MatchRenderContext
 
+    @ViewBuilder
     func body(content: Content) -> some View {
-        let a = Group {
-            if let dt = on?.doubleTap { content.onTapGesture(count: 2) { ctx.onTap(dt, "") } }
-            else { content }
+        if let on {
+            let a = Group {
+                if let dt = on.doubleTap { content.onTapGesture(count: 2) { ctx.onTap(dt, "") } }
+                else { content }
+            }
+            let b = Group {
+                if let lp = on.longPress { a.onLongPressGesture { ctx.onTap(lp, "") } }
+                else { a }
+            }
+            let c = Group {
+                if let dg = on.dragEnd {
+                    b.gesture(DragGesture(minimumDistance: 12).onEnded { val in
+                        ctx.onTap(dg, "\(Int(val.translation.width)),\(Int(val.translation.height))")
+                    })
+                } else { b }
+            }
+            let d = Group {
+                if let ap = on.appear { c.onAppear { ctx.onTap(ap, "") } }
+                else { c }
+            }
+            if let dis = on.disappear {
+                d.onDisappear { ctx.onTap(dis, "") }
+            } else {
+                d
+            }
+        } else {
+            content
         }
-        let b = Group {
-            if let lp = on?.longPress { a.onLongPressGesture { ctx.onTap(lp, "") } }
-            else { a }
-        }
-        let c = Group {
-            if let dg = on?.dragEnd {
-                b.gesture(DragGesture(minimumDistance: 12).onEnded { val in
-                    ctx.onTap(dg, "\(Int(val.translation.width)),\(Int(val.translation.height))")
-                })
-            } else { b }
-        }
-        c
-            .onAppear { if let ap = on?.appear { ctx.onTap(ap, "") } }
-            .onDisappear { if let dis = on?.disappear { ctx.onTap(dis, "") } }
     }
 }
 
@@ -844,9 +966,9 @@ private struct MatchCachedAsyncImage: View {
     }
 }
 
-// MARK: - Root Node Dispatcher
+// MARK: - Root Node Dispatcher (Equatable, zero AnyView, conditional chrome fast path)
 
-public struct MatchNodeView: View {
+public struct MatchNodeView: View, Equatable {
     public let node: MatchNode
     public let ctx: MatchRenderContext
     public let forceExpand: Bool
@@ -855,6 +977,12 @@ public struct MatchNodeView: View {
         self.node = node
         self.ctx = ctx
         self.forceExpand = forceExpand
+    }
+
+    public static func == (lhs: MatchNodeView, rhs: MatchNodeView) -> Bool {
+        lhs.forceExpand == rhs.forceExpand &&
+        lhs.ctx.vectorsVersion == rhs.ctx.vectorsVersion &&
+        lhs.node == rhs.node
     }
 
     private var handlesOwnSurface: Bool {
@@ -873,43 +1001,63 @@ public struct MatchNodeView: View {
         return .center
     }
 
+    @ViewBuilder
+    private func nodeContent(expanded: Bool) -> some View {
+        switch node.kind {
+        case .stack(let s): StackNodeView(node: node, stack: s, expanded: expanded, ctx: ctx)
+        case .row(let r): RowNodeView(node: node, row: r, expanded: expanded, ctx: ctx)
+        case .text(let t): TextNodeView(text: t, nodeTone: node.tone)
+        case .button(let b): ButtonNodeView(node: node, button: b, expanded: expanded, ctx: ctx)
+        case .input(let i): InputNodeView(node: node, input: i, ctx: ctx)
+        case .toggle(let t): ToggleNodeView(toggle: t, tap: node.tap, ctx: ctx)
+        case .image(let img): ImageNodeView(image: img, nodeTone: node.tone, tap: node.tap, ctx: ctx)
+        case .list(let l): ListNodeView(list: l, ctx: ctx)
+        case .chart(let c): ChartNodeView(chart: c, nodeTone: node.tone, ctx: ctx)
+        case .slot(let s):
+            if s.name == "__map__" {
+                MatchMapView(slot: s)
+            } else {
+                ctx.slot(s)
+            }
+        case .unknown: EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private func surfaceWrapped(expanded: Bool) -> some View {
+        let content = nodeContent(expanded: expanded)
+        if handlesOwnSurface || (!node.chromeFlags.hasSurface && !expanded) {
+            content
+        } else {
+            content.matchSurfaceChrome(node, expanded: expanded, interactive: node.tap != nil, frameAlignment: surfaceAlignment)
+        }
+    }
+
+    @ViewBuilder
     public var body: some View {
         let expanded = forceExpand || (node.flex ?? 0) > 0
-        let base = AnyView(Group {
-            switch node.kind {
-            case .stack(let s): StackNodeView(node: node, stack: s, expanded: expanded, ctx: ctx)
-            case .row(let r): RowNodeView(node: node, row: r, expanded: expanded, ctx: ctx)
-            case .text(let t): TextNodeView(text: t, nodeTone: node.tone)
-            case .button(let b): ButtonNodeView(node: node, button: b, expanded: expanded, ctx: ctx)
-            case .input(let i): InputNodeView(node: node, input: i, ctx: ctx)
-            case .toggle(let t): ToggleNodeView(toggle: t, tap: node.tap, ctx: ctx)
-            case .image(let img): ImageNodeView(image: img, nodeTone: node.tone, tap: node.tap, ctx: ctx)
-            case .list(let l): ListNodeView(list: l, ctx: ctx)
-            case .chart(let c): ChartNodeView(chart: c, nodeTone: node.tone, ctx: ctx)
-            case .slot(let s):
-                if s.name == "__map__" {
-                    MatchMapView(slot: s)
-                } else {
-                    ctx.slot(s)
-                }
-            case .unknown: EmptyView()
-            }
-        })
-        Group {
-            if handlesOwnSurface {
-                base
-            } else {
-                base.matchSurfaceChrome(node, expanded: expanded, interactive: node.tap != nil, frameAlignment: surfaceAlignment)
-            }
+        if node.chromeFlags.hasOuterChrome {
+            surfaceWrapped(expanded: expanded)
+                .matchNodeChrome(node, ctx: ctx)
+        } else {
+            surfaceWrapped(expanded: expanded)
         }
-        .matchNodeChrome(node, ctx: ctx)
     }
 }
 
-private func MatchLayerNode(node: MatchNode, fill: Bool, ctx: MatchRenderContext) -> AnyView {
-    let rendered = MatchNodeView(node: node, ctx: ctx)
-    if fill { return AnyView(rendered.frame(maxWidth: .infinity, maxHeight: .infinity)) }
-    return AnyView(rendered)
+private struct MatchLayerNodeView: View {
+    let node: MatchNode
+    let fill: Bool
+    let ctx: MatchRenderContext
+
+    var body: some View {
+        if fill {
+            MatchNodeView(node: node, ctx: ctx).equatable()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            MatchNodeView(node: node, ctx: ctx).equatable()
+        }
+    }
 }
 
 // MARK: - 1. Stack
@@ -920,38 +1068,41 @@ private struct StackNodeView: View {
     let expanded: Bool
     let ctx: MatchRenderContext
 
-    var body: some View {
-        let kids = stack.children ?? []
-        let normalKids = kids.filter { $0.layer == nil }
-        let behindKids = kids.filter { $0.layer == "b" }
-        let frontKids = kids.filter { $0.layer == "f" }
-        let hasAspect = node.aspect != nil
-
-        if kids.isEmpty && !hasAspect && node.bg == nil && node.surface == nil && node.w == nil && node.h == nil {
-            Spacer(minLength: 0)
-        } else {
-            let align = MatchStyle.boxAlign(stack.align)
-            let content: AnyView = stack.dir == "z"
-                ? AnyView(ZStack(alignment: align) {
-                    ForEach(matchIndexed(normalKids)) { item in
-                        if let pl = item.node.place {
-                            MatchNodeView(node: item.node, ctx: ctx)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: MatchStyle.boxAlign(pl))
-                        } else {
-                            MatchNodeView(node: item.node, ctx: ctx)
-                        }
+    @ViewBuilder
+    private func stackContent(_ normalKids: [MatchNode], align: Alignment) -> some View {
+        if stack.dir == "z" {
+            ZStack(alignment: align) {
+                ForEach(matchIndexed(normalKids)) { item in
+                    if let pl = item.node.place {
+                        MatchNodeView(node: item.node, ctx: ctx).equatable()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: MatchStyle.boxAlign(pl))
+                    } else {
+                        MatchNodeView(node: item.node, ctx: ctx).equatable()
                     }
-                })
-                : AnyView(VStack(alignment: MatchStyle.hAlign(stack.align), spacing: CGFloat(stack.gap ?? 0)) {
-                    MatchChildren(normalKids, ctx: ctx)
-                })
+                }
+            }
+        } else {
+            VStack(alignment: MatchStyle.hAlign(stack.align), spacing: CGFloat(stack.gap ?? 0)) {
+                MatchChildren(normalKids, ctx: ctx)
+            }
+        }
+    }
 
-            let layered = content
+    @ViewBuilder
+    private func layeredContent(_ kids: [MatchNode], align: Alignment) -> some View {
+        let hasLayers = kids.contains { $0.layer != nil }
+        if !hasLayers {
+            stackContent(kids, align: align)
+        } else {
+            let normalKids = kids.filter { $0.layer == nil }
+            let behindKids = kids.filter { $0.layer == "b" }
+            let frontKids = kids.filter { $0.layer == "f" }
+            stackContent(normalKids, align: align)
                 .background(alignment: align) {
                     if !behindKids.isEmpty {
                         ZStack(alignment: align) {
                             ForEach(matchIndexed(behindKids)) { item in
-                                MatchLayerNode(node: item.node, fill: stack.align == nil, ctx: ctx)
+                                MatchLayerNodeView(node: item.node, fill: stack.align == nil, ctx: ctx)
                             }
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: align)
@@ -961,30 +1112,47 @@ private struct StackNodeView: View {
                     if !frontKids.isEmpty {
                         ZStack(alignment: align) {
                             ForEach(matchIndexed(frontKids)) { item in
-                                MatchLayerNode(node: item.node, fill: stack.align == nil, ctx: ctx)
+                                MatchLayerNodeView(node: item.node, fill: stack.align == nil, ctx: ctx)
                             }
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: align)
                     }
                 }
-            let styled = layered.matchSurfaceChrome(
+        }
+    }
+
+    @ViewBuilder
+    private func styledContent(_ kids: [MatchNode], align: Alignment) -> some View {
+        let base = layeredContent(kids, align: align)
+        if node.chromeFlags.hasSurface || expanded || stack.bleed == true {
+            base.matchSurfaceChrome(
                 node,
                 expanded: expanded,
                 interactive: node.tap != nil,
                 frameAlignment: align,
                 forceClip: stack.bleed == true
             )
+        } else {
+            base
+        }
+    }
 
+    var body: some View {
+        let kids = stack.children ?? []
+        if kids.isEmpty && node.aspect == nil && !node.chromeFlags.hasSurface {
+            Spacer(minLength: 0)
+        } else {
+            let align = MatchStyle.boxAlign(stack.align)
             if let tap = node.tap {
-                Button { ctx.tap(tap) } label: { styled }.buttonStyle(.plain)
+                Button { ctx.tap(tap) } label: { styledContent(kids, align: align) }.buttonStyle(.plain)
             } else {
-                styled
+                styledContent(kids, align: align)
             }
         }
     }
 }
 
-// MARK: - 2. Row (P0: fit=wrap & fit=stack; P3: drag hack removed)
+// MARK: - 2. Row (P0: fit=wrap & fit=stack; P3: drag hack removed; zero AnyView)
 
 private struct RowNodeView: View {
     let node: MatchNode
@@ -992,73 +1160,97 @@ private struct RowNodeView: View {
     let expanded: Bool
     let ctx: MatchRenderContext
 
+    @ViewBuilder
+    private func hstackView(_ normalKids: [MatchNode], va: VerticalAlignment, gap: CGFloat) -> some View {
+        HStack(alignment: va, spacing: gap) {
+            if row.justify == "center" || row.justify == "end" { Spacer(minLength: 0) }
+            if row.justify == "between" || row.justify == "around" {
+                ForEach(matchIndexed(normalKids)) { item in
+                    if row.justify == "between" && item.offset > 0 { Spacer(minLength: 0) }
+                    if row.justify == "around" { Spacer(minLength: 0) }
+                    MatchNodeView(node: item.node, ctx: ctx).equatable()
+                    if row.justify == "around" && item.offset == normalKids.count - 1 { Spacer(minLength: 0) }
+                }
+            } else {
+                MatchChildren(normalKids, ctx: ctx)
+            }
+            if row.justify == "center" { Spacer(minLength: 0) }
+        }
+    }
+
+    @ViewBuilder
+    private func rowContent(_ normalKids: [MatchNode], va: VerticalAlignment, gap: CGFloat) -> some View {
+        if row.fit == "wrap" {
+            MatchFlow(spacing: max(4, gap)) { MatchChildren(normalKids, ctx: ctx) }
+        } else if row.fit == "stack" {
+            ViewThatFits(in: .horizontal) {
+                hstackView(normalKids, va: va, gap: gap)
+                VStack(alignment: .leading, spacing: max(4, gap)) { MatchChildren(normalKids, ctx: ctx) }
+            }
+        } else {
+            hstackView(normalKids, va: va, gap: gap)
+        }
+    }
+
+    @ViewBuilder
+    private func layeredContent(_ kids: [MatchNode], va: VerticalAlignment, gap: CGFloat) -> some View {
+        let hasLayers = kids.contains { $0.layer != nil }
+        if !hasLayers {
+            rowContent(kids, va: va, gap: gap)
+        } else {
+            let normalKids = kids.filter { $0.layer == nil }
+            let behindKids = kids.filter { $0.layer == "b" }
+            let frontKids = kids.filter { $0.layer == "f" }
+            rowContent(normalKids, va: va, gap: gap)
+                .background(alignment: .center) {
+                    if !behindKids.isEmpty {
+                        ZStack {
+                            ForEach(matchIndexed(behindKids)) { item in MatchLayerNodeView(node: item.node, fill: true, ctx: ctx) }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+                .overlay(alignment: .center) {
+                    if !frontKids.isEmpty {
+                        ZStack {
+                            ForEach(matchIndexed(frontKids)) { item in MatchLayerNodeView(node: item.node, fill: true, ctx: ctx) }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+        }
+    }
+
+    @ViewBuilder
+    private func styledContent(_ kids: [MatchNode], va: VerticalAlignment, gap: CGFloat, hAlign: Alignment) -> some View {
+        let base = layeredContent(kids, va: va, gap: gap)
+        if node.chromeFlags.hasSurface || expanded {
+            base.matchSurfaceChrome(
+                node,
+                expanded: expanded,
+                interactive: node.tap != nil,
+                frameAlignment: hAlign
+            )
+        } else {
+            base
+        }
+    }
+
     var body: some View {
         let kids = row.children ?? []
-        let normalKids = kids.filter { $0.layer == nil }
-        let behindKids = kids.filter { $0.layer == "b" }
-        let frontKids = kids.filter { $0.layer == "f" }
         let gap = CGFloat(row.gap ?? 0)
         let va: VerticalAlignment = row.valign == "top" ? .top : (row.valign == "bottom" ? .bottom : (row.valign == "baseline" ? .firstTextBaseline : .center))
         let hAlign: Alignment = row.justify == "center" ? .center : (row.justify == "end" ? .trailing : .leading)
 
-        let hstack = HStack(alignment: va, spacing: gap) {
-            if row.justify == "center" || row.justify == "end" { Spacer(minLength: 0) }
-            ForEach(matchIndexed(normalKids)) { item in
-                if row.justify == "between" && item.offset > 0 { Spacer(minLength: 0) }
-                if row.justify == "around" { Spacer(minLength: 0) }
-                MatchNodeView(node: item.node, ctx: ctx)
-                if row.justify == "around" && item.offset == normalKids.count - 1 { Spacer(minLength: 0) }
-            }
-            if row.justify == "center" { Spacer(minLength: 0) }
-        }
-
-        let content: AnyView = {
-            if row.fit == "wrap" {
-                return AnyView(MatchFlow(spacing: max(4, gap)) { MatchChildren(normalKids, ctx: ctx) })
-            } else if row.fit == "stack" {
-                return AnyView(ViewThatFits(in: .horizontal) {
-                    hstack
-                    VStack(alignment: .leading, spacing: max(4, gap)) { MatchChildren(normalKids, ctx: ctx) }
-                })
-            } else {
-                return AnyView(hstack)
-            }
-        }()
-
-        let layered = content
-            .background(alignment: .center) {
-                if !behindKids.isEmpty {
-                    ZStack {
-                        ForEach(matchIndexed(behindKids)) { item in MatchLayerNode(node: item.node, fill: true, ctx: ctx) }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            }
-            .overlay(alignment: .center) {
-                if !frontKids.isEmpty {
-                    ZStack {
-                        ForEach(matchIndexed(frontKids)) { item in MatchLayerNode(node: item.node, fill: true, ctx: ctx) }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            }
-
-        let styled = layered.matchSurfaceChrome(
-            node,
-            expanded: expanded,
-            interactive: node.tap != nil,
-            frameAlignment: hAlign
-        )
-
         if let tap = node.tap {
-            Button { ctx.tap(tap) } label: { styled }.buttonStyle(.plain)
+            Button { ctx.tap(tap) } label: { styledContent(kids, va: va, gap: gap, hAlign: hAlign) }.buttonStyle(.plain)
         } else {
-            styled
+            styledContent(kids, va: va, gap: gap, hAlign: hAlign)
         }
     }
 }
 
-// MARK: - 3. Text (P0 Dynamic Type + tones, P2 numericText transition, P6 .primary default)
+// MARK: - 3. Text (Fast plain-Text path; AttributedString only for rich spans/decorations)
 
 private struct TextNodeView: View {
     let text: MatchText
@@ -1074,32 +1266,57 @@ private struct TextNodeView: View {
         return attributed
     }
 
-    var body: some View {
-        let attributed = makeAttributed()
-        let al: TextAlignment = text.align == "center" ? .center : (text.align == "trailing" ? .trailing : .leading)
+    @ViewBuilder
+    private var rawTextView: some View {
         let tok = MatchTheme.textToken(text.style)
-        let baseSize = text.size.map { CGFloat($0) } ?? tok.size
         let isMono = (text.mono ?? false) || tok.mono || (text.spans?.contains { $0.mono ?? false } ?? false)
-
-        let base = Group {
+        if text.isPlainText {
+            let wt = text.weight != nil ? MatchStyle.fontWeight(text.weight) : tok.weight
+            let fg = MatchStyle.color(text.color) ?? MatchTheme.toneColor(text.tone ?? nodeTone) ?? .primary
+            let rawFont = fontFor(text, weight: wt)
+            let font = text.italic == true ? rawFont.italic() : rawFont
+            let plain = Text(cased(text.renderedString, casing: text.casing))
+                .font(font)
+                .foregroundStyle(fg)
+            if isMono {
+                plain.monospacedDigit()
+            } else {
+                plain
+            }
+        } else {
+            let attributed = makeAttributed()
             if isMono {
                 Text(attributed).monospacedDigit()
             } else {
                 Text(attributed)
             }
         }
-        Group {
-            if text.contentTransition == "num" {
-                base.contentTransition(.numericText())
-            } else {
-                base
-            }
+    }
+
+    @ViewBuilder
+    private var transitionedText: some View {
+        if text.contentTransition == "num" {
+            rawTextView.contentTransition(.numericText())
+        } else {
+            rawTextView
         }
-        .multilineTextAlignment(al)
-        .lineSpacing(max(0, CGFloat(text.leading ?? 1) - 1) * baseSize)
-        .lineLimit(text.maxLines)
-        .fixedSize(horizontal: false, vertical: text.maxLines == nil)
-        .frame(maxWidth: text.align != nil ? .infinity : nil, alignment: text.align == "center" ? .center : (text.align == "trailing" ? .trailing : .leading))
+    }
+
+    var body: some View {
+        let tok = MatchTheme.textToken(text.style)
+        let baseSize = text.size.map { CGFloat($0) } ?? tok.size
+        let al: TextAlignment = text.align == "center" ? .center : (text.align == "trailing" ? .trailing : .leading)
+        let aligned = transitionedText
+            .multilineTextAlignment(al)
+            .lineSpacing(text.leading != nil ? max(0, CGFloat(text.leading!) - 1) * baseSize : 0)
+            .lineLimit(text.maxLines)
+            .fixedSize(horizontal: false, vertical: text.maxLines == nil)
+
+        if let a = text.align {
+            aligned.frame(maxWidth: .infinity, alignment: a == "center" ? .center : (a == "trailing" ? .trailing : .leading))
+        } else {
+            aligned
+        }
     }
 
     private func cased(_ value: String, casing: String?) -> String {
@@ -1609,18 +1826,27 @@ private struct ImageNodeView: View {
     let ctx: MatchRenderContext
 
     @ViewBuilder
-    private func applySymbolStyle<V: View>(_ v: V) -> some View {
-        let colors = (image.colors ?? []).compactMap { MatchStyle.color($0) }
-        let base: AnyView = {
-            switch image.mode {
-            case "hierarchical": return AnyView(v.symbolRenderingMode(.hierarchical))
-            case "palette":
-                if colors.count >= 2 { return AnyView(v.symbolRenderingMode(.palette).foregroundStyle(colors[0], colors[1])) }
-                return AnyView(v.symbolRenderingMode(.palette))
-            case "multicolor": return AnyView(v.symbolRenderingMode(.multicolor))
-            default: return AnyView(v)
+    private func applySymbolMode<V: View>(_ v: V) -> some View {
+        switch image.mode {
+        case "hierarchical":
+            v.symbolRenderingMode(.hierarchical)
+        case "palette":
+            let colors = (image.colors ?? []).compactMap { MatchStyle.color($0) }
+            if colors.count >= 2 {
+                v.symbolRenderingMode(.palette).foregroundStyle(colors[0], colors[1])
+            } else {
+                v.symbolRenderingMode(.palette)
             }
-        }()
+        case "multicolor":
+            v.symbolRenderingMode(.multicolor)
+        default:
+            v
+        }
+    }
+
+    @ViewBuilder
+    private func applySymbolStyle<V: View>(_ v: V) -> some View {
+        let base = applySymbolMode(v)
         switch image.effect {
         case "pulse": base.symbolEffect(.pulse)
         case "bounce": base.symbolEffect(.bounce, value: image.icon)

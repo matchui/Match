@@ -1,10 +1,26 @@
 import Foundation
 import JavaScriptCore
 
-/// Minimal JavaScriptCore runner for any compiled Match JSX bundle (`globalThis.__MATCH_BUNDLE__`).
+/// High-performance JavaScriptCore runner for any compiled Match JSX bundle (`globalThis.__MATCH_BUNDLE__`).
+/// Uses direct JSC C-API (`JSObjectRef`) decoding to bypass `JSON.stringify` + UTF-8 copy + `JSONDecoder`
+/// whenever the bundle exposes `session.screenObject()`, falling back to `screenJson()` for older bundles.
 public final class MatchJSXRuntime {
     private let ctx: JSContext
     private let session: JSValue
+    private let ctxRef: JSContextRef
+    private let sessionObj: JSObjectRef
+    private let screenObjectFn: JSObjectRef?
+    private let tapFn: JSObjectRef?
+    private let updateFn: JSObjectRef?
+    private let advanceFn: JSObjectRef?
+    private let eventFn: JSObjectRef?
+    private let nextTimerMsFn: JSObjectRef?
+    private let commandsJsonFn: JSObjectRef?
+    private let noopFn: JSObjectRef?
+    private let emptyStringVal: JSValueRef
+    private var prevScreenVal: JSValueRef?
+    private var prevNodes: [UnsafeRawPointer: MatchNode] = [:]
+
     public var onRuntimeError: ((String) -> Void)?
     public private(set) var lastJsError: String?
     public private(set) var lastDecodeError: String?
@@ -21,17 +37,93 @@ public final class MatchJSXRuntime {
             throw NSError(domain: "MatchKit", code: 2, userInfo: [NSLocalizedDescriptionKey: bootErr])
         }
         guard let bundle = ctx.objectForKeyedSubscript("__MATCH_BUNDLE__"), !bundle.isUndefined,
-              let sess = bundle.invokeMethod("createSession", withArguments: []), !sess.isUndefined else {
+              let sess = bundle.invokeMethod("createSession", withArguments: []), !sess.isUndefined,
+              let ctxRef = ctx.jsGlobalContextRef,
+              let sessObj = JSValueToObject(ctxRef, sess.jsValueRef, nil) else {
             throw NSError(domain: "MatchKit", code: 3, userInfo: [NSLocalizedDescriptionKey: "Missing __MATCH_BUNDLE__.createSession"])
         }
         self.session = sess
+        self.ctxRef = ctxRef
+        self.sessionObj = sessObj
+
+        func method(_ name: String) -> JSObjectRef? {
+            let jsKey = JSStringCreateWithUTF8CString(name)
+            defer { JSStringRelease(jsKey) }
+            guard let v = JSObjectGetProperty(ctxRef, sessObj, jsKey, nil),
+                  JSValueIsObject(ctxRef, v),
+                  let fn = JSValueToObject(ctxRef, v, nil),
+                  JSObjectIsFunction(ctxRef, fn) else { return nil }
+            JSValueProtect(ctxRef, fn)
+            return fn
+        }
+
+        self.screenObjectFn = method("screenObject")
+        self.tapFn = method("tap")
+        self.updateFn = method("update")
+        self.advanceFn = method("advance")
+        self.eventFn = method("event")
+        self.nextTimerMsFn = method("nextTimerMs")
+        self.commandsJsonFn = method("commandsJson")
+
+        if let noopVal = ctx.evaluateScript("(function(){})")?.jsValueRef,
+           let noopObj = JSValueToObject(ctxRef, noopVal, nil) {
+            JSValueProtect(ctxRef, noopObj)
+            self.noopFn = noopObj
+        } else {
+            self.noopFn = nil
+        }
+
+        let emptyStr = JSStringCreateWithUTF8CString("")
+        let emptyVal = JSValueMakeString(ctxRef, emptyStr)!
+        JSStringRelease(emptyStr)
+        JSValueProtect(ctxRef, emptyVal)
+        self.emptyStringVal = emptyVal
+
         ctx.exceptionHandler = { [weak self] _, ex in
             let msg = Self.formatException(ex)
             self?.lastJsError = msg
             NSLog("[MatchJS] %@", msg)
             self?.onRuntimeError?(msg)
         }
-        _ = session.invokeMethod("update", withArguments: ["{}"])
+        update(factsJson: "{}")
+    }
+
+    deinit {
+        if let f = screenObjectFn { JSValueUnprotect(ctxRef, f) }
+        if let f = tapFn { JSValueUnprotect(ctxRef, f) }
+        if let f = updateFn { JSValueUnprotect(ctxRef, f) }
+        if let f = advanceFn { JSValueUnprotect(ctxRef, f) }
+        if let f = eventFn { JSValueUnprotect(ctxRef, f) }
+        if let f = nextTimerMsFn { JSValueUnprotect(ctxRef, f) }
+        if let f = commandsJsonFn { JSValueUnprotect(ctxRef, f) }
+        if let f = noopFn { JSValueUnprotect(ctxRef, f) }
+        if let prev = prevScreenVal { JSValueUnprotect(ctxRef, prev) }
+        JSValueUnprotect(ctxRef, emptyStringVal)
+    }
+
+    @inline(__always)
+    private func drainMicrotasks() {
+        if let noopFn {
+            _ = JSObjectCallAsFunction(ctxRef, noopFn, nil, 0, nil, nil)
+        } else {
+            _ = ctx.evaluateScript("void 0")
+        }
+    }
+
+    @inline(__always)
+    private func makeJSString(_ s: String) -> JSValueRef {
+        if s.isEmpty { return emptyStringVal }
+        let js = s.withCString { JSStringCreateWithUTF8CString($0) }
+        defer { JSStringRelease(js) }
+        return JSValueMakeString(ctxRef, js)
+    }
+
+    private func reportException(_ ex: JSValueRef?) {
+        guard let ex, let val = JSValue(jsValueRef: ex, in: ctx) else { return }
+        let msg = Self.formatException(val)
+        lastJsError = msg
+        NSLog("[MatchJS] %@", msg)
+        onRuntimeError?(msg)
     }
 
     private static func formatException(_ ex: JSValue?) -> String {
@@ -49,7 +141,14 @@ public final class MatchJSXRuntime {
     }
 
     public func update(factsJson: String) {
-        _ = session.invokeMethod("update", withArguments: [factsJson])
+        if let updateFn {
+            var arg: JSValueRef? = makeJSString(factsJson)
+            var ex: JSValueRef?
+            _ = JSObjectCallAsFunction(ctxRef, updateFn, sessionObj, 1, &arg, &ex)
+            if ex != nil { reportException(ex) }
+        } else {
+            _ = session.invokeMethod("update", withArguments: [factsJson])
+        }
     }
 
     @discardableResult
@@ -59,31 +158,96 @@ public final class MatchJSXRuntime {
 
     @discardableResult
     public func event(json: String) -> Bool {
-        let ok = session.invokeMethod("event", withArguments: [json])?.toBool() ?? false
-        // W6: Drain JSC Promise microtasks so `request().then(setState)` updates immediately.
-        _ = ctx.evaluateScript("void 0")
+        let ok: Bool
+        if let eventFn {
+            var arg: JSValueRef? = makeJSString(json)
+            var ex: JSValueRef?
+            let res = JSObjectCallAsFunction(ctxRef, eventFn, sessionObj, 1, &arg, &ex)
+            if ex != nil { reportException(ex) }
+            ok = res.map { JSValueToBoolean(ctxRef, $0) } ?? false
+        } else {
+            ok = session.invokeMethod("event", withArguments: [json])?.toBool() ?? false
+        }
+        drainMicrotasks()
         return ok
     }
 
     @discardableResult
     public func advance(ms: Double) -> Bool {
-        let ok = session.invokeMethod("advance", withArguments: [ms])?.toBool() ?? false
-        _ = ctx.evaluateScript("void 0")
+        let ok: Bool
+        if let advanceFn {
+            var arg: JSValueRef? = JSValueMakeNumber(ctxRef, ms)
+            var ex: JSValueRef?
+            let res = JSObjectCallAsFunction(ctxRef, advanceFn, sessionObj, 1, &arg, &ex)
+            if ex != nil { reportException(ex) }
+            ok = res.map { JSValueToBoolean(ctxRef, $0) } ?? false
+        } else {
+            ok = session.invokeMethod("advance", withArguments: [ms])?.toBool() ?? false
+        }
+        drainMicrotasks()
         return ok
     }
 
     public func nextTimerMs() -> Double {
-        session.invokeMethod("nextTimerMs", withArguments: [])?.toDouble() ?? -1
+        if let nextTimerMsFn {
+            var ex: JSValueRef?
+            let res = JSObjectCallAsFunction(ctxRef, nextTimerMsFn, sessionObj, 0, nil, &ex)
+            if ex != nil { reportException(ex) }
+            return res.map { JSValueToNumber(ctxRef, $0, nil) } ?? -1
+        }
+        return session.invokeMethod("nextTimerMs", withArguments: [])?.toDouble() ?? -1
     }
 
     @discardableResult
     public func tap(action: String, arg: String = "") -> Bool {
-        let ok = session.invokeMethod("tap", withArguments: [action, arg])?.toBool() ?? false
-        _ = ctx.evaluateScript("void 0")
+        let ok: Bool
+        if let tapFn {
+            var args: [JSValueRef?] = [makeJSString(action), makeJSString(arg)]
+            var ex: JSValueRef?
+            let res = JSObjectCallAsFunction(ctxRef, tapFn, sessionObj, 2, &args, &ex)
+            if ex != nil { reportException(ex) }
+            ok = res.map { JSValueToBoolean(ctxRef, $0) } ?? false
+        } else {
+            ok = session.invokeMethod("tap", withArguments: [action, arg])?.toBool() ?? false
+        }
+        drainMicrotasks()
         return ok
     }
 
     public func screen(part: String = "") -> MatchScreen? {
+        // Fast path: direct JSC C-API decode (zero JSON.stringify, zero UTF-8 copy, zero JSONDecoder)
+        if let screenObjectFn {
+            var arg: JSValueRef? = makeJSString(part)
+            var ex: JSValueRef?
+            guard let res = JSObjectCallAsFunction(ctxRef, screenObjectFn, sessionObj, 1, &arg, &ex) else {
+                if ex != nil { reportException(ex) }
+                let msg = "Empty screenObject"
+                lastDecodeError = msg
+                onRuntimeError?(msg)
+                return nil
+            }
+            if ex != nil {
+                reportException(ex)
+                return nil
+            }
+            var nextNodes: [UnsafeRawPointer: MatchNode] = [:]
+            nextNodes.reserveCapacity(prevNodes.count)
+            let decoded = MatchJSCDecoder.decodeScreen(ctxRef, res, prevNodes: prevNodes, nextNodes: &nextNodes)
+            if let decoded {
+                JSValueProtect(ctxRef, res)
+                if let prev = prevScreenVal { JSValueUnprotect(ctxRef, prev) }
+                prevScreenVal = res
+                prevNodes = nextNodes
+                lastDecodeError = nil
+                return decoded
+            }
+            let msg = "Direct JSC decode error"
+            lastDecodeError = msg
+            onRuntimeError?(msg)
+            return nil
+        }
+
+        // Fallback path for bundles without screenObject()
         guard let json = session.invokeMethod("screenJson", withArguments: [part])?.toString(),
               let data = json.data(using: .utf8) else {
             let msg = "Empty screenJson"
@@ -105,9 +269,16 @@ public final class MatchJSXRuntime {
     }
 
     public func drainCommandsJson() -> String {
-        let out = session.invokeMethod("commandsJson", withArguments: [])?.toString() ?? "[]"
-        _ = session.invokeMethod("clearCommands", withArguments: [])
-        return out
+        if let commandsJsonFn {
+            var ex: JSValueRef?
+            if let res = JSObjectCallAsFunction(ctxRef, commandsJsonFn, sessionObj, 0, nil, &ex),
+               let s = MatchJSCDecoder.jsString(ctxRef, res) {
+                return s
+            }
+            if ex != nil { reportException(ex) }
+            return "[]"
+        }
+        return session.invokeMethod("commandsJson", withArguments: [])?.toString() ?? "[]"
     }
 
     public func stateJson() -> String? {
@@ -117,5 +288,1159 @@ public final class MatchJSXRuntime {
     @discardableResult
     public func restore(stateJson: String) -> Bool {
         session.invokeMethod("restore", withArguments: [stateJson])?.toBool() ?? false
+    }
+}
+
+// MARK: - Direct JSC C-API Decoder (Zero-JSON, Zero-Key-Allocation)
+
+private enum MatchJSCDecoder {
+    // Pre-interned hot key for reading node tag `t` and array `length`
+    private static let kT = JSStringCreateWithUTF8CString("t")!
+    private static let kLength = JSStringCreateWithUTF8CString("length")!
+
+    /// Packs a <= 8-byte ASCII JSStringRef into a UInt64 with zero heap allocation.
+    @inline(__always)
+    static func packKey(_ str: JSStringRef) -> UInt64 {
+        let len = JSStringGetLength(str)
+        if len == 0 || len > 8 { return 0 }
+        guard let ptr = JSStringGetCharactersPtr(str) else { return 0 }
+        var acc: UInt64 = 0
+        for i in 0..<len {
+            let ch = ptr[i]
+            if ch > 127 { return 0 }
+            acc = (acc << 8) | UInt64(ch)
+        }
+        return acc
+    }
+
+    /// Compile-time/constant ASCII packer helper for switch labels.
+    @inline(__always)
+    static func k(_ s: StaticString) -> UInt64 {
+        var acc: UInt64 = 0
+        let ptr = s.utf8Start
+        for i in 0..<s.utf8CodeUnitCount {
+            acc = (acc << 8) | UInt64(ptr[i])
+        }
+        return acc
+    }
+
+    @inline(__always)
+    static func jsString(_ ctx: JSContextRef, _ val: JSValueRef) -> String? {
+        guard JSValueIsString(ctx, val) else { return nil }
+        guard let s = JSValueToStringCopy(ctx, val, nil) else { return nil }
+        defer { JSStringRelease(s) }
+        let len = JSStringGetLength(s)
+        if len == 0 { return "" }
+        guard let ptr = JSStringGetCharactersPtr(s) else { return "" }
+        return String(utf16CodeUnits: ptr, count: len)
+    }
+
+    @inline(__always)
+    static func jsStringFromKey(_ key: JSStringRef) -> String {
+        let len = JSStringGetLength(key)
+        if len == 0 { return "" }
+        guard let ptr = JSStringGetCharactersPtr(key) else { return "" }
+        return String(utf16CodeUnits: ptr, count: len)
+    }
+
+    @inline(__always)
+    static func jsDouble(_ ctx: JSContextRef, _ val: JSValueRef) -> Double? {
+        guard JSValueIsNumber(ctx, val) else { return nil }
+        let d = JSValueToNumber(ctx, val, nil)
+        return d.isNaN ? nil : d
+    }
+
+    @inline(__always)
+    static func jsInt(_ ctx: JSContextRef, _ val: JSValueRef) -> Int? {
+        guard JSValueIsNumber(ctx, val) else { return nil }
+        let d = JSValueToNumber(ctx, val, nil)
+        return d.isFinite ? Int(d) : nil
+    }
+
+    @inline(__always)
+    static func jsBool(_ ctx: JSContextRef, _ val: JSValueRef) -> Bool? {
+        guard JSValueIsBoolean(ctx, val) else { return nil }
+        return JSValueToBoolean(ctx, val)
+    }
+
+    @inline(__always)
+    static func arrayLength(_ ctx: JSContextRef, _ obj: JSObjectRef) -> Int {
+        guard let lv = JSObjectGetProperty(ctx, obj, kLength, nil),
+              JSValueIsNumber(ctx, lv) else { return 0 }
+        let d = JSValueToNumber(ctx, lv, nil)
+        return d > 0 ? Int(d) : 0
+    }
+
+    static func decodeStringArray(_ ctx: JSContextRef, _ val: JSValueRef) -> [String]? {
+        guard JSValueIsArray(ctx, val), let obj = JSValueToObject(ctx, val, nil) else { return nil }
+        let n = arrayLength(ctx, obj)
+        var out: [String] = []
+        out.reserveCapacity(n)
+        for i in 0..<n {
+            if let el = JSObjectGetPropertyAtIndex(ctx, obj, UInt32(i), nil),
+               let s = jsString(ctx, el) {
+                out.append(s)
+            }
+        }
+        return out
+    }
+
+    static func decodeDoubleArray(_ ctx: JSContextRef, _ val: JSValueRef) -> [Double]? {
+        guard JSValueIsArray(ctx, val), let obj = JSValueToObject(ctx, val, nil) else { return nil }
+        let n = arrayLength(ctx, obj)
+        var out: [Double] = []
+        out.reserveCapacity(n)
+        for i in 0..<n {
+            if let el = JSObjectGetPropertyAtIndex(ctx, obj, UInt32(i), nil),
+               let d = jsDouble(ctx, el) {
+                out.append(d)
+            }
+        }
+        return out
+    }
+
+    static func decodeIntArray(_ ctx: JSContextRef, _ val: JSValueRef) -> [Int]? {
+        guard JSValueIsArray(ctx, val), let obj = JSValueToObject(ctx, val, nil) else { return nil }
+        let n = arrayLength(ctx, obj)
+        var out: [Int] = []
+        out.reserveCapacity(n)
+        for i in 0..<n {
+            if let el = JSObjectGetPropertyAtIndex(ctx, obj, UInt32(i), nil),
+               let v = jsInt(ctx, el) {
+                out.append(v)
+            }
+        }
+        return out
+    }
+
+    static func decodeStringDict(_ ctx: JSContextRef, _ val: JSValueRef) -> [String: String]? {
+        guard JSValueIsObject(ctx, val), let obj = JSValueToObject(ctx, val, nil) else { return nil }
+        let names = JSObjectCopyPropertyNames(ctx, obj)
+        defer { JSPropertyNameArrayRelease(names) }
+        let count = JSPropertyNameArrayGetCount(names)
+        var dict: [String: String] = [:]
+        dict.reserveCapacity(count)
+        for i in 0..<count {
+            let keyRef = JSPropertyNameArrayGetNameAtIndex(names, i)!
+            if let pv = JSObjectGetProperty(ctx, obj, keyRef, nil),
+               let s = jsString(ctx, pv) {
+                dict[jsStringFromKey(keyRef)] = s
+            }
+        }
+        return dict
+    }
+
+    static func decodeNodeArray(
+        _ ctx: JSContextRef,
+        _ val: JSValueRef,
+        prevNodes: [UnsafeRawPointer: MatchNode],
+        nextNodes: inout [UnsafeRawPointer: MatchNode]
+    ) -> [MatchNode] {
+        guard JSValueIsArray(ctx, val), let obj = JSValueToObject(ctx, val, nil) else { return [] }
+        let n = arrayLength(ctx, obj)
+        if n == 0 { return [] }
+        var out: [MatchNode] = []
+        out.reserveCapacity(n)
+        for i in 0..<n {
+            if let el = JSObjectGetPropertyAtIndex(ctx, obj, UInt32(i), nil),
+               let node = decodeNode(ctx, el, prevNodes: prevNodes, nextNodes: &nextNodes) {
+                out.append(node)
+            }
+        }
+        return out
+    }
+
+    static func decodeButtonArray(
+        _ ctx: JSContextRef,
+        _ val: JSValueRef,
+        prevNodes: [UnsafeRawPointer: MatchNode],
+        nextNodes: inout [UnsafeRawPointer: MatchNode]
+    ) -> [MatchButton]? {
+        guard JSValueIsArray(ctx, val), let obj = JSValueToObject(ctx, val, nil) else { return nil }
+        let n = arrayLength(ctx, obj)
+        var out: [MatchButton] = []
+        out.reserveCapacity(n)
+        for i in 0..<n {
+            if let el = JSObjectGetPropertyAtIndex(ctx, obj, UInt32(i), nil),
+               let b = decodeButton(ctx, el, prevNodes: prevNodes, nextNodes: &nextNodes) {
+                out.append(b)
+            }
+        }
+        return out
+    }
+
+    // MARK: - Sub-object decoders
+
+    static func decodeText(_ ctx: JSContextRef, _ val: JSValueRef) -> MatchText? {
+        guard JSValueIsObject(ctx, val), let obj = JSValueToObject(ctx, val, nil) else { return nil }
+        let names = JSObjectCopyPropertyNames(ctx, obj)
+        defer { JSPropertyNameArrayRelease(names) }
+        let count = JSPropertyNameArrayGetCount(names)
+
+        var key: String?; var literal: String?; var spans: [MatchText]?
+        var style: String?; var tone: String?; var color: String?; var align: String?
+        var maxLines: Int?; var size: Double?; var weight: String?; var mono: Bool?
+        var fontFamily: String?; var italic: Bool?; var tracking: Double?; var leading: Double?
+        var casing: String?; var background: String?; var radius: Double?
+        var underline: Bool?; var strike: Bool?; var contentTransition: String?
+
+        for i in 0..<count {
+            let keyRef = JSPropertyNameArrayGetNameAtIndex(names, i)!
+            guard let pv = JSObjectGetProperty(ctx, obj, keyRef, nil) else { continue }
+            switch packKey(keyRef) {
+            case k("k"): key = jsString(ctx, pv)
+            case k("v"): literal = jsString(ctx, pv)
+            case k("s"): style = jsString(ctx, pv)
+            case k("tone"): tone = jsString(ctx, pv)
+            case k("color"): color = jsString(ctx, pv)
+            case k("align"): align = jsString(ctx, pv)
+            case k("ml"): maxLines = jsInt(ctx, pv)
+            case k("sz"): size = jsDouble(ctx, pv)
+            case k("wt"): weight = jsString(ctx, pv)
+            case k("mono"): mono = jsBool(ctx, pv)
+            case k("ff"): fontFamily = jsString(ctx, pv)
+            case k("it"): italic = jsBool(ctx, pv)
+            case k("tk"): tracking = jsDouble(ctx, pv)
+            case k("ld"): leading = jsDouble(ctx, pv)
+            case k("cs"): casing = jsString(ctx, pv)
+            case k("bg"): background = jsString(ctx, pv)
+            case k("r"): radius = jsDouble(ctx, pv)
+            case k("ul"): underline = jsBool(ctx, pv)
+            case k("st"): strike = jsBool(ctx, pv)
+            case k("ct"): contentTransition = jsString(ctx, pv)
+            case k("spans"):
+                if JSValueIsArray(ctx, pv), let arr = JSValueToObject(ctx, pv, nil) {
+                    let n = arrayLength(ctx, arr)
+                    var sp: [MatchText] = []; sp.reserveCapacity(n)
+                    for j in 0..<n {
+                        if let el = JSObjectGetPropertyAtIndex(ctx, arr, UInt32(j), nil),
+                           let t = decodeText(ctx, el) { sp.append(t) }
+                    }
+                    spans = sp
+                }
+            default: break
+            }
+        }
+        return MatchText(
+            key: key, literal: literal, spans: spans, style: style, tone: tone, color: color,
+            align: align, maxLines: maxLines, size: size, weight: weight, mono: mono,
+            fontFamily: fontFamily, italic: italic, tracking: tracking, leading: leading,
+            casing: casing, background: background, radius: radius, underline: underline,
+            strike: strike, contentTransition: contentTransition
+        )
+    }
+
+    static func decodeShareSpec(_ ctx: JSContextRef, _ val: JSValueRef) -> MatchShareSpec? {
+        guard JSValueIsObject(ctx, val), let obj = JSValueToObject(ctx, val, nil) else { return nil }
+        let names = JSObjectCopyPropertyNames(ctx, obj)
+        defer { JSPropertyNameArrayRelease(names) }
+        var text: String?; var url: String?
+        for i in 0..<JSPropertyNameArrayGetCount(names) {
+            let keyRef = JSPropertyNameArrayGetNameAtIndex(names, i)!
+            guard let pv = JSObjectGetProperty(ctx, obj, keyRef, nil) else { continue }
+            switch packKey(keyRef) {
+            case k("text"): text = jsString(ctx, pv)
+            case k("url"): url = jsString(ctx, pv)
+            default: break
+            }
+        }
+        return MatchShareSpec(text: text, url: url)
+    }
+
+    static func decodeButton(
+        _ ctx: JSContextRef,
+        _ val: JSValueRef,
+        prevNodes: [UnsafeRawPointer: MatchNode],
+        nextNodes: inout [UnsafeRawPointer: MatchNode]
+    ) -> MatchButton? {
+        guard JSValueIsObject(ctx, val), let obj = JSValueToObject(ctx, val, nil) else { return nil }
+        let names = JSObjectCopyPropertyNames(ctx, obj)
+        defer { JSPropertyNameArrayRelease(names) }
+        let count = JSPropertyNameArrayGetCount(names)
+
+        var action: String?; var arg: String?; var label: MatchText?
+        var icon: String?; var trailingIcon: String?; var style: String?
+        var lit: Bool?; var off: Bool?; var busy: Bool?; var fill: Bool?
+        var surface: String?; var tone: String?; var bg: String?; var color: String?
+        var border: String?; var radius: Double?; var w: Double?; var h: Double?
+        var pad: Double?; var padX: Double?; var padY: Double?
+        var items: [MatchButton]?; var compact: Bool?; var href: String?
+        var share: MatchShareSpec?; var holdMs: Double?; var holdColor: String?
+        var holdLabel: MatchText?; var children: [MatchNode]?
+
+        for i in 0..<count {
+            let keyRef = JSPropertyNameArrayGetNameAtIndex(names, i)!
+            guard let pv = JSObjectGetProperty(ctx, obj, keyRef, nil) else { continue }
+            switch packKey(keyRef) {
+            case k("a"): action = jsString(ctx, pv)
+            case k("x"): arg = jsString(ctx, pv)
+            case k("label"): label = decodeText(ctx, pv)
+            case k("i"): icon = jsString(ctx, pv)
+            case k("ti"): trailingIcon = jsString(ctx, pv)
+            case k("s"): style = jsString(ctx, pv)
+            case k("lit"): lit = jsBool(ctx, pv)
+            case k("off"): off = jsBool(ctx, pv)
+            case k("busy"): busy = jsBool(ctx, pv)
+            case k("fill"): fill = jsBool(ctx, pv)
+            case k("sf"): surface = jsString(ctx, pv)
+            case k("tone"): tone = jsString(ctx, pv)
+            case k("bg"): bg = jsString(ctx, pv)
+            case k("color"): color = jsString(ctx, pv)
+            case k("bd"): border = jsString(ctx, pv)
+            case k("r"): radius = jsDouble(ctx, pv)
+            case k("w"): w = jsDouble(ctx, pv)
+            case k("h"): h = jsDouble(ctx, pv)
+            case k("pad"): pad = jsDouble(ctx, pv)
+            case k("px"): padX = jsDouble(ctx, pv)
+            case k("py"): padY = jsDouble(ctx, pv)
+            case k("items"): items = decodeButtonArray(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
+            case k("compact"): compact = jsBool(ctx, pv)
+            case k("href"): href = jsString(ctx, pv)
+            case k("shr"): share = decodeShareSpec(ctx, pv)
+            case k("hm"): holdMs = jsDouble(ctx, pv)
+            case k("hc"): holdColor = jsString(ctx, pv)
+            case k("hl"): holdLabel = decodeText(ctx, pv)
+            case k("c"): children = decodeNodeArray(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
+            default: break
+            }
+        }
+        return MatchButton(
+            action: action, arg: arg, label: label, icon: icon, trailingIcon: trailingIcon,
+            style: style, lit: lit, off: off, busy: busy, fill: fill, surface: surface,
+            tone: tone, bg: bg, color: color, border: border, radius: radius, w: w, h: h,
+            pad: pad, padX: padX, padY: padY, items: items, compact: compact, href: href,
+            share: share, holdMs: holdMs, holdColor: holdColor, holdLabel: holdLabel, children: children
+        )
+    }
+
+    static func decodeChoiceItems(_ ctx: JSContextRef, _ val: JSValueRef) -> [MatchChoiceItem]? {
+        guard JSValueIsArray(ctx, val), let arr = JSValueToObject(ctx, val, nil) else { return nil }
+        let n = arrayLength(ctx, arr)
+        var out: [MatchChoiceItem] = []; out.reserveCapacity(n)
+        for i in 0..<n {
+            guard let el = JSObjectGetPropertyAtIndex(ctx, arr, UInt32(i), nil),
+                  JSValueIsObject(ctx, el), let obj = JSValueToObject(ctx, el, nil) else { continue }
+            let names = JSObjectCopyPropertyNames(ctx, obj)
+            defer { JSPropertyNameArrayRelease(names) }
+            var x = ""; var label: MatchText?; var on: Bool?
+            for j in 0..<JSPropertyNameArrayGetCount(names) {
+                let keyRef = JSPropertyNameArrayGetNameAtIndex(names, j)!
+                guard let pv = JSObjectGetProperty(ctx, obj, keyRef, nil) else { continue }
+                switch packKey(keyRef) {
+                case k("x"): x = jsString(ctx, pv) ?? ""
+                case k("label"): label = decodeText(ctx, pv)
+                case k("on"): on = jsBool(ctx, pv)
+                default: break
+                }
+            }
+            if let label { out.append(MatchChoiceItem(x: x, label: label, on: on)) }
+        }
+        return out
+    }
+
+    static func decodeShadow(_ ctx: JSContextRef, _ val: JSValueRef) -> MatchShadow? {
+        if let preset = jsString(ctx, val) {
+            if preset == "lifted" { return MatchShadow(y: 10, blur: 24, color: "rgba(0,0,0,0.38)") }
+            return MatchShadow(y: 4, blur: 12, color: "rgba(0,0,0,0.22)")
+        }
+        guard JSValueIsObject(ctx, val), let obj = JSValueToObject(ctx, val, nil) else { return nil }
+        let names = JSObjectCopyPropertyNames(ctx, obj)
+        defer { JSPropertyNameArrayRelease(names) }
+        var y: Double = 4; var blur: Double = 12; var color: String?
+        for i in 0..<JSPropertyNameArrayGetCount(names) {
+            let keyRef = JSPropertyNameArrayGetNameAtIndex(names, i)!
+            guard let pv = JSObjectGetProperty(ctx, obj, keyRef, nil) else { continue }
+            switch packKey(keyRef) {
+            case k("y"): y = jsDouble(ctx, pv) ?? 4
+            case k("b"): blur = jsDouble(ctx, pv) ?? 12
+            case k("c"): color = jsString(ctx, pv)
+            default: break
+            }
+        }
+        return MatchShadow(y: y, blur: blur, color: color)
+    }
+
+    static func decodeEvents(_ ctx: JSContextRef, _ val: JSValueRef) -> MatchEvents? {
+        guard JSValueIsObject(ctx, val), let obj = JSValueToObject(ctx, val, nil) else { return nil }
+        let names = JSObjectCopyPropertyNames(ctx, obj)
+        defer { JSPropertyNameArrayRelease(names) }
+        var lp: String?; var dt: String?; var ap: String?; var dis: String?; var dg: String?
+        for i in 0..<JSPropertyNameArrayGetCount(names) {
+            let keyRef = JSPropertyNameArrayGetNameAtIndex(names, i)!
+            guard let pv = JSObjectGetProperty(ctx, obj, keyRef, nil) else { continue }
+            switch packKey(keyRef) {
+            case k("lp"): lp = jsString(ctx, pv)
+            case k("dt"): dt = jsString(ctx, pv)
+            case k("ap"): ap = jsString(ctx, pv)
+            case k("dis"): dis = jsString(ctx, pv)
+            case k("dg"): dg = jsString(ctx, pv)
+            default: break
+            }
+        }
+        return MatchEvents(longPress: lp, doubleTap: dt, appear: ap, disappear: dis, dragEnd: dg)
+    }
+
+    static func decodeSwipeActions(
+        _ ctx: JSContextRef,
+        _ val: JSValueRef,
+        prevNodes: [UnsafeRawPointer: MatchNode],
+        nextNodes: inout [UnsafeRawPointer: MatchNode]
+    ) -> MatchSwipeActions? {
+        guard JSValueIsObject(ctx, val), let obj = JSValueToObject(ctx, val, nil) else { return nil }
+        let names = JSObjectCopyPropertyNames(ctx, obj)
+        defer { JSPropertyNameArrayRelease(names) }
+        var leading: [MatchButton]?; var trailing: [MatchButton]?
+        for i in 0..<JSPropertyNameArrayGetCount(names) {
+            let keyRef = JSPropertyNameArrayGetNameAtIndex(names, i)!
+            guard let pv = JSObjectGetProperty(ctx, obj, keyRef, nil) else { continue }
+            switch packKey(keyRef) {
+            case k("l"): leading = decodeButtonArray(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
+            case k("t"): trailing = decodeButtonArray(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
+            default: break
+            }
+        }
+        return MatchSwipeActions(leading: leading, trailing: trailing)
+    }
+
+    static func decodeFixedSize(_ ctx: JSContextRef, _ val: JSValueRef) -> MatchFixedSize? {
+        if let b = jsBool(ctx, val), b { return .both }
+        if let s = jsString(ctx, val) {
+            if s == "h" { return .horizontal }
+            if s == "v" { return .vertical }
+        }
+        return .both
+    }
+
+    static func decodeChartDomain(_ ctx: JSContextRef, _ val: JSValueRef) -> MatchChartDomain? {
+        if let arr = decodeDoubleArray(ctx, val), arr.count >= 2 { return .range(arr[0], arr[1]) }
+        if let s = jsString(ctx, val), s == "p" { return .padded }
+        return .padded
+    }
+
+    static func decodeChartSeries(_ ctx: JSContextRef, _ val: JSValueRef) -> [MatchChartSeries]? {
+        guard JSValueIsArray(ctx, val), let arr = JSValueToObject(ctx, val, nil) else { return nil }
+        let n = arrayLength(ctx, arr)
+        var out: [MatchChartSeries] = []; out.reserveCapacity(n)
+        for i in 0..<n {
+            guard let el = JSObjectGetPropertyAtIndex(ctx, arr, UInt32(i), nil),
+                  JSValueIsObject(ctx, el), let obj = JSValueToObject(ctx, el, nil) else { continue }
+            let names = JSObjectCopyPropertyNames(ctx, obj)
+            defer { JSPropertyNameArrayRelease(names) }
+            var name: String?; var pts: [Double] = []; var color: String?
+            for j in 0..<JSPropertyNameArrayGetCount(names) {
+                let keyRef = JSPropertyNameArrayGetNameAtIndex(names, j)!
+                guard let pv = JSObjectGetProperty(ctx, obj, keyRef, nil) else { continue }
+                switch packKey(keyRef) {
+                case k("name"): name = jsString(ctx, pv)
+                case k("points"): pts = decodeDoubleArray(ctx, pv) ?? []
+                case k("color"): color = jsString(ctx, pv)
+                default: break
+                }
+            }
+            out.append(MatchChartSeries(name: name, points: pts, color: color))
+        }
+        return out
+    }
+
+    static func decodeToolbar(
+        _ ctx: JSContextRef,
+        _ val: JSValueRef,
+        prevNodes: [UnsafeRawPointer: MatchNode],
+        nextNodes: inout [UnsafeRawPointer: MatchNode]
+    ) -> MatchToolbar? {
+        guard JSValueIsObject(ctx, val), let obj = JSValueToObject(ctx, val, nil) else { return nil }
+        let names = JSObjectCopyPropertyNames(ctx, obj)
+        defer { JSPropertyNameArrayRelease(names) }
+        var lead: [MatchNode]?; var trail: [MatchNode]?; var bottom: [MatchNode]?
+        for i in 0..<JSPropertyNameArrayGetCount(names) {
+            let keyRef = JSPropertyNameArrayGetNameAtIndex(names, i)!
+            guard let pv = JSObjectGetProperty(ctx, obj, keyRef, nil) else { continue }
+            switch packKey(keyRef) {
+            case k("l"): lead = decodeNodeArray(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
+            case k("t"): trail = decodeNodeArray(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
+            case k("b"): bottom = decodeNodeArray(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
+            default: break
+            }
+        }
+        return MatchToolbar(lead: lead, trail: trail, bottom: bottom)
+    }
+
+    static func decodeSearch(_ ctx: JSContextRef, _ val: JSValueRef) -> MatchSearch? {
+        guard JSValueIsObject(ctx, val), let obj = JSValueToObject(ctx, val, nil) else { return nil }
+        let names = JSObjectCopyPropertyNames(ctx, obj)
+        defer { JSPropertyNameArrayRelease(names) }
+        var value = ""; var prompt: MatchText?; var action = ""
+        for i in 0..<JSPropertyNameArrayGetCount(names) {
+            let keyRef = JSPropertyNameArrayGetNameAtIndex(names, i)!
+            guard let pv = JSObjectGetProperty(ctx, obj, keyRef, nil) else { continue }
+            switch packKey(keyRef) {
+            case k("v"): value = jsString(ctx, pv) ?? ""
+            case k("ph"): prompt = decodeText(ctx, pv)
+            case k("a"): action = jsString(ctx, pv) ?? ""
+            default: break
+            }
+        }
+        return MatchSearch(value: value, prompt: prompt, action: action)
+    }
+
+    static func decodeDialog(
+        _ ctx: JSContextRef,
+        _ val: JSValueRef,
+        prevNodes: [UnsafeRawPointer: MatchNode],
+        nextNodes: inout [UnsafeRawPointer: MatchNode]
+    ) -> MatchDialog? {
+        guard JSValueIsObject(ctx, val), let obj = JSValueToObject(ctx, val, nil) else { return nil }
+        let names = JSObjectCopyPropertyNames(ctx, obj)
+        defer { JSPropertyNameArrayRelease(names) }
+        var id = ""; var title: MatchText?; var body: MatchText?; var style: String?
+        var actions: [MatchButton] = []; var dismiss = ""
+        for i in 0..<JSPropertyNameArrayGetCount(names) {
+            let keyRef = JSPropertyNameArrayGetNameAtIndex(names, i)!
+            guard let pv = JSObjectGetProperty(ctx, obj, keyRef, nil) else { continue }
+            switch packKey(keyRef) {
+            case k("id"): id = jsString(ctx, pv) ?? ""
+            case k("title"): title = decodeText(ctx, pv)
+            case k("body"): body = decodeText(ctx, pv)
+            case k("s"): style = jsString(ctx, pv)
+            case k("actions"): actions = decodeButtonArray(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes) ?? []
+            case k("dismiss"): dismiss = jsString(ctx, pv) ?? ""
+            default: break
+            }
+        }
+        guard let title else { return nil }
+        return MatchDialog(id: id, title: title, body: body, style: style, actions: actions, dismiss: dismiss)
+    }
+
+    static func decodeSheet(
+        _ ctx: JSContextRef,
+        _ val: JSValueRef,
+        prevNodes: [UnsafeRawPointer: MatchNode],
+        nextNodes: inout [UnsafeRawPointer: MatchNode]
+    ) -> MatchSheet? {
+        guard JSValueIsObject(ctx, val), let obj = JSValueToObject(ctx, val, nil) else { return nil }
+        let names = JSObjectCopyPropertyNames(ctx, obj)
+        defer { JSPropertyNameArrayRelease(names) }
+        var id = ""; var title: MatchText?; var bg: String?; var bleed: Bool?
+        var detents: [MatchSheetDetent]?; var cover: Bool?
+        var body: [MatchNode] = []; var foot: [MatchNode] = []; var dismiss = ""
+        for i in 0..<JSPropertyNameArrayGetCount(names) {
+            let keyRef = JSPropertyNameArrayGetNameAtIndex(names, i)!
+            guard let pv = JSObjectGetProperty(ctx, obj, keyRef, nil) else { continue }
+            switch packKey(keyRef) {
+            case k("id"): id = jsString(ctx, pv) ?? ""
+            case k("title"): title = decodeText(ctx, pv)
+            case k("bg"): bg = jsString(ctx, pv)
+            case k("bleed"): bleed = jsBool(ctx, pv)
+            case k("cv"): cover = jsBool(ctx, pv)
+            case k("body"): body = decodeNodeArray(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
+            case k("foot"): foot = decodeNodeArray(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
+            case k("dismiss"): dismiss = jsString(ctx, pv) ?? ""
+            case k("dt"):
+                if JSValueIsArray(ctx, pv), let arr = JSValueToObject(ctx, pv, nil) {
+                    let n = arrayLength(ctx, arr)
+                    var dts: [MatchSheetDetent] = []; dts.reserveCapacity(n)
+                    for j in 0..<n {
+                        if let el = JSObjectGetPropertyAtIndex(ctx, arr, UInt32(j), nil) {
+                            if let s = jsString(ctx, el) { dts.append(s == "medium" ? .medium : .large) }
+                            else if let f = jsDouble(ctx, el) { dts.append(.fraction(f)) }
+                            else { dts.append(.large) }
+                        }
+                    }
+                    detents = dts
+                }
+            default: break
+            }
+        }
+        return MatchSheet(id: id, title: title, bg: bg, bleed: bleed, detents: detents, cover: cover, body: body, foot: foot, dismiss: dismiss)
+    }
+
+    static func decodeTabs(_ ctx: JSContextRef, _ val: JSValueRef) -> [MatchTabItem]? {
+        guard JSValueIsArray(ctx, val), let arr = JSValueToObject(ctx, val, nil) else { return nil }
+        let n = arrayLength(ctx, arr)
+        var out: [MatchTabItem] = []; out.reserveCapacity(n)
+        for i in 0..<n {
+            guard let el = JSObjectGetPropertyAtIndex(ctx, arr, UInt32(i), nil),
+                  JSValueIsObject(ctx, el), let obj = JSValueToObject(ctx, el, nil) else { continue }
+            let names = JSObjectCopyPropertyNames(ctx, obj)
+            defer { JSPropertyNameArrayRelease(names) }
+            var x = ""; var label: MatchText?; var icon = ""; var badge: String?
+            for j in 0..<JSPropertyNameArrayGetCount(names) {
+                let keyRef = JSPropertyNameArrayGetNameAtIndex(names, j)!
+                guard let pv = JSObjectGetProperty(ctx, obj, keyRef, nil) else { continue }
+                switch packKey(keyRef) {
+                case k("x"): x = jsString(ctx, pv) ?? ""
+                case k("label"): label = decodeText(ctx, pv)
+                case k("i"): icon = jsString(ctx, pv) ?? ""
+                case k("badge"): badge = jsString(ctx, pv)
+                default: break
+                }
+            }
+            if let label { out.append(MatchTabItem(x: x, label: label, icon: icon, badge: badge)) }
+        }
+        return out
+    }
+
+    static func decodePages(
+        _ ctx: JSContextRef,
+        _ val: JSValueRef,
+        prevNodes: [UnsafeRawPointer: MatchNode],
+        nextNodes: inout [UnsafeRawPointer: MatchNode]
+    ) -> [MatchPage]? {
+        guard JSValueIsArray(ctx, val), let arr = JSValueToObject(ctx, val, nil) else { return nil }
+        let n = arrayLength(ctx, arr)
+        var out: [MatchPage] = []; out.reserveCapacity(n)
+        for i in 0..<n {
+            guard let el = JSObjectGetPropertyAtIndex(ctx, arr, UInt32(i), nil),
+                  JSValueIsObject(ctx, el), let obj = JSValueToObject(ctx, el, nil) else { continue }
+            let names = JSObjectCopyPropertyNames(ctx, obj)
+            defer { JSPropertyNameArrayRelease(names) }
+            var id = ""; var title: MatchText?; var titleMode: String?; var toolbar: MatchToolbar?
+            var bg: String?; var bleed: Bool?; var backAction: String?
+            var body: [MatchNode] = []; var foot: [MatchNode]?
+            for j in 0..<JSPropertyNameArrayGetCount(names) {
+                let keyRef = JSPropertyNameArrayGetNameAtIndex(names, j)!
+                guard let pv = JSObjectGetProperty(ctx, obj, keyRef, nil) else { continue }
+                switch packKey(keyRef) {
+                case k("id"): id = jsString(ctx, pv) ?? ""
+                case k("tt"): title = decodeText(ctx, pv)
+                case k("tm"): titleMode = jsString(ctx, pv)
+                case k("tb"): toolbar = decodeToolbar(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
+                case k("bg"): bg = jsString(ctx, pv)
+                case k("bleed"): bleed = jsBool(ctx, pv)
+                case k("back"): backAction = jsString(ctx, pv)
+                case k("body"): body = decodeNodeArray(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
+                case k("foot"): foot = decodeNodeArray(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
+                default: break
+                }
+            }
+            out.append(MatchPage(id: id, title: title, titleMode: titleMode, toolbar: toolbar, bg: bg, bleed: bleed, backAction: backAction, body: body, foot: foot))
+        }
+        return out
+    }
+
+    static func decodeVectors(_ ctx: JSContextRef, _ val: JSValueRef) -> [String: MatchVector]? {
+        guard JSValueIsObject(ctx, val), let obj = JSValueToObject(ctx, val, nil) else { return nil }
+        let names = JSObjectCopyPropertyNames(ctx, obj)
+        defer { JSPropertyNameArrayRelease(names) }
+        let count = JSPropertyNameArrayGetCount(names)
+        if count == 0 { return nil }
+        var out: [String: MatchVector] = [:]; out.reserveCapacity(count)
+        for i in 0..<count {
+            let keyRef = JSPropertyNameArrayGetNameAtIndex(names, i)!
+            guard let vv = JSObjectGetProperty(ctx, obj, keyRef, nil),
+                  JSValueIsObject(ctx, vv), let vObj = JSValueToObject(ctx, vv, nil) else { continue }
+            let vNames = JSObjectCopyPropertyNames(ctx, vObj)
+            defer { JSPropertyNameArrayRelease(vNames) }
+            var vb: [Double] = []; var paths: [MatchVecPath] = []; var grads: [MatchVecGradient]?
+            for j in 0..<JSPropertyNameArrayGetCount(vNames) {
+                let vk = JSPropertyNameArrayGetNameAtIndex(vNames, j)!
+                guard let pv = JSObjectGetProperty(ctx, vObj, vk, nil) else { continue }
+                switch packKey(vk) {
+                case k("vb"): vb = decodeDoubleArray(ctx, pv) ?? []
+                case k("p"):
+                    if JSValueIsArray(ctx, pv), let pArr = JSValueToObject(ctx, pv, nil) {
+                        let pn = arrayLength(ctx, pArr)
+                        paths.reserveCapacity(pn)
+                        for pi in 0..<pn {
+                            guard let pel = JSObjectGetPropertyAtIndex(ctx, pArr, UInt32(pi), nil),
+                                  JSValueIsObject(ctx, pel), let po = JSValueToObject(ctx, pel, nil) else { continue }
+                            let pNames = JSObjectCopyPropertyNames(ctx, po)
+                            defer { JSPropertyNameArrayRelease(pNames) }
+                            var d = ""; var fill: MatchVecPaint?; var stroke: MatchVecPaint?
+                            var sw: Double?; var lc: String?; var lj: String?; var ml: Double?
+                            var da: [Double]?; var fr: String?; var o: Double?
+                            for pk in 0..<JSPropertyNameArrayGetCount(pNames) {
+                                let pkr = JSPropertyNameArrayGetNameAtIndex(pNames, pk)!
+                                guard let ppv = JSObjectGetProperty(ctx, po, pkr, nil) else { continue }
+                                switch packKey(pkr) {
+                                case k("d"): d = jsString(ctx, ppv) ?? ""
+                                case k("f"): fill = decodeVecPaint(ctx, ppv)
+                                case k("s"): stroke = decodeVecPaint(ctx, ppv)
+                                case k("sw"): sw = jsDouble(ctx, ppv)
+                                case k("lc"): lc = jsString(ctx, ppv)
+                                case k("lj"): lj = jsString(ctx, ppv)
+                                case k("ml"): ml = jsDouble(ctx, ppv)
+                                case k("da"): da = decodeDoubleArray(ctx, ppv)
+                                case k("fr"): fr = jsString(ctx, ppv)
+                                case k("o"): o = jsDouble(ctx, ppv)
+                                default: break
+                                }
+                            }
+                            paths.append(MatchVecPath(d: d, fill: fill, stroke: stroke, strokeWidth: sw, lineCap: lc, lineJoin: lj, miterLimit: ml, dash: da, fillRule: fr, opacity: o))
+                        }
+                    }
+                case k("g"):
+                    if JSValueIsArray(ctx, pv), let gArr = JSValueToObject(ctx, pv, nil) {
+                        let gn = arrayLength(ctx, gArr)
+                        var gs: [MatchVecGradient] = []; gs.reserveCapacity(gn)
+                        for gi in 0..<gn {
+                            guard let gel = JSObjectGetPropertyAtIndex(ctx, gArr, UInt32(gi), nil),
+                                  JSValueIsObject(ctx, gel), let go = JSValueToObject(ctx, gel, nil) else { continue }
+                            let gNames = JSObjectCopyPropertyNames(ctx, go)
+                            defer { JSPropertyNameArrayRelease(gNames) }
+                            var kind = "l"; var x1: Double?; var y1: Double?; var x2: Double?; var y2: Double?
+                            var cx: Double?; var cy: Double?; var r: Double?; var fx: Double?; var fy: Double?
+                            var stops: [MatchVecStop] = []; var matrix: [Double]?
+                            for gk in 0..<JSPropertyNameArrayGetCount(gNames) {
+                                let gkr = JSPropertyNameArrayGetNameAtIndex(gNames, gk)!
+                                guard let gpv = JSObjectGetProperty(ctx, go, gkr, nil) else { continue }
+                                switch packKey(gkr) {
+                                case k("k"): kind = jsString(ctx, gpv) ?? "l"
+                                case k("x1"): x1 = jsDouble(ctx, gpv)
+                                case k("y1"): y1 = jsDouble(ctx, gpv)
+                                case k("x2"): x2 = jsDouble(ctx, gpv)
+                                case k("y2"): y2 = jsDouble(ctx, gpv)
+                                case k("cx"): cx = jsDouble(ctx, gpv)
+                                case k("cy"): cy = jsDouble(ctx, gpv)
+                                case k("r"): r = jsDouble(ctx, gpv)
+                                case k("fx"): fx = jsDouble(ctx, gpv)
+                                case k("fy"): fy = jsDouble(ctx, gpv)
+                                case k("m"): matrix = decodeDoubleArray(ctx, gpv)
+                                case k("st"):
+                                    if JSValueIsArray(ctx, gpv), let sArr = JSValueToObject(ctx, gpv, nil) {
+                                        let sn = arrayLength(ctx, sArr)
+                                        for si in 0..<sn {
+                                            if let sel = JSObjectGetPropertyAtIndex(ctx, sArr, UInt32(si), nil),
+                                               JSValueIsArray(ctx, sel), let so = JSValueToObject(ctx, sel, nil),
+                                               let oVal = JSObjectGetPropertyAtIndex(ctx, so, 0, nil),
+                                               let cVal = JSObjectGetPropertyAtIndex(ctx, so, 1, nil),
+                                               let off = jsDouble(ctx, oVal), let col = jsString(ctx, cVal) {
+                                                stops.append(MatchVecStop(offset: off, color: col))
+                                            }
+                                        }
+                                    }
+                                default: break
+                                }
+                            }
+                            gs.append(MatchVecGradient(kind: kind, x1: x1, y1: y1, x2: x2, y2: y2, cx: cx, cy: cy, r: r, fx: fx, fy: fy, stops: stops, matrix: matrix))
+                        }
+                        grads = gs
+                    }
+                default: break
+                }
+            }
+            out[jsStringFromKey(keyRef)] = MatchVector(vb: vb, p: paths, g: grads)
+        }
+        return out.isEmpty ? nil : out
+    }
+
+    @inline(__always)
+    static func decodeVecPaint(_ ctx: JSContextRef, _ val: JSValueRef) -> MatchVecPaint? {
+        if let i = jsInt(ctx, val) { return .gradient(i) }
+        if let s = jsString(ctx, val) { return s == "c" ? .current : .color(s) }
+        return nil
+    }
+
+    // MARK: - Single-Pass Node Decoder (with O(1) JSObjectRef Subtree Reuse)
+
+    static func decodeNode(
+        _ ctx: JSContextRef,
+        _ val: JSValueRef,
+        prevNodes: [UnsafeRawPointer: MatchNode],
+        nextNodes: inout [UnsafeRawPointer: MatchNode]
+    ) -> MatchNode? {
+        guard JSValueIsObject(ctx, val), let obj = JSValueToObject(ctx, val, nil) else { return nil }
+        let ptr = UnsafeRawPointer(obj)
+        if let cached = prevNodes[ptr] {
+            nextNodes[ptr] = cached
+            return cached
+        }
+        guard let tVal = JSObjectGetProperty(ctx, obj, kT, nil),
+              let t = jsString(ctx, tVal) else { return nil }
+
+        let names = JSObjectCopyPropertyNames(ctx, obj)
+        defer { JSPropertyNameArrayRelease(names) }
+        let count = JSPropertyNameArrayGetCount(names)
+
+        // Common node header + universal modifiers
+        var id: String?; var tone: String?
+        var tapAction: String?; var tapArg: String?
+        var flex: Int?; var opacity: Double?; var rotate: Double?; var scale: Double?; var clip: Bool?
+        var z: Double?; var layer: String?; var aspect: Double?; var maxW: Double?; var backdropBlur: Double?
+        var pad: Double?; var padX: Double?; var padY: Double?
+        var w: Double?; var h: Double?; var minW: Double?; var minH: Double?; var maxH: Double?
+        var fill: Bool?; var offsetX: Double?; var offsetY: Double?
+        var surface: String?; var bg: String?; var radius: Double?
+        var border: String?; var borderWidth: Double?; var dashed: Bool?
+        var shadow: MatchShadow?; var blur: Double?; var hidden: Bool?; var disabled: Bool?
+        var a11yLabel: String?; var a11yHint: String?; var a11yHeading: Bool?; var a11yHidden: Bool?
+        var transition: String?; var anim: String?; var matchId: String?
+        var on: MatchEvents?; var contextMenu: [MatchButton]?; var swipeActions: MatchSwipeActions?
+        var priority: Double?; var fixedSize: MatchFixedSize?; var ignoresSafeArea: String?; var place: String?
+        var scrollEffect: String?; var popover: [MatchNode]?; var redacted: Bool?
+        var sensory: String?; var badge: String?; var tint: String?
+        var hasAnyMod = false
+
+        // Kind-specific fields (shared local slots, zero heap allocation)
+        var children: [MatchNode]?
+        var dir: String?; var gap: Double?; var align: String?; var bleed: Bool?
+        var isSection: Bool?; var sectionHeader: MatchText?; var sectionFooter: MatchText?
+        var fit: String?; var valign: String?; var justify: String?
+        // text
+        var textKey: String?; var strVal: String?; var spans: [MatchText]?; var style: String?
+        var color: String?; var maxLines: Int?; var size: Double?; var weight: String?; var mono: Bool?
+        var fontFamily: String?; var italic: Bool?; var tracking: Double?; var leading: Double?
+        var casing: String?; var underline: Bool?; var strikeOrSticky: Bool?; var contentTransition: String?
+        // button / input / toggle / image / list / chart / slot
+        var label: MatchText?; var icon: String?; var trailingIcon: String?
+        var lit: Bool?; var busy: Bool?; var compact: Bool?; var href: String?
+        var share: MatchShareSpec?; var holdMs: Double?; var holdColor: String?; var holdLabel: MatchText?
+        var btnItems: [MatchButton]?; var choiceItems: [MatchChoiceItem]?
+        var placeholder: MatchText?; var kindStr: String?; var live: Bool?; var focus: Bool?
+        var minVal: Double?; var maxVal: Double?; var stepVal: Double?; var pickStyle: String?; var submitLabel: String?
+        var toggleOn: Bool?
+        var url: String?; var initials: String?; var hue: Int?; var ratio: Double?; var rot: Double?
+        var colors: [String]?; var mode: String?; var effect: String?; var ring: Bool?; var dot: Bool?
+        var imgBlur: Int?; var vec: String?
+        var cols: [Int]?; var minItemW: Double?; var snap: String?; var peek: Double?; var itemWidth: String?
+        var index: Int?; var indexAction: String?; var anchor: String?; var scrollTo: String?
+        var deleteAction: String?; var moveAction: String?
+        var numVal: Double?; var points: [Double]?; var series: [MatchChartSeries]?
+        var xLabels: [String]?; var yLabels: [String]?; var sweep: Double?; var grid: Int?
+        var domain: MatchChartDomain?; var axis: String?; var area: Bool?; var selectAction: String?
+        var slotName: String?; var slotState: String?; var slotBox: [Double]?; var slotProps: [String: String]?
+
+        let isImage = (t == "image")
+        let isText = (t == "text")
+        let isButton = (t == "button")
+        let isInput = (t == "input")
+        let isChart = (t == "chart")
+
+        for i in 0..<count {
+            let keyRef = JSPropertyNameArrayGetNameAtIndex(names, i)!
+            let pk = packKey(keyRef)
+            if pk == k("t") { continue }
+            guard let pv = JSObjectGetProperty(ctx, obj, keyRef, nil) else { continue }
+
+            switch pk {
+            case k("id"): id = jsString(ctx, pv)
+            case k("tone"): tone = jsString(ctx, pv)
+            case k("c"): children = decodeNodeArray(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
+            // Universal modifiers (some also consumed by stack/row/button/etc.)
+            case k("a"): tapAction = jsString(ctx, pv); hasAnyMod = true
+            case k("x"): tapArg = jsString(ctx, pv)
+            case k("flex"): if let f = jsInt(ctx, pv) { flex = f; hasAnyMod = true }
+            case k("op"): opacity = jsDouble(ctx, pv); hasAnyMod = true
+            case k("rt"): rotate = jsDouble(ctx, pv); hasAnyMod = true
+            case k("sc"): scale = jsDouble(ctx, pv); hasAnyMod = true
+            case k("clip"): clip = jsBool(ctx, pv); hasAnyMod = true
+            case k("z"): z = jsDouble(ctx, pv); hasAnyMod = true
+            case k("ly"): layer = jsString(ctx, pv); hasAnyMod = true
+            case k("ar"): aspect = jsDouble(ctx, pv); hasAnyMod = true
+            case k("mw"): maxW = jsDouble(ctx, pv); hasAnyMod = true
+            case k("bb"): backdropBlur = jsDouble(ctx, pv); hasAnyMod = true
+            case k("pad"): pad = jsDouble(ctx, pv); hasAnyMod = true
+            case k("px"): padX = jsDouble(ctx, pv); hasAnyMod = true
+            case k("py"): padY = jsDouble(ctx, pv); hasAnyMod = true
+            case k("w"): w = jsDouble(ctx, pv); hasAnyMod = true
+            case k("h"): h = jsDouble(ctx, pv); hasAnyMod = true
+            case k("nw"): minW = jsDouble(ctx, pv); hasAnyMod = true
+            case k("nh"): minH = jsDouble(ctx, pv); hasAnyMod = true
+            case k("mh"): maxH = jsDouble(ctx, pv); hasAnyMod = true
+            case k("fill"): fill = jsBool(ctx, pv); hasAnyMod = true
+            case k("ox"): offsetX = jsDouble(ctx, pv); hasAnyMod = true
+            case k("oy"): offsetY = jsDouble(ctx, pv); hasAnyMod = true
+            case k("sf"):
+                let s = jsString(ctx, pv)
+                surface = s
+                if !isImage { hasAnyMod = true }
+            case k("bg"): bg = jsString(ctx, pv); hasAnyMod = true
+            case k("r"): radius = jsDouble(ctx, pv); hasAnyMod = true
+            case k("bd"): border = jsString(ctx, pv); hasAnyMod = true
+            case k("bw"): borderWidth = jsDouble(ctx, pv); hasAnyMod = true
+            case k("dash"): dashed = jsBool(ctx, pv); hasAnyMod = true
+            case k("sh"): shadow = decodeShadow(ctx, pv); hasAnyMod = true
+            case k("bl"): blur = jsDouble(ctx, pv); hasAnyMod = true
+            case k("hid"): hidden = jsBool(ctx, pv); hasAnyMod = true
+            case k("off"): disabled = jsBool(ctx, pv); hasAnyMod = true
+            case k("al"): a11yLabel = jsString(ctx, pv); hasAnyMod = true
+            case k("ah"): a11yHint = jsString(ctx, pv); hasAnyMod = true
+            case k("ahd"): a11yHeading = jsBool(ctx, pv); hasAnyMod = true
+            case k("ahl"): a11yHidden = jsBool(ctx, pv); hasAnyMod = true
+            case k("tr"): transition = jsString(ctx, pv); hasAnyMod = true
+            case k("an"): anim = jsString(ctx, pv); hasAnyMod = true
+            case k("mg"): matchId = jsString(ctx, pv); hasAnyMod = true
+            case k("ev"): if let e = decodeEvents(ctx, pv) { on = e; hasAnyMod = true }
+            case k("cm"): contextMenu = decodeButtonArray(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes); hasAnyMod = true
+            case k("sw"): swipeActions = decodeSwipeActions(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes); hasAnyMod = true
+            case k("pri"): priority = jsDouble(ctx, pv); hasAnyMod = true
+            case k("fix"): fixedSize = decodeFixedSize(ctx, pv); hasAnyMod = true
+            case k("ed"): ignoresSafeArea = jsString(ctx, pv); hasAnyMod = true
+            case k("pl"): place = jsString(ctx, pv); hasAnyMod = true
+            case k("se"): scrollEffect = jsString(ctx, pv); hasAnyMod = true
+            case k("pop"): popover = decodeNodeArray(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes); hasAnyMod = true
+            case k("red"): redacted = jsBool(ctx, pv); hasAnyMod = true
+            case k("sen"): sensory = jsString(ctx, pv); hasAnyMod = true
+            case k("bdg"): badge = jsString(ctx, pv); hasAnyMod = true
+            case k("tnt"): tint = jsString(ctx, pv); hasAnyMod = true
+            // Kind-specific keys
+            case k("dir"): dir = jsString(ctx, pv)
+            case k("gap"): gap = jsDouble(ctx, pv)
+            case k("align"): align = jsString(ctx, pv)
+            case k("bleed"): bleed = jsBool(ctx, pv)
+            case k("sec"): isSection = jsBool(ctx, pv)
+            case k("hd"): sectionHeader = decodeText(ctx, pv)
+            case k("ft"): sectionFooter = decodeText(ctx, pv)
+            case k("fit"): fit = jsString(ctx, pv)
+            case k("va"): valign = jsString(ctx, pv)
+            case k("justify"): justify = jsString(ctx, pv)
+            case k("k"): textKey = jsString(ctx, pv)
+            case k("v"):
+                if isChart { numVal = jsDouble(ctx, pv) }
+                else { strVal = jsString(ctx, pv) }
+            case k("s"): style = jsString(ctx, pv)
+            case k("color"): color = jsString(ctx, pv)
+            case k("ml"): maxLines = jsInt(ctx, pv)
+            case k("sz"): size = jsDouble(ctx, pv)
+            case k("wt"): weight = jsString(ctx, pv)
+            case k("mono"): mono = jsBool(ctx, pv)
+            case k("ff"): fontFamily = jsString(ctx, pv)
+            case k("it"): italic = jsBool(ctx, pv)
+            case k("tk"): tracking = jsDouble(ctx, pv)
+            case k("ld"): leading = jsDouble(ctx, pv)
+            case k("cs"): casing = jsString(ctx, pv)
+            case k("ul"): underline = jsBool(ctx, pv)
+            case k("st"): strikeOrSticky = jsBool(ctx, pv)
+            case k("ct"): contentTransition = jsString(ctx, pv)
+            case k("spans"):
+                if isText, JSValueIsArray(ctx, pv), let arr = JSValueToObject(ctx, pv, nil) {
+                    let n = arrayLength(ctx, arr)
+                    var sp: [MatchText] = []; sp.reserveCapacity(n)
+                    for j in 0..<n {
+                        if let el = JSObjectGetPropertyAtIndex(ctx, arr, UInt32(j), nil),
+                           let mt = decodeText(ctx, el) { sp.append(mt) }
+                    }
+                    spans = sp
+                }
+            case k("label"): label = decodeText(ctx, pv)
+            case k("i"): icon = jsString(ctx, pv)
+            case k("ti"): trailingIcon = jsString(ctx, pv)
+            case k("lit"): lit = jsBool(ctx, pv)
+            case k("busy"): busy = jsBool(ctx, pv)
+            case k("compact"): compact = jsBool(ctx, pv)
+            case k("href"): href = jsString(ctx, pv)
+            case k("shr"): share = decodeShareSpec(ctx, pv)
+            case k("hm"): holdMs = jsDouble(ctx, pv)
+            case k("hc"): holdColor = jsString(ctx, pv)
+            case k("hl"): holdLabel = decodeText(ctx, pv)
+            case k("items"):
+                if isButton { btnItems = decodeButtonArray(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes) }
+                else if isInput { choiceItems = decodeChoiceItems(ctx, pv) }
+            case k("ph"): placeholder = decodeText(ctx, pv)
+            case k("kind"): kindStr = jsString(ctx, pv)
+            case k("live"): live = jsBool(ctx, pv)
+            case k("foc"): focus = jsBool(ctx, pv)
+            case k("min"): minVal = jsDouble(ctx, pv)
+            case k("max"): maxVal = jsDouble(ctx, pv)
+            case k("step"): stepVal = jsDouble(ctx, pv)
+            case k("ps"): pickStyle = jsString(ctx, pv)
+            case k("sl"): submitLabel = jsString(ctx, pv)
+            case k("on"): toggleOn = jsBool(ctx, pv)
+            case k("url"): url = jsString(ctx, pv)
+            case k("ini"): initials = jsString(ctx, pv)
+            case k("hue"): hue = jsInt(ctx, pv)
+            case k("rat"): ratio = jsDouble(ctx, pv)
+            case k("rot"): rot = jsDouble(ctx, pv)
+            case k("cls"): colors = decodeStringArray(ctx, pv)
+            case k("md"): mode = jsString(ctx, pv)
+            case k("fx"): effect = jsString(ctx, pv)
+            case k("ring"): ring = jsBool(ctx, pv)
+            case k("dot"): dot = jsBool(ctx, pv)
+            case k("blur"): imgBlur = jsInt(ctx, pv)
+            case k("vec"): vec = jsString(ctx, pv)
+            case k("cols"): cols = decodeIntArray(ctx, pv)
+            case k("miw"): minItemW = jsDouble(ctx, pv)
+            case k("snap"): snap = jsString(ctx, pv)
+            case k("pk"): peek = jsDouble(ctx, pv)
+            case k("iw"): itemWidth = jsString(ctx, pv)
+            case k("ix"): index = jsInt(ctx, pv)
+            case k("ia"): indexAction = jsString(ctx, pv)
+            case k("anc"): anchor = jsString(ctx, pv)
+            case k("sct"): scrollTo = jsString(ctx, pv)
+            case k("da"): deleteAction = jsString(ctx, pv)
+            case k("ma"): moveAction = jsString(ctx, pv)
+            case k("pts"): points = decodeDoubleArray(ctx, pv)
+            case k("ser"): series = decodeChartSeries(ctx, pv)
+            case k("xl"): xLabels = decodeStringArray(ctx, pv)
+            case k("yl"): yLabels = decodeStringArray(ctx, pv)
+            case k("swp"): sweep = jsDouble(ctx, pv)
+            case k("grid"): grid = jsInt(ctx, pv)
+            case k("dom"): domain = decodeChartDomain(ctx, pv)
+            case k("ax"): axis = jsString(ctx, pv)
+            case k("area"): area = jsBool(ctx, pv)
+            case k("sa"): selectAction = jsString(ctx, pv)
+            case k("slot"): slotName = jsString(ctx, pv)
+            case k("state"): slotState = jsString(ctx, pv)
+            case k("n"): numVal = jsDouble(ctx, pv)
+            case k("box"): slotBox = decodeDoubleArray(ctx, pv)
+            case k("p"): slotProps = decodeStringDict(ctx, pv)
+            default: break
+            }
+        }
+
+        let mods: MatchNodeModifiers? = hasAnyMod ? MatchNodeModifiers(
+            tap: tapAction.map { MatchTap(action: $0, arg: tapArg ?? "") },
+            flex: flex, opacity: opacity, rotate: rotate, scale: scale, clip: clip,
+            z: z, layer: layer, aspect: aspect, maxW: maxW, backdropBlur: backdropBlur,
+            pad: pad, padX: padX, padY: padY, w: w, h: h, minW: minW, minH: minH, maxH: maxH,
+            fill: fill, offsetX: offsetX, offsetY: offsetY,
+            surface: isImage ? nil : surface, bg: bg, radius: radius,
+            border: border, borderWidth: borderWidth, dashed: dashed, shadow: shadow, blur: blur,
+            hidden: hidden, disabled: disabled, a11yLabel: a11yLabel, a11yHint: a11yHint,
+            a11yHeading: a11yHeading, a11yHidden: a11yHidden, transition: transition, anim: anim,
+            matchId: matchId, on: on, contextMenu: contextMenu, swipeActions: swipeActions,
+            priority: priority, fixedSize: fixedSize, ignoresSafeArea: ignoresSafeArea, place: place,
+            scrollEffect: scrollEffect, popover: popover, redacted: redacted, sensory: sensory,
+            badge: badge, tint: tint
+        ) : nil
+
+        let kind: MatchNode.Kind
+        switch t {
+        case "text":
+            kind = .text(MatchText(
+                key: textKey, literal: strVal, spans: spans, style: style, tone: tone, color: color,
+                align: align, maxLines: maxLines, size: size, weight: weight, mono: mono,
+                fontFamily: fontFamily, italic: italic, tracking: tracking, leading: leading,
+                casing: casing, background: bg, radius: radius, underline: underline,
+                strike: strikeOrSticky, contentTransition: contentTransition
+            ))
+        case "stack":
+            kind = .stack(MatchStack(
+                dir: dir, gap: gap, align: align, pad: pad, padX: padX, padY: padY,
+                surface: surface, bg: bg, radius: radius, w: w, h: h, border: border,
+                borderWidth: borderWidth, dashed: dashed, bleed: bleed, fill: fill,
+                offsetX: offsetX, offsetY: offsetY, isSection: isSection,
+                sectionHeader: sectionHeader, sectionFooter: sectionFooter, children: children
+            ))
+        case "row":
+            kind = .row(MatchRow(
+                gap: gap, fit: fit, valign: valign, justify: justify, pad: pad, padX: padX, padY: padY,
+                surface: surface, bg: bg, radius: radius, border: border, borderWidth: borderWidth,
+                w: w, h: h, fill: fill, offsetX: offsetX, offsetY: offsetY, children: children
+            ))
+        case "button":
+            kind = .button(MatchButton(
+                action: tapAction, arg: tapArg, label: label, icon: icon, trailingIcon: trailingIcon,
+                style: style, lit: lit, off: disabled, busy: busy, fill: fill, surface: surface,
+                tone: tone, bg: bg, color: color, border: border, radius: radius, w: w, h: h,
+                pad: pad, padX: padX, padY: padY, items: btnItems, compact: compact, href: href,
+                share: share, holdMs: holdMs, holdColor: holdColor, holdLabel: holdLabel, children: children
+            ))
+        case "image":
+            kind = .image(MatchImage(
+                url: url, icon: icon, sfSymbol: surface, initials: initials, hue: hue, fit: fit,
+                fill: fill, ratio: ratio, w: w, h: h, size: size, radius: radius, rot: rot,
+                color: color, colors: colors, mode: mode, effect: effect, ring: ring, dot: dot,
+                blur: imgBlur, weight: weight, vec: vec
+            ))
+        case "list":
+            kind = .list(MatchList(
+                dir: dir, cols: cols, minItemW: minItemW, gap: gap, snap: snap, peek: peek,
+                itemWidth: itemWidth, index: index, indexAction: indexAction, style: style,
+                sticky: strikeOrSticky, effect: effect, anchor: anchor, scrollTo: scrollTo,
+                deleteAction: deleteAction, moveAction: moveAction, children: children
+            ))
+        case "input":
+            kind = .input(MatchInput(
+                label: label, placeholder: placeholder, value: strVal, kind: kindStr,
+                off: disabled, live: live, focus: focus, min: minVal, max: maxVal, step: stepVal,
+                items: choiceItems, pickStyle: pickStyle, submitLabel: submitLabel,
+                bg: bg, color: color, radius: radius.map { Int($0) }, size: size.map { Int($0) }
+            ))
+        case "toggle":
+            kind = .toggle(MatchToggle(
+                on: toggleOn ?? false,
+                label: label ?? MatchText(literal: ""),
+                off: disabled
+            ))
+        case "chart":
+            kind = .chart(MatchChart(
+                kind: kindStr, value: numVal, points: points, series: series,
+                xLabels: xLabels, yLabels: yLabels, h: h, size: size, strokeWidth: borderWidth,
+                sweep: sweep, color: color, bg: bg, grid: grid, dot: dot, domain: domain,
+                axis: axis, area: area, selectAction: selectAction, children: children
+            ))
+        case "slot":
+            kind = .slot(MatchSlot(
+                name: slotName ?? "", label: label, state: slotState, form: tapArg,
+                value: numVal, box: slotBox, props: slotProps
+            ))
+        default:
+            kind = .unknown(t)
+        }
+        let node = MatchNode(kind: kind, id: id, tone: tone, modifiers: mods)
+        nextNodes[ptr] = node
+        return node
+    }
+
+    // MARK: - Screen Decoder
+
+    static func decodeScreen(
+        _ ctx: JSContextRef,
+        _ val: JSValueRef,
+        prevNodes: [UnsafeRawPointer: MatchNode],
+        nextNodes: inout [UnsafeRawPointer: MatchNode]
+    ) -> MatchScreen? {
+        guard JSValueIsObject(ctx, val), let obj = JSValueToObject(ctx, val, nil) else { return nil }
+        let names = JSObjectCopyPropertyNames(ctx, obj)
+        defer { JSPropertyNameArrayRelease(names) }
+        let count = JSPropertyNameArrayGetCount(names)
+
+        var v = 1; var lead: MatchNode?; var peek: [MatchNode] = []; var body: [MatchNode] = []
+        var foot: [MatchNode] = []; var vecs: [String: MatchVector]?; var dialog: MatchDialog?
+        var sheet: MatchSheet?; var bg: String?; var footFloat: Bool?; var anim: Bool?
+        var bleed: Bool?; var scheme: String?; var tint: String?; var back: MatchNode?
+        var fit: Bool?; var layout: String?; var head: [MatchNode] = []; var scrollYAction: String?
+        var scrollStep: Double?; var title: MatchText?; var titleMode: String?
+        var toolbar: MatchToolbar?; var search: MatchSearch?; var refreshAction: String?
+        var pages: [MatchPage]?; var tabs: [MatchTabItem]?; var tab: String?; var tabAction: String?
+
+        for i in 0..<count {
+            let keyRef = JSPropertyNameArrayGetNameAtIndex(names, i)!
+            guard let pv = JSObjectGetProperty(ctx, obj, keyRef, nil) else { continue }
+            let pk = packKey(keyRef)
+            switch pk {
+            case k("v"): v = jsInt(ctx, pv) ?? 1
+            case k("lead"): lead = decodeNode(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
+            case k("peek"): peek = decodeNodeArray(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
+            case k("body"): body = decodeNodeArray(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
+            case k("foot"): foot = decodeNodeArray(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
+            case k("vecs"): vecs = decodeVectors(ctx, pv)
+            case k("dialog"): dialog = decodeDialog(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
+            case k("sheet"): sheet = decodeSheet(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
+            case k("bg"): bg = jsString(ctx, pv)
+            case k("anim"): anim = jsBool(ctx, pv)
+            case k("bleed"): bleed = jsBool(ctx, pv)
+            case k("scheme"): scheme = jsString(ctx, pv)
+            case k("tint"): tint = jsString(ctx, pv)
+            case k("back"): back = decodeNode(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
+            case k("fit"): fit = jsBool(ctx, pv)
+            case k("lay"): layout = jsString(ctx, pv)
+            case k("head"): head = decodeNodeArray(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
+            case k("sy"): scrollYAction = jsString(ctx, pv)
+            case k("ss"): scrollStep = jsDouble(ctx, pv)
+            case k("tt"): title = decodeText(ctx, pv)
+            case k("tm"): titleMode = jsString(ctx, pv)
+            case k("tb"): toolbar = decodeToolbar(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
+            case k("sr"): search = decodeSearch(ctx, pv)
+            case k("rf"): refreshAction = jsString(ctx, pv)
+            case k("pg"): pages = decodePages(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
+            case k("tabs"): tabs = decodeTabs(ctx, pv)
+            case k("tab"): tab = jsString(ctx, pv)
+            case k("ta"): tabAction = jsString(ctx, pv)
+            case 0:
+                if jsStringFromKey(keyRef) == "footFloat" { footFloat = jsBool(ctx, pv) }
+            default: break
+            }
+        }
+
+        return MatchScreen(
+            v: v, lead: lead, peek: peek, body: body, foot: foot, vecs: vecs, dialog: dialog,
+            sheet: sheet, bg: bg, footFloat: footFloat, anim: anim, bleed: bleed, scheme: scheme,
+            tint: tint, back: back, fit: fit, layout: layout, head: head, scrollYAction: scrollYAction,
+            scrollStep: scrollStep, title: title, titleMode: titleMode, toolbar: toolbar,
+            search: search, refreshAction: refreshAction, pages: pages, tabs: tabs, tab: tab,
+            tabAction: tabAction
+        )
     }
 }

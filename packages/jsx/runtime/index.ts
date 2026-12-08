@@ -153,11 +153,18 @@ export function joinText(
 
 interface HookScope {
   path: string;
+  parent: HookScope | null;
   states: any[];
   setters: any[];
   hookIndex: number;
   tapIndex: number;
   visited: boolean;
+  dirty: boolean;
+  memoProps?: Record<string, any>;
+  memoResult?: any;
+  memoTaps?: Array<[string, (arg: string) => void]>;
+  memoVectors?: Array<[string, MatchVector]>;
+  memoChildren?: HookScope[];
 }
 
 interface TimerSlot {
@@ -194,6 +201,9 @@ interface RenderContext {
   nextFnId: number;
   tapHandlers: Map<string, (arg: string) => void>;
   vectors: Map<string, MatchVector>;
+  tapLog: Array<[string, (arg: string) => void]>;
+  vectorLog: Array<[string, MatchVector]>;
+  scopeLog: HookScope[];
   commands: MatchCommandWire[];
   dirty: boolean;
   now: number;
@@ -215,13 +225,51 @@ function requireCtx(hookName: string): RenderContext {
   return activeCtx;
 }
 
-function getScope(ctx: RenderContext, path: string): HookScope {
+function getScope(ctx: RenderContext, path: string, parent: HookScope | null = null): HookScope {
   let scope = ctx.scopes.get(path);
   if (!scope) {
-    scope = { path, states: [], setters: [], hookIndex: 0, tapIndex: 0, visited: false };
+    scope = { path, parent, states: [], setters: [], hookIndex: 0, tapIndex: 0, visited: false, dirty: true };
     ctx.scopes.set(path, scope);
+  } else if (parent && !scope.parent) {
+    scope.parent = parent;
   }
   return scope;
+}
+
+function markScopeDirty(ctx: RenderContext, scope: HookScope): void {
+  ctx.dirty = true;
+  let cur: HookScope | null = scope;
+  while (cur) {
+    cur.dirty = true;
+    cur = cur.parent;
+  }
+}
+
+function shallowEqualProps(a: Record<string, any>, b: Record<string, any>): boolean {
+  if (a === b) return true;
+  let countA = 0;
+  for (const k in a) {
+    countA++;
+    if (!(k in b) || !Object.is(a[k], b[k])) return false;
+  }
+  let countB = 0;
+  for (const _k in b) countB++;
+  return countA === countB;
+}
+
+export function memo<P extends Record<string, any> = any>(
+  component: ComponentFn<P>,
+  areEqual?: (prev: P, next: P) => boolean,
+): ComponentFn<P> {
+  const wrapped: any = (props: P) => component(props);
+  wrapped.__matchMemo = true;
+  wrapped.__matchMemoTarget = component;
+  wrapped.__matchMemoEq = areEqual ?? shallowEqualProps;
+  return wrapped as ComponentFn<P>;
+}
+
+export function useCallback<T extends (...args: any[]) => any>(fn: T, deps: readonly unknown[]): T {
+  return useMemo(() => fn, deps);
 }
 
 function enterScope(ctx: RenderContext, scope: HookScope): HookScope {
@@ -257,11 +305,66 @@ function componentScopePath(ctx: RenderContext, vnode: VNode): string {
   return `${parent}/${id}:${occurrence}`;
 }
 
+function replayMemoSubtree(ctx: RenderContext, scope: HookScope): void {
+  scope.visited = true;
+  if (scope.memoChildren) {
+    for (let i = 0; i < scope.memoChildren.length; i++) {
+      scope.memoChildren[i].visited = true;
+    }
+  }
+  if (scope.memoTaps) {
+    for (let i = 0; i < scope.memoTaps.length; i++) {
+      const [id, fn] = scope.memoTaps[i];
+      ctx.tapHandlers.set(id, fn);
+      ctx.tapLog.push(scope.memoTaps[i]);
+    }
+  }
+  if (scope.memoVectors) {
+    for (let i = 0; i < scope.memoVectors.length; i++) {
+      const [id, vec] = scope.memoVectors[i];
+      ctx.vectors.set(id, vec);
+      ctx.vectorLog.push(scope.memoVectors[i]);
+    }
+  }
+  if (scope.memoChildren) {
+    for (let i = 0; i < scope.memoChildren.length; i++) {
+      ctx.scopeLog.push(scope.memoChildren[i]);
+    }
+  }
+}
+
 function invokeComponent(ctx: RenderContext, vnode: VNode): any {
-  const scope = getScope(ctx, componentScopePath(ctx, vnode));
+  const fn = vnode.type as any;
+  const scope = getScope(ctx, componentScopePath(ctx, vnode), ctx.currentScope);
+  ctx.scopeLog.push(scope);
+  if (fn.__matchMemo) {
+    if (!scope.dirty && scope.memoProps !== undefined && fn.__matchMemoEq(scope.memoProps, vnode.props)) {
+      replayMemoSubtree(ctx, scope);
+      return scope.memoResult;
+    }
+    const prev = enterScope(ctx, scope);
+    const tapStart = ctx.tapLog.length;
+    const vecStart = ctx.vectorLog.length;
+    const scopeStart = ctx.scopeLog.length;
+    try {
+      const res = (fn.__matchMemoTarget as ComponentFn)(vnode.props);
+      // Resolve nested components immediately so memoResult is a wire node / stable array
+      const resolved = resolveVNode(res, ctx);
+      scope.memoProps = vnode.props;
+      scope.memoResult = resolved;
+      scope.dirty = false;
+      scope.memoTaps = ctx.tapLog.length > tapStart ? ctx.tapLog.slice(tapStart) : undefined;
+      scope.memoVectors = ctx.vectorLog.length > vecStart ? ctx.vectorLog.slice(vecStart) : undefined;
+      scope.memoChildren = ctx.scopeLog.length > scopeStart ? ctx.scopeLog.slice(scopeStart) : undefined;
+      return resolved;
+    } finally {
+      ctx.currentScope = prev;
+    }
+  }
   const prev = enterScope(ctx, scope);
   try {
-    return (vnode.type as ComponentFn)(vnode.props);
+    scope.dirty = false;
+    return (fn as ComponentFn)(vnode.props);
   } finally {
     ctx.currentScope = prev;
   }
@@ -291,7 +394,7 @@ export function useState<T>(initial: T | (() => T)): [T, (next: T | ((prev: T) =
       const resolved = typeof next === 'function' ? (next as (p: T) => T)(prev) : next;
       if (!Object.is(prev, resolved)) {
         scope.states[idx] = resolved;
-        ctx.dirty = true;
+        markScopeDirty(ctx, scope);
       }
     };
   }
@@ -318,7 +421,7 @@ export function useReducer<S, A>(
         const next = slot!.reducer(prev, action);
         if (!Object.is(prev, next)) {
           scope.states[idx] = next;
-          ctx.dirty = true;
+          markScopeDirty(ctx, scope);
         }
       },
     };
@@ -364,6 +467,7 @@ export function useRef<T>(initial: T): { current: T } {
 export function useAction(action: string, handler: (arg: string) => void): void {
   const ctx = requireCtx('useAction');
   ctx.tapHandlers.set(action, handler);
+  ctx.tapLog.push([action, handler]);
 }
 
 export function emitCommand(cmd: string, params?: Record<string, string | boolean | number | undefined>): void {
@@ -508,7 +612,10 @@ function registerTap(
   nodeId?: string,
 ): string | undefined {
   if (explicitAction) {
-    if (handler) ctx.tapHandlers.set(explicitAction, handler);
+    if (handler) {
+      ctx.tapHandlers.set(explicitAction, handler);
+      ctx.tapLog.push([explicitAction, handler]);
+    }
     return explicitAction;
   }
   if (!handler) return undefined;
@@ -518,6 +625,7 @@ function registerTap(
   ctx.actionCounts.set(base, n);
   const id = n === 1 ? base : `${base}#${n}`;
   ctx.tapHandlers.set(id, handler);
+  ctx.tapLog.push([id, handler]);
   return id;
 }
 
@@ -724,6 +832,10 @@ function applyTextWireProps(out: MatchNodeWire, props: Record<string, any>, span
   }
 }
 
+function bgStr(bg: any): string | undefined {
+  return bg === undefined || bg === null ? undefined : Array.isArray(bg) ? bg.join(',') : String(bg);
+}
+
 function renderIntrinsic(
   tag: string,
   props: Record<string, any>,
@@ -733,122 +845,147 @@ function renderIntrinsic(
   const base: MatchNodeWire = { t: tag };
   if (props.id) base.id = props.id;
   else if (key !== undefined && key !== null) base.id = String(key);
-  if (props.tone) base.tone = props.tone;
-  if (props.weight !== undefined) base.flex = props.weight;
-  if (props.flex !== undefined) base.flex = props.flex;
-  if (props.opacity !== undefined) base.op = props.opacity;
-  if (props.rotate !== undefined) base.rt = props.rotate;
-  if (props.scale !== undefined) base.sc = props.scale;
-  if (props.clip) base.clip = true;
-  if (props.z !== undefined) base.z = props.z;
-  if (props.layer) base.ly = props.layer === 'behind' ? 'b' : props.layer === 'front' ? 'f' : undefined;
-  if (props.aspect !== undefined) base.ar = props.aspect;
-  if (props.maxW !== undefined) base.mw = props.maxW;
-  if (props.backdropBlur !== undefined) base.bb = props.backdropBlur;
 
-  const bgStr = (bg: any): string | undefined =>
-    bg === undefined || bg === null ? undefined : Array.isArray(bg) ? bg.join(',') : String(bg);
+  let ev: Record<string, string> | undefined;
+  let hasFlexProp = false;
 
-  // P1: Universal modifiers on every node
-  if (props.pad !== undefined && props.pad > 0) base.pad = props.pad;
-  if (props.padX !== undefined) base.px = props.padX;
-  if (props.padY !== undefined) base.py = props.padY;
-  if (props.w !== undefined && props.w !== 'fill') base.w = props.w;
-  if (props.h !== undefined) base.h = props.h;
-  if (props.minW !== undefined) base.nw = props.minW;
-  if (props.minH !== undefined) base.nh = props.minH;
-  if (props.maxH !== undefined) base.mh = props.maxH;
-  if (props.fill !== undefined) base.fill = !!props.fill;
-  if (props.offsetX !== undefined) base.ox = props.offsetX;
-  if (props.offsetY !== undefined) base.oy = props.offsetY;
-  if (props.surface) base.sf = props.surface;
-  const baseBg = bgStr(props.bg);
-  if (baseBg) base.bg = baseBg;
-  if (props.radius !== undefined) base.r = props.radius;
-  if (props.border !== undefined) base.bd = props.border;
-  if (props.borderWidth !== undefined) base.bw = props.borderWidth;
-  if (props.dashed) base.dash = true;
-  if (props.shadow !== undefined) {
-    if (typeof props.shadow === 'string') base.sh = props.shadow;
-    else if (props.shadow && typeof props.shadow === 'object') {
-      base.sh = {
-        ...(props.shadow.y !== undefined ? { y: props.shadow.y } : {}),
-        ...(props.shadow.blur !== undefined ? { b: props.shadow.blur } : {}),
-        ...(props.shadow.color ? { c: props.shadow.color } : {}),
-      };
+  // Single-pass over only the keys actually present on `props`
+  // (avoids ~56 megamorphic property misses per plain Text/Stack/Row node).
+  for (const k in props) {
+    const v = props[k];
+    if (v === undefined) continue;
+    switch (k) {
+      case 'tone': if (v) base.tone = v; break;
+      case 'weight': if (!hasFlexProp && typeof v === 'number') base.flex = v; break;
+      case 'flex': if (typeof v === 'number') { base.flex = v; hasFlexProp = true; } break;
+      case 'opacity': base.op = v; break;
+      case 'rotate': base.rt = v; break;
+      case 'scale': base.sc = v; break;
+      case 'clip': if (v) base.clip = true; break;
+      case 'z': base.z = v; break;
+      case 'layer': if (v) base.ly = v === 'behind' ? 'b' : v === 'front' ? 'f' : undefined; break;
+      case 'aspect': base.ar = v; break;
+      case 'maxW': base.mw = v; break;
+      case 'backdropBlur': base.bb = v; break;
+      case 'pad': if (v > 0) base.pad = v; break;
+      case 'padX': base.px = v; break;
+      case 'padY': base.py = v; break;
+      case 'w': if (v !== 'fill') base.w = v; break;
+      case 'h': base.h = v; break;
+      case 'minW': base.nw = v; break;
+      case 'minH': base.nh = v; break;
+      case 'maxH': base.mh = v; break;
+      case 'fill': base.fill = !!v; break;
+      case 'offsetX': base.ox = v; break;
+      case 'offsetY': base.oy = v; break;
+      case 'surface': if (v) base.sf = v; break;
+      case 'bg': { const s = bgStr(v); if (s) base.bg = s; break; }
+      case 'radius': base.r = v; break;
+      case 'border': base.bd = v; break;
+      case 'borderWidth': base.bw = v; break;
+      case 'dashed': if (v) base.dash = true; break;
+      case 'shadow':
+        if (typeof v === 'string') base.sh = v;
+        else if (v && typeof v === 'object') {
+          const sh: Record<string, any> = {};
+          if (v.y !== undefined) sh.y = v.y;
+          if (v.blur !== undefined) sh.b = v.blur;
+          if (v.color) sh.c = v.color;
+          base.sh = sh;
+        }
+        break;
+      case 'blur': if (tag !== 'image' && tag !== 'img') base.bl = v; break;
+      case 'hidden': if (v) base.hid = true; break;
+      case 'disabled': if (v) base.off = true; break;
+      case 'a11yLabel': if (v) base.al = v; break;
+      case 'a11yHint': if (v) base.ah = v; break;
+      case 'a11yHeading': if (v) base.ahd = true; break;
+      case 'a11yHidden': if (v) base.ahl = true; break;
+      case 'transition': if (v) base.tr = v; break;
+      case 'anim': if (v) base.an = v; break;
+      case 'matchId': if (v) base.mg = v; break;
+      case 'onLongPress':
+        if (v) {
+          ev = ev ?? {};
+          ev.lp = registerTap(ctx, () => v(), undefined, base.id ? `${base.id}:lp` : undefined)!;
+        }
+        break;
+      case 'onDoubleTap':
+        if (v) {
+          ev = ev ?? {};
+          ev.dt = registerTap(ctx, () => v(), undefined, base.id ? `${base.id}:dt` : undefined)!;
+        }
+        break;
+      case 'onAppear':
+        if (v) {
+          ev = ev ?? {};
+          ev.ap = registerTap(ctx, () => v(), undefined, base.id ? `${base.id}:ap` : undefined)!;
+        }
+        break;
+      case 'onDisappear':
+        if (v) {
+          ev = ev ?? {};
+          ev.dis = registerTap(ctx, () => v(), undefined, base.id ? `${base.id}:dis` : undefined)!;
+        }
+        break;
+      case 'onDragEnd':
+        if (v) {
+          ev = ev ?? {};
+          ev.dg = registerTap(
+            ctx,
+            (arg) => {
+              const comma = arg.indexOf(',');
+              const dx = comma >= 0 ? Number(arg.slice(0, comma)) : Number(arg);
+              const dy = comma >= 0 ? Number(arg.slice(comma + 1)) : 0;
+              v(dx || 0, dy || 0);
+            },
+            undefined,
+            base.id ? `${base.id}:dg` : undefined,
+          )!;
+        }
+        break;
+      case 'contextMenu':
+        if (v) {
+          const cm: MatchNodeWire[] = [];
+          flattenChildren(v, ctx, cm);
+          if (cm.length) base.cm = cm;
+        }
+        break;
+      case 'swipeActions':
+        if (v) {
+          const sw: Record<string, MatchNodeWire[]> = {};
+          if (v.leading) {
+            const l: MatchNodeWire[] = [];
+            flattenChildren(v.leading, ctx, l);
+            if (l.length) sw.l = l;
+          }
+          if (v.trailing) {
+            const t: MatchNodeWire[] = [];
+            flattenChildren(v.trailing, ctx, t);
+            if (t.length) sw.t = t;
+          }
+          if (sw.l || sw.t) base.sw = sw;
+        }
+        break;
+      case 'priority': base.pri = v; break;
+      case 'fixedSize': base.fix = v; break;
+      case 'ignoresSafeArea': if (v) base.ed = v; break;
+      case 'place': if (v) base.pl = v; break;
+      case 'scrollEffect': if (v) base.se = v; break;
+      case 'popover':
+        if (v) {
+          const pop: MatchNodeWire[] = [];
+          flattenChildren(v, ctx, pop);
+          if (pop.length) base.pop = pop;
+        }
+        break;
+      case 'redacted': if (v) base.red = true; break;
+      case 'sensory': if (v) base.sen = v; break;
+      case 'badge': if (v !== null && v !== '') base.bdg = String(v); break;
+      case 'tint': if (v) base.tnt = v; break;
     }
   }
-  if (props.blur !== undefined && tag !== 'image' && tag !== 'img') base.bl = props.blur;
-  if (props.hidden) base.hid = true;
-  if (props.disabled) base.off = true;
-  if (props.a11yLabel) base.al = props.a11yLabel;
-  if (props.a11yHint) base.ah = props.a11yHint;
-  if (props.a11yHeading) base.ahd = true;
-  if (props.a11yHidden) base.ahl = true;
-
-  // P2: Identity & motion
-  if (props.transition) base.tr = props.transition;
-  if (props.anim) base.an = props.anim;
-  if (props.matchId) base.mg = props.matchId;
-
-  // P3: General events, contextMenu, swipeActions
-  if (props.onLongPress || props.onDoubleTap || props.onAppear || props.onDisappear || props.onDragEnd) {
-    const on: Record<string, string> = {};
-    const idPrefix = base.id ? `${base.id}:` : undefined;
-    if (props.onLongPress) on.lp = registerTap(ctx, () => props.onLongPress(), undefined, idPrefix ? `${idPrefix}lp` : undefined)!;
-    if (props.onDoubleTap) on.dt = registerTap(ctx, () => props.onDoubleTap(), undefined, idPrefix ? `${idPrefix}dt` : undefined)!;
-    if (props.onAppear) on.ap = registerTap(ctx, () => props.onAppear(), undefined, idPrefix ? `${idPrefix}ap` : undefined)!;
-    if (props.onDisappear) on.dis = registerTap(ctx, () => props.onDisappear(), undefined, idPrefix ? `${idPrefix}dis` : undefined)!;
-    if (props.onDragEnd) {
-      on.dg = registerTap(
-        ctx,
-        (arg) => {
-          const [dx, dy] = arg.split(',').map(Number);
-          props.onDragEnd(dx || 0, dy || 0);
-        },
-        undefined,
-        idPrefix ? `${idPrefix}dg` : undefined,
-      )!;
-    }
-    base.ev = on;
-  }
-  if (props.contextMenu) {
-    const cm: MatchNodeWire[] = [];
-    flattenChildren(props.contextMenu, ctx, cm);
-    if (cm.length) base.cm = cm;
-  }
-  if (props.swipeActions) {
-    const sw: Record<string, MatchNodeWire[]> = {};
-    if (props.swipeActions.leading) {
-      const l: MatchNodeWire[] = [];
-      flattenChildren(props.swipeActions.leading, ctx, l);
-      if (l.length) sw.l = l;
-    }
-    if (props.swipeActions.trailing) {
-      const t: MatchNodeWire[] = [];
-      flattenChildren(props.swipeActions.trailing, ctx, t);
-      if (t.length) sw.t = t;
-    }
-    if (sw.l || sw.t) base.sw = sw;
-  }
-
-  // P8: Layout extras
-  if (props.priority !== undefined) base.pri = props.priority;
-  if (props.fixedSize !== undefined) base.fix = props.fixedSize;
-  if (props.ignoresSafeArea) base.ed = props.ignoresSafeArea;
-  if (props.place) base.pl = props.place;
-
-  // Wave 2 (W3, W5, W6)
-  if (props.scrollEffect) base.se = props.scrollEffect;
-  if (props.popover) {
-    const pop: MatchNodeWire[] = [];
-    flattenChildren(props.popover, ctx, pop);
-    if (pop.length) base.pop = pop;
-  }
-  if (props.redacted) base.red = true;
-  if (props.sensory) base.sen = props.sensory;
-  if (props.badge !== undefined && props.badge !== null && props.badge !== '') base.bdg = String(props.badge);
-  if (props.tint) base.tnt = props.tint;
+  if (ev) base.ev = ev;
 
   switch (tag) {
     // ── 1. stack (vertical / z-overlay / card / box / section / divider / dot / spacer) ──
@@ -858,22 +995,8 @@ function renderIntrinsic(
       if (props.dir && props.dir !== 'v') base.dir = props.dir;
       if (props.gap !== undefined) base.gap = props.gap;
       if (props.align) base.align = props.align;
-      if (props.pad !== undefined) base.pad = props.pad;
-      if (props.padX !== undefined) base.px = props.padX;
-      if (props.padY !== undefined) base.py = props.padY;
-      if (props.surface) base.sf = props.surface;
-      const bg = bgStr(props.bg);
-      if (bg) base.bg = bg;
-      if (props.radius !== undefined) base.r = props.radius;
-      if (props.w !== undefined) base.w = props.w;
-      if (props.h !== undefined) base.h = props.h;
-      if (props.border !== undefined) base.bd = props.border;
-      if (props.borderWidth !== undefined) base.bw = props.borderWidth;
-      if (props.dashed) base.dash = true;
+      if (props.pad === 0) base.pad = 0;
       if (props.bleed) base.bleed = true;
-      if (props.fill !== undefined) base.fill = !!props.fill;
-      if (props.offsetX !== undefined) base.ox = props.offsetX;
-      if (props.offsetY !== undefined) base.oy = props.offsetY;
       const a = registerTap(ctx, props.onTap, props.action, base.id);
       if (a) base.a = a;
       if (props.arg !== undefined && props.arg !== '') base.x = props.arg;
@@ -885,9 +1008,6 @@ function renderIntrinsic(
       const c: MatchNodeWire[] = [];
       flattenChildren(props.children, ctx, c);
       if (props.gap !== undefined) base.gap = props.gap;
-      if (props.pad !== undefined && props.pad > 0) base.pad = props.pad;
-      if (props.padX !== undefined) base.px = props.padX;
-      if (props.padY !== undefined) base.py = props.padY;
       if (props.align) base.align = props.align;
       base.c = c;
       return base;
@@ -899,18 +1019,11 @@ function renderIntrinsic(
       const a = registerTap(ctx, props.onTap, props.action, base.id);
       if (a) base.a = a;
       if (props.arg !== undefined && props.arg !== '') base.x = props.arg;
-      base.sf = props.surface ?? 'default';
-      const bg = bgStr(props.bg);
-      if (bg) base.bg = bg;
+      if (!base.sf) base.sf = 'default';
       if (props.bleed) base.bleed = true;
-      if (props.w !== undefined) base.w = props.w;
-      if (props.h !== undefined) base.h = props.h;
-      base.r = props.radius !== undefined ? props.radius : 16;
-      if (props.border !== undefined) base.bd = props.border;
-      if (props.pad !== undefined) base.pad = props.pad;
-      else if (!props.bleed && props.padX === undefined && props.padY === undefined) base.pad = 14;
-      if (props.padX !== undefined) base.px = props.padX;
-      if (props.padY !== undefined) base.py = props.padY;
+      if (base.r === undefined) base.r = 16;
+      if (props.pad === 0) base.pad = 0;
+      else if (props.pad === undefined && !props.bleed && props.padX === undefined && props.padY === undefined) base.pad = 14;
       if (props.gap !== undefined) base.gap = props.gap;
       else if (!props.bleed) base.gap = 8;
       base.c = c;
@@ -925,44 +1038,46 @@ function renderIntrinsic(
       if (a) base.a = a;
       if (props.arg !== undefined && props.arg !== '') base.x = props.arg;
       if (props.align) base.align = props.align;
-      if (props.surface) base.sf = props.surface;
-      const bg = bgStr(props.bg);
-      if (bg) base.bg = bg;
-      if (props.pad !== undefined) base.pad = props.pad;
-      if (props.padX !== undefined) base.px = props.padX;
-      if (props.padY !== undefined) base.py = props.padY;
-      if (props.radius !== undefined) base.r = props.radius;
-      if (props.w !== undefined) base.w = props.w;
-      if (props.h !== undefined) base.h = props.h;
-      if (props.border !== undefined) base.bd = props.border;
-      if (props.borderWidth !== undefined) base.bw = props.borderWidth;
-      if (props.dashed) base.dash = true;
-      if (props.fill !== undefined) base.fill = !!props.fill;
+      if (props.pad === 0) base.pad = 0;
       base.c = c;
       return base;
     }
     case 'spacer':
-      return { ...base, t: 'stack', flex: props.weight ?? 1, fill: true };
+      base.t = 'stack';
+      base.flex = props.weight ?? 1;
+      base.fill = true;
+      return base;
     case 'dot':
-      return { ...base, t: 'stack', w: 8, h: 8, r: 999, sf: 'solid' };
+      base.t = 'stack';
+      base.w = 8;
+      base.h = 8;
+      base.r = 999;
+      base.sf = 'solid';
+      return base;
     case 'divider':
-      return props.vertical
-        ? { ...base, t: 'stack', w: 1, h: 24, sf: 'line' }
-        : { ...base, t: 'stack', h: 1, sf: 'line', fill: true };
+      base.t = 'stack';
+      if (props.vertical) {
+        base.w = 1;
+        base.h = 24;
+        base.sf = 'line';
+      } else {
+        base.h = 1;
+        base.sf = 'line';
+        base.fill = true;
+      }
+      return base;
     case 'tile': {
       const iconNode: MatchNodeWire = { t: 'image', i: props.icon };
       if (props.tone) iconNode.tone = props.tone;
-      return {
-        ...base,
-        t: 'stack',
-        dir: 'z',
-        align: 'center',
-        w: 40,
-        h: 40,
-        r: 12,
-        sf: 'soft',
-        c: [iconNode],
-      };
+      base.t = 'stack';
+      base.dir = 'z';
+      base.align = 'center';
+      base.w = 40;
+      base.h = 40;
+      base.r = 12;
+      base.sf = 'soft';
+      base.c = [iconNode];
+      return base;
     }
     case 'stat': {
       const a = registerTap(ctx, props.onTap, props.action, base.id);
@@ -970,18 +1085,15 @@ function renderIntrinsic(
       if (props.icon) labelRow.push({ t: 'image', i: props.icon, sz: 12, tone: 'dim' });
       labelRow.push({ t: 'text', k: props.label, s: 'label', tone: 'dim' });
       const valStyle = props.style === 'hero' ? 'hero' : 'value';
-      const out: MatchNodeWire = {
-        ...base,
-        t: 'stack',
-        gap: 2,
-        c: [
-          { t: 'row', gap: 4, va: 'center', c: labelRow },
-          { t: 'text', n: props.n, s: valStyle },
-        ],
-      };
-      if (a) out.a = a;
-      if (props.arg !== undefined && props.arg !== '') out.x = props.arg;
-      return out;
+      base.t = 'stack';
+      base.gap = 2;
+      base.c = [
+        { t: 'row', gap: 4, va: 'center', c: labelRow },
+        { t: 'text', n: props.n, s: valStyle },
+      ];
+      if (a) base.a = a;
+      if (props.arg !== undefined && props.arg !== '') base.x = props.arg;
+      return base;
     }
     case 'section': {
       const c: MatchNodeWire[] = [];
@@ -995,15 +1107,13 @@ function renderIntrinsic(
       const headerRow: MatchNodeWire = { t: 'row', gap: 8, va: 'center', c: headerChildren };
       if (a) headerRow.a = a;
       if (props.arg !== undefined && props.arg !== '') headerRow.x = props.arg;
-      return {
-        ...base,
-        t: 'stack',
-        sec: true,
-        hd: renderTextProp(props.title, 'eyebrow'),
-        ...(props.footer !== undefined ? { ft: renderTextProp(props.footer, 'caption') } : {}),
-        gap: 8,
-        c: open ? [headerRow, ...c] : [headerRow],
-      };
+      base.t = 'stack';
+      base.sec = true;
+      base.hd = renderTextProp(props.title, 'eyebrow');
+      if (props.footer !== undefined) base.ft = renderTextProp(props.footer, 'caption');
+      base.gap = 8;
+      base.c = open ? [headerRow, ...c] : [headerRow];
+      return base;
     }
 
     // ── 2. row (horizontal / wrap / stack-on-overflow / negative-gap overlap) ──
@@ -1014,20 +1124,6 @@ function renderIntrinsic(
       if (props.fit) base.fit = props.fit;
       if (props.valign) base.va = props.valign;
       if (props.justify) base.justify = props.justify;
-      if (props.pad !== undefined && props.pad > 0) base.pad = props.pad;
-      if (props.padX !== undefined) base.px = props.padX;
-      if (props.padY !== undefined) base.py = props.padY;
-      if (props.surface) base.sf = props.surface;
-      const bg = bgStr(props.bg);
-      if (bg) base.bg = bg;
-      if (props.radius !== undefined) base.r = props.radius;
-      if (props.border !== undefined) base.bd = props.border;
-      if (props.borderWidth !== undefined) base.bw = props.borderWidth;
-      if (props.w !== undefined) base.w = props.w;
-      if (props.h !== undefined) base.h = props.h;
-      if (props.fill !== undefined) base.fill = !!props.fill;
-      if (props.offsetX !== undefined) base.ox = props.offsetX;
-      if (props.offsetY !== undefined) base.oy = props.offsetY;
       const a = registerTap(ctx, props.onTap, props.action, base.id);
       if (a) base.a = a;
       if (props.arg !== undefined && props.arg !== '') base.x = props.arg;
@@ -1422,6 +1518,7 @@ function renderIntrinsic(
       if (props.svg !== undefined) {
         vector = validateVector(props.svg);
         ctx.vectors.set(vector.id, vector);
+        ctx.vectorLog.push([vector.id, vector]);
         base.vec = vector.id;
       }
       if (props.initials !== undefined) base.ini = props.initials;
@@ -1766,7 +1863,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
       let facts: Facts = {} as Facts;
       let lastFactsJson: string | null = null;
       let config: Config = def.defaultConfig ? def.defaultConfig() : ({} as Config);
-      const rootScope: HookScope = { path: '', states: [], setters: [], hookIndex: 0, tapIndex: 0, visited: false };
+      const rootScope: HookScope = { path: '', parent: null, states: [], setters: [], hookIndex: 0, tapIndex: 0, visited: false, dirty: true };
       const ctx: RenderContext = {
         scopes: new Map([['', rootScope]]),
         currentScope: rootScope,
@@ -1776,6 +1873,9 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
         nextFnId: 0,
         tapHandlers: new Map(),
         vectors: new Map(),
+        tapLog: [],
+        vectorLog: [],
+        scopeLog: [],
         commands: [],
         dirty: true,
         now: 0,
@@ -1799,6 +1899,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
         nextReqId: 0,
       };
       let lastPart = '';
+      let cachedScreenObj: MatchScreenWire | null = null;
       let cachedScreenJson: string | null = null;
       let locale = 'en';
 
@@ -1808,6 +1909,9 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
         ctx.actionCounts.clear();
         ctx.tapHandlers.clear();
         ctx.vectors.clear();
+        ctx.tapLog.length = 0;
+        ctx.vectorLog.length = 0;
+        ctx.scopeLog.length = 0;
         ctx.dirty = false;
         activeCtx = ctx;
         try {
@@ -1950,8 +2054,8 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
         }
       }
 
-      function ensureRendered(part: string): string {
-        if (ctx.dirty || cachedScreenJson === null || part !== lastPart) {
+      function ensureRenderedObject(part: string): MatchScreenWire {
+        if (ctx.dirty || cachedScreenObj === null || part !== lastPart) {
           lastPart = part;
           let screen = renderToScreen(part);
           runEffectQueue(ctx);
@@ -1959,6 +2063,15 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
             screen = renderToScreen(part);
             runEffectQueue(ctx);
           }
+          cachedScreenObj = screen;
+          cachedScreenJson = null;
+        }
+        return cachedScreenObj;
+      }
+
+      function ensureRendered(part: string): string {
+        const screen = ensureRenderedObject(part);
+        if (cachedScreenJson === null) {
           cachedScreenJson = withPackedTemplates(screen, locale);
         }
         return cachedScreenJson;
@@ -1977,6 +2090,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
             if (typeof code !== 'string' || !code) return false;
             locale = catalogLocale(code);
             ctx.dirty = true;
+            cachedScreenObj = null;
             cachedScreenJson = null;
             return true;
           }
@@ -2003,6 +2117,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
                 ...(typeof v.rtl === 'boolean' ? { rtl: v.rtl } : {}),
               };
               ctx.dirty = true;
+              cachedScreenObj = null;
               cachedScreenJson = null;
               return true;
             } catch {
@@ -2014,6 +2129,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
           if (next === null) return false;
           config = next;
           ctx.dirty = true;
+          cachedScreenObj = null;
           cachedScreenJson = null;
           return true;
         },
@@ -2026,6 +2142,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
               facts = parsed as Facts;
               lastFactsJson = raw;
               ctx.dirty = true;
+              cachedScreenObj = null;
               cachedScreenJson = null;
               return true;
             }
@@ -2035,18 +2152,19 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
           }
         },
         tap(action: string, arg = ''): boolean {
-          // Ensure tap handlers are populated for the current tree
-          ensureRendered(lastPart);
+          // Ensure tap handlers are populated for the current tree (zero JSON.stringify!)
+          ensureRenderedObject(lastPart);
           activeCtx = ctx;
           try {
             const handler = ctx.tapHandlers.get(action);
             if (handler) {
               handler(arg);
-              if (ctx.dirty) cachedScreenJson = null;
+              if (ctx.dirty) { cachedScreenObj = null; cachedScreenJson = null; }
               return true;
             }
             if (def.onAction && def.onAction(action, arg, { facts, config, emit: emitCommand })) {
               ctx.dirty = true;
+              cachedScreenObj = null;
               cachedScreenJson = null;
               return true;
             }
@@ -2060,7 +2178,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
           const target = ctx.now + delta;
           let fired = 0;
           let changed = false;
-          ensureRendered(lastPart);
+          ensureRenderedObject(lastPart);
           for (;;) {
             let due: TimerSlot | undefined;
             for (const timer of ctx.timers) {
@@ -2085,8 +2203,9 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
             }
             changed = true;
             if (ctx.dirty) {
+              cachedScreenObj = null;
               cachedScreenJson = null;
-              ensureRendered(lastPart);
+              ensureRenderedObject(lastPart);
             }
           }
           ctx.now = target;
@@ -2094,10 +2213,13 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
           return changed;
         },
         nextTimerMs(): number {
-          ensureRendered(lastPart);
+          ensureRenderedObject(lastPart);
           let best = Infinity;
           for (const timer of ctx.timers) if (timer.armed && timer.next < best) best = timer.next;
           return best === Infinity ? -1 : Math.max(0, best - ctx.now);
+        },
+        screenObject(part = ''): MatchScreenWire {
+          return ensureRenderedObject(part);
         },
         screenJson(part = ''): string {
           return ensureRendered(part);
@@ -2129,7 +2251,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
           const parsed = JSON.parse(json);
           const name = parsed && typeof parsed === 'object' ? (parsed.type ?? parsed.e ?? parsed.name) : undefined;
           let handled = false;
-          ensureRendered(lastPart);
+          ensureRenderedObject(lastPart);
           activeCtx = ctx;
           try {
             if (name === '@reply' && parsed && typeof parsed.id === 'string') {
@@ -2150,6 +2272,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
             if (def.onEvent && def.onEvent(parsed, { facts, config, emit: emitCommand, states: getScope(ctx, '').states })) handled = true;
             if (handled) {
               ctx.dirty = true;
+              cachedScreenObj = null;
               cachedScreenJson = null;
             }
             return handled;
@@ -2166,6 +2289,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
           const ok = def.restoreState(stateJson, getScope(ctx, '').states);
           if (ok) {
             ctx.dirty = true;
+            cachedScreenObj = null;
             cachedScreenJson = null;
           }
           return ok;
@@ -2183,6 +2307,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
             }
           }
           ctx.dirty = true;
+          cachedScreenObj = null;
           cachedScreenJson = null;
           return true;
         } catch {

@@ -10,6 +10,7 @@ public final class MatchAppModel: ObservableObject {
     @Published public private(set) var screen: MatchScreen?
     @Published public private(set) var errorMessage: String?
     @Published public private(set) var debugErrors: [String] = []
+    public private(set) var vectorsVersion: Int = 0
     private let bundleName: String
     private let initialFactsJson: String
     private var runtime: MatchJSXRuntime?
@@ -92,13 +93,18 @@ public final class MatchAppModel: ObservableObject {
             return
         }
         self.errorMessage = nil
+        if next?.vecs != self.screen?.vecs {
+            self.vectorsVersion &+= 1
+        }
         // W5: Opt-in screen animation so timers/scroll ticks don't jank unrelated layout.
-        if next?.anim == true {
-            withAnimation(.snappy(duration: 0.22)) {
+        if next != self.screen {
+            if next?.anim == true {
+                withAnimation(.snappy(duration: 0.22)) {
+                    self.screen = next
+                }
+            } else {
                 self.screen = next
             }
-        } else {
-            self.screen = next
         }
         performCommands(runtime.drainCommandsJson())
         scheduleClock()
@@ -628,6 +634,7 @@ public struct MatchAppHost: View {
             onTap: model.tap,
             slot: slot,
             vectors: model.screen?.vecs ?? [:],
+            vectorsVersion: model.vectorsVersion,
             namespace: matchNamespace
         )
         let root = Group {

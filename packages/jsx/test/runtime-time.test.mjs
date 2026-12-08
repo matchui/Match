@@ -103,3 +103,50 @@ test('useEvent handlers receive session events', async () => {
   assert.equal(s.event('{"type":"ping","value":"yes"}'), true);
   assert.ok(texts(JSON.parse(s.screenJson())).includes('got yes'));
 });
+
+test('memo skips unchanged subtrees, preserves tap handlers, and updates on local state', async () => {
+  const mod = await bundleApp(`
+    import { createMatchBundle, useState, memo } from 'match-jsx';
+    import { Screen, Stack, Text, Button } from 'match-jsx/components';
+    let childRenders = 0;
+    globalThis.__childRenders = () => childRenders;
+    const HeavyCard = memo(function HeavyCard({ label }) {
+      childRenders++;
+      const [clicks, setClicks] = useState(0);
+      return (
+        <Stack>
+          <Text v={label + ':' + clicks} />
+          <Button id="inc" label="Inc" onTap={() => setClicks((c) => c + 1)} />
+        </Stack>
+      );
+    });
+    function App({ facts }) {
+      return (
+        <Screen>
+          <Text v={'tick ' + (facts.tick ?? 0)} />
+          <HeavyCard label="A" />
+        </Screen>
+      );
+    }
+    export default createMatchBundle({ id: 't', version: '1', render: App });
+  `);
+  const s = mod.default.createSession();
+  s.update('{"tick":1}');
+  const obj1 = s.screenObject();
+  assert.equal(globalThis.__childRenders(), 1);
+  assert.ok(texts(obj1).includes('A:0'));
+
+  // Parent re-renders with new facts, HeavyCard props unchanged -> must bail out & reuse exact JS object!
+  s.update('{"tick":2}');
+  const obj2 = s.screenObject();
+  assert.equal(globalThis.__childRenders(), 1);
+  assert.strictEqual(obj1.body[1], obj2.body[1]);
+  assert.ok(texts(obj2).includes('tick 2'));
+
+  // Tap handler inside the memoized subtree must still work after bailout!
+  const btn = obj2.body[1].c[1];
+  assert.equal(s.tap(btn.a, ''), true);
+  const obj3 = s.screenObject();
+  assert.equal(globalThis.__childRenders(), 2);
+  assert.ok(texts(obj3).includes('A:1'));
+});

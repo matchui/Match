@@ -26,6 +26,11 @@ public struct MatchVecStop: Codable, Equatable, Sendable {
     public let offset: Double
     public let color: String
 
+    public init(offset: Double, color: String) {
+        self.offset = offset
+        self.color = color
+    }
+
     public init(from decoder: Decoder) throws {
         var c = try decoder.unkeyedContainer()
         offset = try c.decode(Double.self)
