@@ -97,9 +97,41 @@ export function createFormatter(catalog, locale = 'en') {
 function applyBgSpec(e, bg) {
   if (!bg) return
   const raw = String(bg).trim()
-  if (raw.startsWith('radial:')) {
-    const stops = raw.slice(7).split(',').map((s) => s.trim()).filter(Boolean)
-    e.style.background = stops.length > 1 ? `radial-gradient(ellipse 90% 55% at 50% 0%, ${stops.join(', ')})` : stops[0]
+  if (raw.startsWith('material:')) {
+    const kind = raw.slice(9)
+    const blur = kind === 'ultraThin' ? 12 : kind === 'thin' ? 18 : kind === 'thick' ? 32 : 24
+    e.style.background = 'rgba(28, 28, 32, 0.62)'
+    e.style.backdropFilter = `blur(${blur}px) saturate(180%)`
+    e.style.webkitBackdropFilter = `blur(${blur}px) saturate(180%)`
+    return
+  }
+  if (raw.startsWith('angular:')) {
+    const stops = raw.slice(8).split(',').map((s) => s.trim()).filter(Boolean)
+    e.style.background = stops.length > 1 ? `conic-gradient(${stops.join(', ')})` : stops[0]
+    return
+  }
+  if (raw.startsWith('radial')) {
+    let cx = 50, cy = 0, body = raw.slice(6)
+    const m = body.match(/^\(([^)]+)\):(.*)$/)
+    if (m) {
+      const pts = m[1].split(',').map((v) => parseFloat(v.trim()))
+      if (pts.length >= 2 && Number.isFinite(pts[0]) && Number.isFinite(pts[1])) {
+        cx = Math.round(pts[0] * 100)
+        cy = Math.round(pts[1] * 100)
+      }
+      body = m[2]
+    } else if (body.startsWith(':')) {
+      body = body.slice(1)
+    }
+    const stops = body.split(',').map((s) => s.trim()).filter(Boolean)
+    e.style.background = stops.length > 1 ? `radial-gradient(ellipse 90% 55% at ${cx}% ${cy}%, ${stops.join(', ')})` : stops[0]
+    return
+  }
+  const lin = raw.match(/^linear\(([-0-9.]+)\):(.*)$/)
+  if (lin) {
+    const deg = parseFloat(lin[1]) || 180
+    const stops = lin[2].split(',').map((s) => s.trim()).filter(Boolean)
+    e.style.background = stops.length > 1 ? `linear-gradient(${deg}deg, ${stops.join(', ')})` : stops[0]
     return
   }
   const stops = raw.split(',').map((s) => s.trim()).filter(Boolean)
@@ -122,8 +154,11 @@ function applyPad(e, n) {
 function applyContainerStyle(e, n) {
   e.style.boxSizing = 'border-box'
   const isGlass = n.sf === 'glass' || n.sf === 'glass-tint'
+  const isGlassDark = n.sf === 'glass-dark'
   if (n.sf) e.classList.add('m-sf-' + n.sf)
-  if (isGlass) {
+  if (isGlassDark) {
+    e.classList.add('m-glass-dark')
+  } else if (isGlass) {
     e.classList.add('m-glass')
     if (n.sf === 'glass-tint') {
       e.classList.add('m-glass-tint')
@@ -138,7 +173,7 @@ function applyContainerStyle(e, n) {
   }
   if (n.bd === 'none') {
     e.style.border = '0'
-  } else if (n.bd && !isGlass) {
+  } else if (n.bd && !isGlass && !isGlassDark) {
     const bw = n.bw ?? 1
     const style = n.dash ? 'dashed' : 'solid'
     const col = n.bd === 'line' ? 'var(--m-line)' : n.bd
@@ -146,13 +181,47 @@ function applyContainerStyle(e, n) {
   }
   if (n.w !== undefined) { e.style.width = n.w + 'px'; e.style.minWidth = n.w + 'px'; e.style.flex = '0 0 auto' }
   if (n.h !== undefined) { e.style.height = n.h + 'px'; e.style.minHeight = n.h + 'px' }
+  if (n.nw !== undefined) e.style.minWidth = n.nw + 'px'
+  if (n.nh !== undefined) e.style.minHeight = n.nh + 'px'
+  if (n.mh !== undefined) e.style.maxHeight = n.mh + 'px'
   if (n.fill === true && n.w === undefined) e.style.width = '100%'
   if (n.fill === false && n.w === undefined) e.style.width = 'fit-content'
+  if (n.sh) {
+    if (n.sh === 'lifted') e.style.boxShadow = '0 10px 24px rgba(0,0,0,0.38)'
+    else if (n.sh === 'soft') e.style.boxShadow = '0 4px 12px rgba(0,0,0,0.22)'
+    else if (typeof n.sh === 'object') e.style.boxShadow = `0 ${n.sh.y ?? 4}px ${n.sh.b ?? 12}px ${n.sh.c || 'rgba(0,0,0,0.25)'}`
+  }
+  if (n.bl) e.style.filter = `blur(${n.bl}px)`
+  if (n.hid) e.style.visibility = 'hidden'
+  if (n.off) { e.style.opacity = '0.45'; e.style.pointerEvents = 'none' }
+  if (n.ar !== undefined) {
+    e.style.aspectRatio = String(n.ar)
+    if (n.w === undefined && n.h === undefined) e.style.width = '100%'
+  }
+  if (n.mw !== undefined) {
+    if (n.w === undefined) e.style.width = 'fit-content'
+    e.style.maxWidth = n.mw + 'px'
+    e.style.minWidth = '0'
+  }
+  if (n.bb !== undefined) {
+    e.style.backdropFilter = `blur(${n.bb}px) saturate(160%)`
+    e.style.webkitBackdropFilter = `blur(${n.bb}px) saturate(160%)`
+  }
   applyPad(e, n)
-  if (n.ox || n.oy) {
-    e.style.transform = `translate(${n.ox || 0}px, ${n.oy || 0}px)`
+  if (n.ox || n.oy || n.rt !== undefined || n.sc !== undefined) {
+    const parts = []
+    if (n.ox || n.oy) parts.push(`translate(${n.ox || 0}px, ${n.oy || 0}px)`)
+    if (n.rt !== undefined) parts.push(`rotate(${n.rt}deg)`)
+    if (n.sc !== undefined) parts.push(`scale(${n.sc})`)
+    e.style.transform = parts.join(' ')
     e.style.position = 'relative'
-    e.style.zIndex = '5'
+    if (n.ox || n.oy) e.style.zIndex = '5'
+  }
+  if (n.op !== undefined) e.style.opacity = String(n.op)
+  if (n.clip) e.style.overflow = 'hidden'
+  if (n.z !== undefined) {
+    e.style.position = e.style.position || 'relative'
+    e.style.zIndex = String(n.z)
   }
 }
 
@@ -214,8 +283,63 @@ function renderChartSvg(n) {
     return wrap
   }
 
-  // line / area chart
-  const pts = n.pts || []
+  if (kind === 'pie' || kind === 'donut') {
+    const pts = n.pts || []
+    const total = pts.reduce((a, b) => a + Math.max(0, Number(b) || 0), 0) || 1
+    const palette = [n.color || '#9FE870', '#0A84FF', '#FF9F0A', '#BF5AF2', '#FF375F', '#64D2FF']
+    const sz = n.sz || n.h || 150
+    const r = sz * 0.42
+    const cx = sz / 2
+    const cy = sz / 2
+    let start = -Math.PI / 2
+    let paths = ''
+    pts.forEach((raw, idx) => {
+      const val = Math.max(0, Number(raw) || 0)
+      const angle = (val / total) * Math.PI * 2
+      const end = start + angle
+      const x1 = cx + r * Math.cos(start)
+      const y1 = cy + r * Math.sin(start)
+      const x2 = cx + r * Math.cos(end)
+      const y2 = cy + r * Math.sin(end)
+      const large = angle > Math.PI ? 1 : 0
+      const col = palette[idx % palette.length]
+      if (kind === 'donut') {
+        const ir = r * 0.58
+        const ix1 = cx + ir * Math.cos(end)
+        const iy1 = cy + ir * Math.sin(end)
+        const ix2 = cx + ir * Math.cos(start)
+        const iy2 = cy + ir * Math.sin(start)
+        paths += `<path d="M ${x1} ${y1} A ${r} ${r} 0 ${large} 1 ${x2} ${y2} L ${ix1} ${iy1} A ${ir} ${ir} 0 ${large} 0 ${ix2} ${iy2} Z" fill="${col}"/>`
+      } else {
+        paths += `<path d="M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 ${large} 1 ${x2} ${y2} Z" fill="${col}"/>`
+      }
+      start = end
+    })
+    const wrap = el('div', 'm-chart')
+    wrap.style.cssText = `width:100%;display:flex;justify-content:center;align-items:center;height:${sz}px`
+    wrap.innerHTML = `<svg width="${sz}" height="${sz}" viewBox="0 0 ${sz} ${sz}">${paths}</svg>`
+    return wrap
+  }
+
+  if (kind === 'bars') {
+    const pts = (Array.isArray(n.ser) && n.ser.length ? n.ser[0].points : n.pts) || []
+    const h = n.h || 140
+    const accent = n.color || '#9FE870'
+    const maxV = Math.max(...pts.map((v) => Number(v) || 0), 1e-6)
+    const wrap = el('div', 'm-chart')
+    wrap.style.cssText = `width:100%;height:${h}px;display:flex;align-items:flex-end;gap:6px;padding:6px 0`
+    pts.forEach((raw, idx) => {
+      const col = el('div', '')
+      const pct = Math.max(4, Math.round((Math.max(0, Number(raw) || 0) / maxV) * 100))
+      col.style.cssText = `flex:1;height:${pct}%;background:${accent};border-radius:5px 5px 2px 2px;cursor:${n.sa ? 'pointer' : 'default'}`
+      if (n.sa) col.onclick = () => n._onSelect?.(idx)
+      wrap.append(col)
+    })
+    return wrap
+  }
+
+  // line / area chart (supports multi-series `ser`)
+  const pts = (Array.isArray(n.ser) && n.ser.length ? n.ser[0].points : n.pts) || []
   const h = n.h || 140
   const yLabels = n.yl || []
   const xLabels = n.xl || []
@@ -237,11 +361,20 @@ function renderChartSvg(n) {
   const padR = 6
   const plotW = vw - padR
   const plotH = vh - padT - padB
-  const minV = pts.length ? Math.min(...pts) : 0
-  const maxV = pts.length ? Math.max(...pts) : 1
+  let minV = pts.length ? Math.min(...pts) : 0
+  let maxV = pts.length ? Math.max(...pts) : 1
+  if (Array.isArray(n.dom) && n.dom.length >= 2) {
+    minV = Number(n.dom[0])
+    maxV = Number(n.dom[1])
+  } else if (n.dom === 'p') {
+    const rawSpan = Math.max(maxV - minV, 1e-6)
+    minV -= rawSpan * 0.1
+    maxV += rawSpan * 0.1
+  }
   const span = Math.max(maxV - minV, 1e-6)
 
-  const coords = pts.map((val, i) => {
+  const coords = pts.map((raw, i) => {
+    const val = Math.max(minV, Math.min(maxV, raw))
     const x = pts.length > 1 ? (plotW * i) / (pts.length - 1) : plotW / 2
     const y = padT + plotH * (1 - (val - minV) / span)
     return [x, y]
@@ -252,12 +385,14 @@ function renderChartSvg(n) {
     : ''
 
   let gridSvg = ''
-  for (let i = 0; i < gridCount; i++) {
-    const y = padT + (plotH * i) / Math.max(gridCount - 1, 1)
-    gridSvg += `<line x1="0" y1="${y.toFixed(1)}" x2="${plotW}" y2="${y.toFixed(1)}" stroke="${gridColor}" stroke-width="1" stroke-dasharray="2.5 3.5"/>`
+  if (n.ax !== 'none') {
+    for (let i = 0; i < gridCount; i++) {
+      const y = padT + (plotH * i) / Math.max(gridCount - 1, 1)
+      gridSvg += `<line x1="0" y1="${y.toFixed(1)}" x2="${plotW}" y2="${y.toFixed(1)}" stroke="${gridColor}" stroke-width="1" stroke-dasharray="2.5 3.5"/>`
+    }
+    // Vertical end rule like Wise chart
+    gridSvg += `<line x1="${plotW}" y1="${padT}" x2="${plotW}" y2="${padT + plotH}" stroke="${gridColor}" stroke-width="1"/>`
   }
-  // Vertical end rule like Wise chart
-  gridSvg += `<line x1="${plotW}" y1="${padT}" x2="${plotW}" y2="${padT + plotH}" stroke="${gridColor}" stroke-width="1"/>`
 
   let dotSvg = ''
   if (n.dot && coords.length) {
@@ -267,16 +402,18 @@ function renderChartSvg(n) {
   }
 
   const svgHost = el('div', '')
+  const gid = `mcg${(++chartRenderSerial).toString(36)}`
   svgHost.style.cssText = `flex:1;min-width:0;height:${h}px`
   svgHost.innerHTML = `<svg viewBox="0 0 ${vw} ${vh}" preserveAspectRatio="none" style="width:100%;height:100%;overflow:visible">
+    ${(kind === 'area' || n.area) && dArea ? `<defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${accent}" stop-opacity="0.25"/><stop offset="1" stop-color="${accent}" stop-opacity="0"/></linearGradient></defs>` : ''}
     ${gridSvg}
-    ${kind === 'area' && dArea ? `<path d="${dArea}" fill="${accent}" opacity="0.14"/>` : ''}
+    ${(kind === 'area' || n.area) && dArea ? `<path d="${dArea}" fill="url(#${gid})"/>` : ''}
     ${dLine ? `<path d="${dLine}" fill="none" stroke="${accent}" stroke-width="${bw}" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>` : ''}
     ${dotSvg}
   </svg>`
   top.append(svgHost)
 
-  if (yLabels.length) {
+  if (yLabels.length && n.ax !== 'none') {
     const yCol = el('div', '')
     yCol.style.cssText = `display:flex;flex-direction:column;justify-content:space-between;height:${h}px;font-size:12px;color:var(--m-dim);font-variant-numeric:tabular-nums;text-align:right;flex:0 0 auto`
     for (const lbl of yLabels) yCol.append(el('span', '', lbl))
@@ -284,7 +421,7 @@ function renderChartSvg(n) {
   }
   wrap.append(top)
 
-  if (xLabels.length) {
+  if (xLabels.length && n.ax !== 'none') {
     const xRow = el('div', '')
     xRow.style.cssText = 'display:flex;justify-content:space-between;font-size:12px;color:var(--m-dim);padding-right:34px'
     for (const lbl of xLabels) xRow.append(el('span', '', lbl))
@@ -295,6 +432,7 @@ function renderChartSvg(n) {
 
 
 let vecRenderSerial = 0
+let chartRenderSerial = 0
 const VEC_D_RE = /^[MLCZ0-9 .,eE+-]*$/
 const VEC_COLOR_RE = /^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/
 const finiteNum = (x) => Number.isFinite(Number(x))
@@ -346,8 +484,15 @@ function renderVectorImage(n, vector, ctx) {
   if (!(vb[2] > 0) || !(vb[3] > 0)) return null
   svg.setAttribute('viewBox', vb.join(' '))
   svg.setAttribute('preserveAspectRatio', 'xMidYMid meet')
-  svg.setAttribute('width', String(Number(n.w ?? n.sz ?? vb[2])))
-  svg.setAttribute('height', String(Number(n.h ?? n.sz ?? vb[3])))
+  if (n.fill) {
+    svg.setAttribute('width', '100%')
+    svg.style.display = 'block'
+    svg.style.width = '100%'
+    svg.style.height = 'auto'
+  } else {
+    svg.setAttribute('width', String(Number(n.w ?? n.sz ?? vb[2])))
+    svg.setAttribute('height', String(Number(n.h ?? n.sz ?? vb[3])))
+  }
   svg.setAttribute('fill', 'none')
   const uid = `mv${(++vecRenderSerial).toString(36)}`
   const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs')
@@ -376,7 +521,9 @@ function renderVectorImage(n, vector, ctx) {
   if (defs.childNodes.length) svg.insertBefore(defs, svg.firstChild)
 
   const wrap = el('div', 'm-vector')
-  wrap.style.cssText = `display:inline-block;width:${Number(n.w ?? n.sz ?? vb[2])}px;height:${Number(n.h ?? n.sz ?? vb[3])}px;color:${n.color || '#fff'};flex:0 0 auto;line-height:0`
+  wrap.style.cssText = n.fill
+    ? `display:block;width:100%;color:${n.color || '#fff'};line-height:0`
+    : `display:inline-block;width:${Number(n.w ?? n.sz ?? vb[2])}px;height:${Number(n.h ?? n.sz ?? vb[3])}px;color:${n.color || '#fff'};flex:0 0 auto;line-height:0`
   if (n.r !== undefined) { wrap.style.borderRadius = n.r >= 999 ? '9999px' : n.r + 'px'; wrap.style.overflow = 'hidden' }
   if (n.rot) wrap.style.transform = `rotate(${Number(n.rot) || 0}deg)`
   if (n.blur) wrap.style.filter = `blur(${Number(n.blur) || 0}px)`
@@ -498,16 +645,140 @@ export function renderMatchScreen(
     if (t.sz) e.style.fontSize = t.sz + 'px'
     if (t.wt && WEIGHT_MAP[t.wt]) e.style.fontWeight = String(WEIGHT_MAP[t.wt])
     if (t.mono) e.style.fontVariantNumeric = 'tabular-nums'
+    if (t.ff) {
+      const families = {
+        serif: '"New York", "Iowan Old Style", Charter, Georgia, serif',
+        rounded: '"SF Pro Rounded", ui-rounded, "Nunito", system-ui, sans-serif',
+        mono: '"SF Mono", ui-monospace, Menlo, monospace',
+        sans: 'system-ui, sans-serif',
+      }
+      e.style.fontFamily = families[t.ff] || `"${t.ff}", system-ui, sans-serif`
+    }
+    if (t.it) e.style.fontStyle = 'italic'
+    if (t.tk !== undefined) e.style.letterSpacing = t.tk + 'px'
+    if (t.ld !== undefined) e.style.lineHeight = String(t.ld)
+    if (t.cs === 'upper') e.style.textTransform = 'uppercase'
+    if (t.cs === 'lower') e.style.textTransform = 'lowercase'
+    const deco = []
+    if (t.ul) deco.push('underline')
+    if (t.st) deco.push('line-through')
+    if (deco.length) e.style.textDecoration = deco.join(' ')
+    if (t.bg) {
+      e.style.background = t.bg
+      e.style.borderRadius = (t.r ?? 3) + 'px'
+      e.style.boxDecorationBreak = 'clone'
+      e.style.webkitBoxDecorationBreak = 'clone'
+      e.style.padding = '0 .15em'
+    }
   }
 
   const renderNode = (n) => {
     const out = renderNodeInner(n)
     if (out && out.nodeType === 1 && n && typeof n === 'object') {
       if (n.id) out.dataset.matchId = n.id
+      out.dataset.matchType = n.t || ''
+      if (n.w !== undefined) out.dataset.matchW = String(n.w)
+      if (n.h !== undefined) out.dataset.matchH = String(n.h)
+      if (n.ly) out.dataset.matchLayer = n.ly
       if (n.src) out.dataset.matchSrc = n.src
+      if (n.ar !== undefined) {
+        out.style.aspectRatio = String(n.ar)
+        if (n.w === undefined && n.h === undefined) out.style.width = '100%'
+      }
+      if (n.mw !== undefined) {
+        if (n.w === undefined) out.style.width = 'fit-content'
+        out.style.maxWidth = n.mw + 'px'
+        out.style.minWidth = '0'
+      }
+      if (n.bb !== undefined) {
+        out.style.backdropFilter = `blur(${n.bb}px) saturate(160%)`
+        out.style.webkitBackdropFilter = `blur(${n.bb}px) saturate(160%)`
+      }
+      if (!['stack', 'row', 'button'].includes(n.t)) {
+        if (n.sf || n.bg || n.bd || n.r !== undefined || n.pad !== undefined || n.px !== undefined || n.py !== undefined || n.sh || n.bl) {
+          applyContainerStyle(out, n)
+        } else {
+          const parts = []
+          if (n.ox || n.oy) parts.push(`translate(${n.ox || 0}px, ${n.oy || 0}px)`)
+          if (n.rt !== undefined) parts.push(`rotate(${n.rt}deg)`)
+          if (n.sc !== undefined) parts.push(`scale(${n.sc})`)
+          if (parts.length) out.style.transform = parts.join(' ')
+          if (n.op !== undefined) out.style.opacity = String(n.op)
+          if (n.clip) out.style.overflow = 'hidden'
+          if (n.z !== undefined) { out.style.position = out.style.position || 'relative'; out.style.zIndex = String(n.z) }
+        }
+        if (n.hid) out.style.visibility = 'hidden'
+        if (n.off) { out.style.opacity = '0.45'; out.style.pointerEvents = 'none' }
+      }
+      if (n.al) out.setAttribute('aria-label', n.al)
+      if (n.ah) out.setAttribute('aria-description', n.ah)
+      if (n.ahd) out.setAttribute('role', 'heading')
+      if (n.ahl) out.setAttribute('aria-hidden', 'true')
+      if (n.on) {
+        if (n.on.dt) out.addEventListener('dblclick', (ev) => { ev.stopPropagation(); ctx.onTap(n.on.dt, '') })
+        if (n.on.lp) out.addEventListener('contextmenu', (ev) => { ev.preventDefault(); ev.stopPropagation(); ctx.onTap(n.on.lp, '') })
+        if (n.on.ap) measures.push(() => ctx.onTap(n.on.ap, ''))
+      }
+      if (Array.isArray(n.cm) && n.cm.length) {
+        out.addEventListener('contextmenu', (ev) => {
+          ev.preventDefault()
+          ev.stopPropagation()
+          const first = n.cm.find((it) => it && it.a)
+          if (first) ctx.onTap(first.a, first.x || '')
+        })
+      }
       if (hasFlex(n)) { out.style.flex = `${n.flex} 1 0%`; out.style.minWidth = '0' }
     }
     return out
+  }
+
+  const layerGridAlign = (align) => {
+    const map = {
+      'top-start': ['start', 'start'], top: ['start', 'center'], 'top-end': ['start', 'end'],
+      leading: ['center', 'start'], center: ['center', 'center'], trailing: ['center', 'end'],
+      'bottom-start': ['end', 'start'], bottom: ['end', 'center'], 'bottom-end': ['end', 'end'],
+    }
+    return map[align] || ['stretch', 'stretch']
+  }
+
+  const appendChildrenWithLayers = (host, parent, kids, eachNormal) => {
+    const normal = []
+    const behind = []
+    const front = []
+    for (const child of kids) {
+      if (child && typeof child === 'object' && child.ly === 'b') behind.push(child)
+      else if (child && typeof child === 'object' && child.ly === 'f') front.push(child)
+      else normal.push(child)
+    }
+    if (!behind.length && !front.length) {
+      normal.forEach((child, idx) => eachNormal(child, idx))
+      return
+    }
+    host.style.position = host.style.position || 'relative'
+    host.style.isolation = 'isolate'
+    const addLayer = (child, z) => {
+      const wrap = el('div', 'm-layer')
+      const [ai, ji] = layerGridAlign(parent.align)
+      wrap.style.cssText = `position:absolute;inset:0;display:grid;align-items:${ai};justify-items:${ji};z-index:${z};pointer-events:none`
+      const k = renderNode(child)
+      if (k.nodeType === 1) {
+        k.style.pointerEvents = 'auto'
+        if (child.fill || child.t === 'image') k.style.width = '100%'
+      }
+      wrap.append(k)
+      host.append(wrap)
+    }
+    for (const child of behind) addLayer(child, 0)
+    normal.forEach((child, idx) => {
+      const before = host.childNodes.length
+      eachNormal(child, idx)
+      const added = host.childNodes[before]
+      if (added && added.nodeType === 1) {
+        added.style.position = added.style.position || 'relative'
+        added.style.zIndex = added.style.zIndex || '1'
+      }
+    })
+    for (const child of front) addLayer(child, 2)
   }
 
   const renderNodeInner = (n) => {
@@ -516,7 +787,7 @@ export function renderMatchScreen(
       case 'stack': {
         const kids = n.c || []
         // Spacer: empty stack with fill/flex and no surface/bg/dimensions
-        if (!kids.length && !n.sf && !n.bg && n.w === undefined && n.h === undefined) {
+        if (!kids.length && !n.sf && !n.bg && n.w === undefined && n.h === undefined && n.ar === undefined) {
           const sp = el('div', 'm-spacer')
           sp.style.flex = `${n.flex || 1} 1 0px`
           return sp
@@ -554,11 +825,11 @@ export function renderMatchScreen(
           e.style.cursor = 'pointer'
           e.onclick = () => ctx.onTap(n.a, n.x || '')
         }
-        for (const child of kids) {
+        appendChildrenWithLayers(e, n, kids, (child) => {
           const k = renderNode(child)
-          if (isZ && k.nodeType === 1) k.style.gridArea = '1 / 1'
+          if (isZ && k.nodeType === 1 && !k.classList.contains('m-layer')) k.style.gridArea = '1 / 1'
           e.append(k)
-        }
+        })
         return e
       }
 
@@ -578,7 +849,7 @@ export function renderMatchScreen(
           e.style.cursor = 'pointer'
           e.onclick = () => ctx.onTap(n.a, n.x || '')
         }
-        kids.forEach((child, idx) => {
+        appendChildrenWithLayers(e, n, kids, (child, idx) => {
           const k = renderNode(child)
           if (gap < 0 && idx > 0 && k.nodeType === 1) k.style.marginLeft = gap + 'px'
           e.append(k)
@@ -675,10 +946,95 @@ export function renderMatchScreen(
           inp.onchange = () => n.a && ctx.onTap(n.a, inp.value)
           return inp
         }
+        if (n.kind === 'stepper') {
+          const row = el('div', 'm-switch')
+          const val = Number(n.v ?? n.min ?? 0)
+          const min = n.min ?? 0
+          const max = n.max ?? 100
+          const step = n.step ?? 1
+          row.append(el('div', 'm-text m-t-body', n.label ? fmt.textOf(n.label) : String(val)))
+          const ctrl = el('div', '')
+          ctrl.style.cssText = 'display:flex;align-items:center;gap:6px'
+          const mkBtn = (txt, next) => {
+            const b = el('button', 'm-btn m-btn-chip', txt)
+            b.type = 'button'
+            b.style.cssText = 'min-width:30px;height:28px;padding:0 8px;border-radius:8px;font-weight:700'
+            b.disabled = !!n.off
+            b.onclick = () => n.a && ctx.onTap(n.a, String(Math.max(min, Math.min(max, next))))
+            return b
+          }
+          ctrl.append(mkBtn('−', val - step), mkBtn('+', val + step))
+          row.append(ctrl)
+          return row
+        }
+        if (n.kind === 'pick') {
+          const wrap = el('div', 'm-input-wrap')
+          if (n.label) wrap.append(el('div', 'm-text m-t-label', fmt.textOf(n.label)))
+          if (n.ps === 'segmented') {
+            const seg = el('div', '')
+            seg.style.cssText = 'display:flex;background:rgba(120,120,128,0.22);border-radius:9px;padding:2px;gap:2px;width:100%'
+            for (const it of n.items || []) {
+              const active = String(it.x) === String(n.v ?? '')
+              const b = el('button', '', fmt.textOf(it.label))
+              b.type = 'button'
+              b.style.cssText = `flex:1;border:0;border-radius:7px;padding:6px 8px;font-size:13px;font-weight:600;cursor:pointer;background:${active ? 'rgba(255,255,255,0.18)' : 'transparent'};color:inherit`
+              b.onclick = () => n.a && ctx.onTap(n.a, String(it.x))
+              seg.append(b)
+            }
+            wrap.append(seg)
+          } else {
+            const sel = el('select', 'm-input')
+            sel.disabled = !!n.off
+            for (const it of n.items || []) {
+              const opt = el('option', '', fmt.textOf(it.label))
+              opt.value = String(it.x)
+              if (String(it.x) === String(n.v ?? '')) opt.selected = true
+              sel.append(opt)
+            }
+            sel.onchange = () => n.a && ctx.onTap(n.a, sel.value)
+            wrap.append(sel)
+          }
+          return wrap
+        }
+        if (n.kind === 'date' || n.kind === 'time' || n.kind === 'datetime') {
+          const row = el('div', 'm-switch')
+          if (n.label) row.append(el('div', 'm-text m-t-body', fmt.textOf(n.label)))
+          const inp = el('input', 'm-input')
+          inp.type = n.kind === 'time' ? 'time' : (n.kind === 'datetime' ? 'datetime-local' : 'date')
+          inp.value = String(n.v ?? '').slice(0, n.kind === 'date' ? 10 : 16)
+          inp.style.width = 'auto'
+          inp.onchange = () => n.a && ctx.onTap(n.a, inp.value)
+          row.append(inp)
+          return row
+        }
+        if (n.kind === 'color') {
+          const row = el('div', 'm-switch')
+          if (n.label) row.append(el('div', 'm-text m-t-body', fmt.textOf(n.label)))
+          const inp = el('input', '')
+          inp.type = 'color'
+          inp.value = /^#[0-9a-f]{6}$/i.test(String(n.v ?? '')) ? String(n.v) : '#0A84FF'
+          inp.style.cssText = 'width:34px;height:28px;border:0;background:transparent;cursor:pointer'
+          inp.onchange = () => n.a && ctx.onTap(n.a, inp.value)
+          row.append(inp)
+          return row
+        }
+        if (n.kind === 'progress') {
+          const wrap = el('div', 'm-input-wrap')
+          if (n.label) wrap.append(el('div', 'm-text m-t-label', fmt.textOf(n.label)))
+          const track = el('div', 'm-bar')
+          track.style.height = '6px'
+          const fill = el('div', 'm-bar-fill')
+          const pct = n.v !== undefined ? Math.max(0, Math.min(1, Number(n.v))) * 100 : 40
+          fill.style.width = pct + '%'
+          if (n.color) fill.style.background = n.color
+          track.append(fill)
+          wrap.append(track)
+          return wrap
+        }
         const wrap = el('div', 'm-input-wrap')
         if (n.label) wrap.append(el('div', 'm-text m-t-label', fmt.textOf(n.label)))
         const inp = el(n.kind === 'multiline' ? 'textarea' : 'input', 'm-input')
-        if (n.kind !== 'multiline') inp.type = n.kind === 'password' ? 'password' : (n.kind === 'number' ? 'number' : 'text')
+        if (n.kind !== 'multiline') inp.type = n.kind === 'password' ? 'password' : (n.kind === 'number' ? 'number' : (n.kind === 'email' ? 'email' : (n.kind === 'url' ? 'url' : (n.kind === 'phone' ? 'tel' : 'text'))))
         inp.value = n.v ?? ''
         if (n.ph) inp.placeholder = fmt.textOf(n.ph)
         if (n.off) inp.disabled = true
@@ -686,6 +1042,7 @@ export function renderMatchScreen(
         if (n.color) inp.style.color = n.color
         if (n.r !== undefined) inp.style.borderRadius = n.r + 'px'
         if (n.sz) inp.style.fontSize = n.sz + 'px'
+        if (n.live) inp.oninput = () => n.a && ctx.onTap(n.a, inp.value)
         inp.onchange = () => n.a && ctx.onTap(n.a, inp.value)
         wrap.append(inp)
         return wrap
@@ -715,9 +1072,16 @@ export function renderMatchScreen(
           img.style.objectFit = n.fit === 'contain' ? 'contain' : 'cover'
           const w = n.w ?? n.sz
           const h = n.h ?? n.sz
-          if (w) { img.style.width = w + 'px'; img.style.flex = '0 0 auto' }
-          if (h) img.style.height = h + 'px'
-          else if (n.rat) img.style.aspectRatio = String(n.rat)
+          if (n.fill) {
+            img.style.width = '100%'
+            img.style.display = 'block'
+            if (h) img.style.height = h + 'px'
+            else if (n.rat) img.style.aspectRatio = String(n.rat)
+          } else {
+            if (w) { img.style.width = w + 'px'; img.style.flex = '0 0 auto' }
+            if (h) img.style.height = h + 'px'
+            else if (n.rat) img.style.aspectRatio = String(n.rat)
+          }
           if (n.r !== undefined) img.style.borderRadius = n.r >= 999 ? '9999px' : n.r + 'px'
           if (n.blur) img.style.filter = `blur(${n.blur}px)`
           if (n.a) { img.style.cursor = 'pointer'; img.onclick = () => ctx.onTap(n.a, n.x || '') }
@@ -738,6 +1102,14 @@ export function renderMatchScreen(
 
       case 'list': {
         const kids = n.c || []
+        if (n.miw > 0) {
+          const g = el('div', 'm-grid')
+          g.style.display = 'grid'
+          g.style.gridTemplateColumns = `repeat(auto-fill, minmax(${n.miw}px, 1fr))`
+          g.style.gap = (n.gap ?? 10) + 'px'
+          for (const child of kids) g.append(renderNode(child))
+          return g
+        }
         if (Array.isArray(n.cols) && n.cols.length) {
           const g = el('div', 'm-grid')
           g.style.display = 'grid'
@@ -746,29 +1118,112 @@ export function renderMatchScreen(
           for (const child of kids) g.append(renderNode(child))
           return g
         }
+        if (n.dir === 'sv') {
+          const sv = el('div', 'm-list m-scroll')
+          sv.style.cssText = `display:flex;flex-direction:column;gap:${n.gap ?? 10}px;overflow-y:auto;scrollbar-width:none`
+          if (n.h) sv.style.height = n.h + 'px'
+          for (const child of kids) sv.append(renderNode(child))
+          if (n.anc === 'bottom') measures.push(() => { sv.scrollTop = sv.scrollHeight })
+          return sv
+        }
         if (n.dir === 'h') {
           const e = el('div', 'm-hscroll')
+          const peek = Number(n.pk || 0)
           e.style.cssText = `display:flex;flex-direction:row;overflow-x:auto;width:100%;max-width:100%;gap:${n.gap ?? 8}px;scrollbar-width:none`
+          if (peek) {
+            e.style.paddingInline = peek + 'px'
+            e.style.scrollPaddingInline = peek + 'px'
+          }
+          if (n.snap) e.style.scrollSnapType = 'x mandatory'
+          const renderedKids = []
           for (const child of kids) {
             const k = renderNode(child)
             if (k.nodeType === 1) {
               k.style.flexShrink = '0'
-              if (child.w === undefined) k.style.whiteSpace = 'nowrap'
+              if (n.snap) k.style.scrollSnapAlign = n.snap === 's' ? 'start' : 'center'
+              if (n.iw === 'p') k.style.flex = '0 0 100%'
+              if (child.w === undefined && n.iw !== 'p') k.style.whiteSpace = 'nowrap'
               if (k.classList.contains('m-btn') && child.fill !== true && child.w === undefined) k.style.width = 'auto'
             }
+            renderedKids.push(k)
             e.append(k)
+          }
+          if (n.ix !== undefined || n.ia) {
+            const index = Math.max(0, Math.min(renderedKids.length - 1, Number(n.ix || 0)))
+            const childStart = (k) => k.getBoundingClientRect().left - e.getBoundingClientRect().left + e.scrollLeft
+            const targetScroll = (k) => {
+              const start = childStart(k) - peek
+              if (n.snap === 'c' || n.iw === 'p') {
+                const snapWidth = e.clientWidth - 2 * peek
+                return start - (snapWidth - k.offsetWidth) / 2
+              }
+              return start
+            }
+            const alignIndex = () => {
+              const target = renderedKids[index]
+              if (!target || target.nodeType !== 1) return
+              e.scrollLeft = targetScroll(target)
+            }
+            measures.push(alignIndex)
+            if (n.ia) {
+              let scrollTimer = 0
+              const settle = () => {
+                let best = 0
+                let bestDist = Infinity
+                renderedKids.forEach((k, i) => {
+                  if (!k || k.nodeType !== 1) return
+                  const d = Math.abs(e.scrollLeft - targetScroll(k))
+                  if (d < bestDist) { bestDist = d; best = i }
+                })
+                if (best !== Number(n.ix || 0)) ctx.onTap(n.ia, String(best))
+              }
+              e.addEventListener('scrollend', settle)
+              e.addEventListener('scroll', () => {
+                clearTimeout(scrollTimer)
+                scrollTimer = setTimeout(settle, 120)
+              }, { passive: true })
+            }
           }
           return e
         }
-        const e = el('div', 'm-list')
+        const e = el('div', 'm-list' + (n.s ? ' m-list-' + n.s : ''))
         e.style.display = 'flex'
         e.style.flexDirection = 'column'
-        e.style.gap = (n.gap ?? 10) + 'px'
-        for (const child of kids) e.append(renderNode(child))
+        e.style.gap = (n.s === 'inset' || n.s === 'grouped' ? 14 : (n.gap ?? 10)) + 'px'
+        for (const child of kids) {
+          if ((n.s === 'inset' || n.s === 'grouped') && child && child.sec) {
+            const sec = el('div', 'm-inset-section')
+            sec.style.cssText = 'display:flex;flex-direction:column;gap:6px'
+            if (child.hd) {
+              const hd = el('div', 'm-text m-t-eyebrow', fmt.textOf(child.hd))
+              hd.style.cssText = 'padding:0 12px;opacity:0.65;text-transform:uppercase;font-size:11px;letter-spacing:0.6px'
+              sec.append(hd)
+            }
+            const card = el('div', '')
+            card.style.cssText = `display:flex;flex-direction:column;background:rgba(120,120,128,0.14);border-radius:${n.s === 'inset' ? 14 : 0}px;overflow:hidden`
+            const rows = (child.c || []).slice(1)
+            rows.forEach((row, rIdx) => {
+              const wrap = el('div', '')
+              wrap.style.cssText = `padding:10px 14px;${rIdx > 0 ? 'border-top:1px solid rgba(120,120,128,0.18)' : ''}`
+              wrap.append(renderNode(row))
+              card.append(wrap)
+            })
+            sec.append(card)
+            if (child.ft) {
+              const ft = el('div', 'm-text m-t-caption', fmt.textOf(child.ft))
+              ft.style.cssText = 'padding:0 12px;opacity:0.55;font-size:12px'
+              sec.append(ft)
+            }
+            e.append(sec)
+          } else {
+            e.append(renderNode(child))
+          }
+        }
         return e
       }
 
       case 'chart': {
+        if (n.sa) n._onSelect = (idx) => ctx.onTap(n.sa, String(idx))
         const wrap = renderChartSvg(n)
         if (n.kind === 'ring' && Array.isArray(n.c) && n.c.length) {
           const inner = el('div', '')
@@ -797,6 +1252,8 @@ export function renderMatchScreen(
   const prevRects = screen.anim ? animPrevRects.get(container) : undefined
   container.textContent = ''
   const root = el('div', 'm-screen')
+  if (screen.fit) root.classList.add('m-screen-fit')
+  if (screen.scheme) root.dataset.scheme = screen.scheme
   if (screen.bg && !container?.closest?.('.mc-phone-screen')) {
     applyBgSpec(root, screen.bg)
     if (container && container.style) applyBgSpec(container, screen.bg)
@@ -807,17 +1264,98 @@ export function renderMatchScreen(
     for (const n of screen.peek) root.append(renderNode(n))
     if (!hidePeekDivider && screen.body && screen.body.length > 0) root.append(el('div', 'm-peek-divider'))
   }
-  for (const n of screen.body || []) root.append(renderNode(n))
+  if (screen.head && screen.head.length) {
+    const hw = el('div', 'm-screen-head')
+    hw.style.cssText = 'position:sticky;top:0;z-index:4'
+    for (const n of screen.head) hw.append(renderNode(n))
+    root.append(hw)
+  }
 
+  // P4: Active pushed page or root screen navigation chrome (title, toolbar, search)
+  const activePage = Array.isArray(screen.pg) && screen.pg.length ? screen.pg[screen.pg.length - 1] : null
+  const navTitle = activePage ? activePage.tt : screen.tt
+  const navMode = activePage ? (activePage.tm || 'inline') : (screen.tm || 'large')
+  const navToolbar = activePage ? activePage.tb : screen.tb
+  if (activePage || navTitle || navToolbar || screen.sr) {
+    const navBar = el('div', 'm-navbar')
+    navBar.style.cssText = 'display:flex;flex-direction:column;gap:8px;padding:4px 0 8px'
+    const topRow = el('div', '')
+    topRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:32px'
+    const leadGrp = el('div', '')
+    leadGrp.style.cssText = 'display:flex;align-items:center;gap:6px'
+    if (activePage) {
+      const backBtn = el('button', 'm-btn m-btn-plain', '‹ Back')
+      backBtn.type = 'button'
+      backBtn.style.cssText = `border:0;background:transparent;font-size:15px;font-weight:600;color:${screen.tint || '#0A84FF'};cursor:pointer;padding:0`
+      backBtn.onclick = () => activePage.back && ctx.onTap(activePage.back, activePage.id)
+      leadGrp.append(backBtn)
+    }
+    for (const n of navToolbar?.l || []) leadGrp.append(renderNode(n))
+    topRow.append(leadGrp)
+    if (navTitle && navMode === 'inline') {
+      const tEl = el('div', 'm-text m-t-lead', fmt.textOf(navTitle))
+      tEl.style.cssText = 'font-weight:700;font-size:16px'
+      topRow.append(tEl)
+    }
+    const trailGrp = el('div', '')
+    trailGrp.style.cssText = 'display:flex;align-items:center;gap:6px'
+    for (const n of navToolbar?.t || []) trailGrp.append(renderNode(n))
+    topRow.append(trailGrp)
+    navBar.append(topRow)
+    if (navTitle && navMode !== 'inline') {
+      const big = el('div', 'm-text m-t-display', fmt.textOf(navTitle))
+      big.style.cssText = 'font-size:30px;font-weight:800;letter-spacing:-0.6px;line-height:1.1'
+      navBar.append(big)
+    }
+    if (!activePage && screen.sr) {
+      const sr = el('input', 'm-input')
+      sr.type = 'search'
+      sr.value = screen.sr.v || ''
+      sr.placeholder = screen.sr.ph ? fmt.textOf(screen.sr.ph) : 'Search'
+      sr.style.cssText = 'width:100%;padding:8px 12px;border-radius:10px;border:0;background:rgba(120,120,128,0.18);color:inherit;font-size:15px'
+      sr.oninput = () => ctx.onTap(screen.sr.a, sr.value)
+      navBar.append(sr)
+    }
+    root.append(navBar)
+  }
+
+  const bodyNodes = activePage ? (activePage.body || []) : (screen.body || [])
+  for (const n of bodyNodes) root.append(renderNode(n))
+
+  const footNodes = activePage && activePage.foot ? activePage.foot : (screen.foot || [])
   const appendFoot = (target) => {
     const fcol = el('div', screen.footFloat ? 'm-foot-inline m-foot-float' : 'm-foot-inline')
-    for (const n of screen.foot) fcol.append(renderNode(n))
+    for (const n of footNodes) fcol.append(renderNode(n))
+    if (Array.isArray(screen.tabs) && screen.tabs.length && !activePage) {
+      const bar = el('div', 'm-native-tabs')
+      bar.style.cssText = 'display:flex;align-items:center;justify-content:space-around;padding:8px 6px 6px;border-radius:999px;background:rgba(28,28,32,0.82);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border:1px solid rgba(255,255,255,0.12);width:100%'
+      const active = screen.tab ?? screen.tabs[0].x
+      for (const tb of screen.tabs) {
+        const isOn = String(tb.x) === String(active)
+        const item = el('button', '')
+        item.type = 'button'
+        item.style.cssText = `display:flex;flex-direction:column;align-items:center;gap:2px;border:0;background:transparent;cursor:pointer;position:relative;padding:2px 8px;color:${isOn ? (screen.tint || '#0A84FF') : 'rgba(255,255,255,0.58)'}`
+        item.append(createIcon(tb.i || 'circle', { size: 19, weight: isOn ? 'semibold' : 'regular' }))
+        const lbl = el('span', '', fmt.textOf(tb.label))
+        lbl.style.cssText = 'font-size:10px;font-weight:600'
+        item.append(lbl)
+        if (tb.badge) {
+          const b = el('span', '', String(tb.badge))
+          b.style.cssText = 'position:absolute;top:-2px;right:2px;background:#FF3B30;color:#fff;font-size:9px;font-weight:700;padding:1px 4px;border-radius:999px'
+          item.append(b)
+        }
+        item.onclick = () => screen.ta && ctx.onTap(screen.ta, String(tb.x))
+        bar.append(item)
+      }
+      fcol.append(bar)
+    }
     target.append(fcol)
   }
+  const hasFoot = footNodes.length > 0 || (Array.isArray(screen.tabs) && screen.tabs.length > 0 && !activePage)
   if (footContainer && !inlineFoot) {
     footContainer.textContent = ''
-    if (screen.foot && screen.foot.length > 0) appendFoot(footContainer)
-  } else if (screen.foot && screen.foot.length > 0) {
+    if (hasFoot) appendFoot(footContainer)
+  } else if (hasFoot) {
     appendFoot(root)
   }
 
@@ -844,7 +1382,21 @@ export function renderMatchScreen(
   }
 
   const overlayHost = container?.closest?.('.mc-phone-screen')
-  if (overlayHost) for (const x of overlayHost.querySelectorAll(':scope > .m-sheet-scrim')) x.remove()
+  if (overlayHost) {
+    for (const x of overlayHost.querySelectorAll(':scope > .m-sheet-scrim, :scope > .m-screen-back')) x.remove()
+    if (screen.back) {
+      const back = el('div', 'm-screen-back')
+      back.style.cssText = 'position:absolute;inset:0;z-index:0;overflow:hidden;pointer-events:none'
+      const bn = renderNode(screen.back)
+      if (bn.nodeType === 1) {
+        bn.style.width = '100%'
+        bn.style.height = '100%'
+        if (bn.tagName === 'IMG') bn.style.objectFit = 'cover'
+      }
+      back.append(bn)
+      overlayHost.prepend(back)
+    }
+  }
   if (screen.sheet) {
     // Drawn as an iOS page sheet over the phone when a frame exists, else after the content.
     const sh = screen.sheet
@@ -852,9 +1404,11 @@ export function renderMatchScreen(
     const box = el('div', 'm-sheet')
     box.setAttribute('role', 'dialog')
     if (sh.bg) applyBgSpec(box, sh.bg)
+    if (sh.bleed) box.style.padding = '0'
     if (sh.title) box.append(el('div', 'm-sheet-title', fmt.textOf(sh.title)))
     const bodyCol = el('div', 'm-col m-sheet-body')
     bodyCol.style.gap = '10px'
+    if (sh.bleed) bodyCol.style.padding = '0'
     for (const n of sh.body || []) bodyCol.append(renderNode(n))
     box.append(bodyCol)
     if (sh.foot && sh.foot.length) {
@@ -869,9 +1423,57 @@ export function renderMatchScreen(
   }
 
   container.append(root)
+  const warnings = []
+  let resolveWarnings
+  const warningsPromise = new Promise((resolve) => { resolveWarnings = resolve })
   const runMeasures = () => { for (const fn of measures) fn() }
+  const collectWarnings = () => {
+    const out = []
+    const seen = new Set()
+    const push = (kind, x, msg) => {
+      const key = `${kind}|${msg}`
+      if (seen.has(key)) return
+      seen.add(key)
+      const warn = { kind, id: x.dataset.matchId || '', msg }
+      out.push(warn)
+      console.warn('[match-layout]', msg)
+    }
+    const insideSkipped = (x) => !!x.closest('.m-hscroll, .m-layer')
+    for (const x of container.querySelectorAll('[data-match-type]')) {
+      if (insideSkipped(x)) continue
+      const parent = x.parentElement
+      if (parent) {
+        const cs = getComputedStyle(parent)
+        const avail = parent.clientWidth - parseFloat(cs.paddingLeft || 0) - parseFloat(cs.paddingRight || 0)
+        if (x.offsetWidth - avail > 0.5) {
+          const type = x.dataset.matchType || 'node'
+          const id = x.dataset.matchId ? `#${x.dataset.matchId}` : ''
+          push('overflow-x', x, `${type}${id} w=${Math.round(x.offsetWidth)} > ${Math.round(avail)} available`)
+        }
+      }
+      if (x.classList.contains('m-text')) {
+        if (x.style.webkitLineClamp && x.scrollHeight > x.clientHeight + 1) {
+          const id = x.dataset.matchId ? `#${x.dataset.matchId}` : ''
+          push('text-clipped', x, `text${id} clipped to ${x.style.webkitLineClamp} lines`)
+        }
+        const bottom = x.getBoundingClientRect().bottom
+        for (let a = x.parentElement; a && a !== container.parentElement; a = a.parentElement) {
+          if (!a.dataset?.matchH) continue
+          if (bottom - a.getBoundingClientRect().bottom > 1) {
+            const id = x.dataset.matchId ? `#${x.dataset.matchId}` : ''
+            const aid = a.dataset.matchId ? `#${a.dataset.matchId}` : ''
+            push('text-overflow', x, `text${id} overflows fixed-height ${a.dataset.matchType}${aid}`)
+            break
+          }
+        }
+      }
+    }
+    return out
+  }
   requestAnimationFrame(() => {
     runMeasures()
+    warnings.push(...collectWarnings())
+    resolveWarnings(warnings)
     if (!screen.anim) return
     const nodes = [...container.querySelectorAll('[data-match-id]')]
     const rects = new Map()
@@ -894,5 +1496,5 @@ export function renderMatchScreen(
 
   const missingKeys = (container.textContent.match(/⟦[^⟧]+⟧/g) || []).length
   const missingIcons = container.querySelectorAll('.m-icon-missing').length
-  return { runMeasures, missingKeys, missingIcons }
+  return { runMeasures, missingKeys, missingIcons, warnings, warningsPromise }
 }

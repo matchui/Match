@@ -15,9 +15,39 @@ export type Tone =
 
 export type Align = 'leading' | 'center' | 'trailing';
 export type VAlign = 'top' | 'center' | 'bottom' | 'baseline';
-export type Surface = 'default' | 'glass' | 'glass-tint' | 'elevated' | 'inset' | 'solid' | 'soft' | 'line';
+export type Surface = 'default' | 'glass' | 'glass-dark' | 'glass-tint' | 'elevated' | 'inset' | 'solid' | 'soft' | 'line';
 export type Justify = 'start' | 'center' | 'end' | 'between' | 'around';
-export type ChartKind = 'bar' | 'ring' | 'line' | 'area';
+export type ChartKind = 'bar' | 'ring' | 'line' | 'area' | 'bars' | 'pie' | 'donut';
+
+export type ShadowSpec = 'soft' | 'lifted' | { y?: number; blur?: number; color?: string };
+export type TransitionKind = 'fade' | 'scale' | 'slide' | 'push-top' | 'push-bottom' | 'push-leading' | 'push-trailing' | 'blur';
+export type AnimCurve = 'none' | 'spring' | 'bouncy' | 'smooth';
+export type SymbolEffectKind = 'bounce' | 'pulse' | 'wiggle' | 'breathe';
+export type SymbolRenderMode = 'monochrome' | 'hierarchical' | 'palette' | 'multicolor';
+export type PickerStyle = 'menu' | 'segmented' | 'wheel' | 'inline';
+export type SubmitLabel = 'done' | 'go' | 'search' | 'send' | 'next';
+export type ListStyle = 'plain' | 'inset' | 'grouped';
+export type SheetDetent = 'medium' | 'large' | number;
+export type SafeAreaEdges = 'all' | 'top' | 'bottom';
+
+export interface ChartSeriesSpec {
+  name?: string;
+  points: number[];
+  color?: string;
+}
+
+export interface MatchEnv {
+  w: number;
+  h: number;
+  top: number;
+  bottom: number;
+  scheme: 'light' | 'dark';
+  dynamicType: string;
+  reduceMotion: boolean;
+  sizeClass: 'compact' | 'regular';
+  locale: string;
+  rtl: boolean;
+}
 
 export type TextStyle =
   | 'display'
@@ -51,7 +81,23 @@ export type ButtonStyle =
 export type StatStyle = 'hero' | 'small';
 export type RowFit = 'stack' | 'wrap';
 export type AvatarSize = 'xs' | 's' | 'm' | 'l';
-export type InputKind = 'text' | 'multiline' | 'search' | 'email' | 'password' | 'number' | 'slider';
+export type InputKind =
+  | 'text'
+  | 'multiline'
+  | 'search'
+  | 'email'
+  | 'password'
+  | 'number'
+  | 'url'
+  | 'phone'
+  | 'slider'
+  | 'stepper'
+  | 'date'
+  | 'time'
+  | 'datetime'
+  | 'color'
+  | 'pick'
+  | 'progress';
 export type MenuStyle = 'fill' | 'chip' | 'link';
 export type BoxAlign = 'top-start' | 'top-end' | 'top' | 'bottom-start' | 'bottom-end' | 'bottom' | 'center';
 export type ImageFit = 'cover' | 'contain' | 'fit-width';
@@ -133,6 +179,15 @@ export interface MatchTextWire extends MatchNodeWire {
   align?: Align;
   sz?: number;
   wt?: TextWeight;
+  ff?: string;
+  it?: boolean;
+  tk?: number;
+  ld?: number;
+  cs?: 'upper' | 'lower';
+  bg?: string;
+  r?: number;
+  ul?: boolean;
+  st?: boolean;
 }
 
 export interface ChoiceItemSpec {
@@ -162,6 +217,7 @@ export interface MatchDialogWire {
   id: string;
   title: MatchTextWire;
   body?: MatchTextWire;
+  s?: 'alert' | 'sheet';
   actions: MatchNodeWire[];
   dismiss: string;
 }
@@ -170,9 +226,43 @@ export interface MatchSheetWire {
   id: string;
   title?: MatchTextWire;
   bg?: string;
+  bleed?: boolean;
+  dt?: SheetDetent[];
+  cv?: boolean;
   body: MatchNodeWire[];
   foot: MatchNodeWire[];
   dismiss: string;
+}
+
+export interface MatchToolbarWire {
+  l?: MatchNodeWire[];
+  t?: MatchNodeWire[];
+  b?: MatchNodeWire[];
+}
+
+export interface MatchSearchWire {
+  v: string;
+  ph?: MatchTextWire;
+  a: string;
+}
+
+export interface MatchTabItemWire {
+  x: string;
+  label: MatchTextWire;
+  i: string;
+  badge?: string;
+}
+
+export interface MatchPageWire {
+  id: string;
+  tt?: MatchTextWire;
+  tm?: 'large' | 'inline';
+  tb?: MatchToolbarWire;
+  bg?: string;
+  bleed?: boolean;
+  back?: string;
+  body: MatchNodeWire[];
+  foot?: MatchNodeWire[];
 }
 
 export interface MatchScreenWire {
@@ -187,6 +277,23 @@ export interface MatchScreenWire {
   bg?: string;
   footFloat?: boolean;
   anim?: boolean;
+  bleed?: boolean;
+  scheme?: 'light' | 'dark' | 'system';
+  tint?: string;
+  back?: MatchNodeWire;
+  fit?: boolean;
+  head?: MatchNodeWire[];
+  sy?: string;
+  ss?: number;
+  tt?: MatchTextWire;
+  tm?: 'large' | 'inline';
+  tb?: MatchToolbarWire;
+  sr?: MatchSearchWire;
+  rf?: string;
+  pg?: MatchPageWire[];
+  tabs?: MatchTabItemWire[];
+  tab?: string;
+  ta?: string;
 }
 
 export interface MatchCommandWire {
@@ -198,7 +305,9 @@ export interface MatchSessionAPI {
   setConfig(key: string, json: string): boolean;
   update(factsJson: string): boolean;
   tap(action: string, arg?: string): boolean;
-  event?(json: string): boolean;
+  event(json: string): boolean;
+  advance(ms: number): boolean;
+  nextTimerMs(): number;
   restore?(stateJson: string): boolean;
   screenJson(part?: string): string;
   commandsJson(): string;

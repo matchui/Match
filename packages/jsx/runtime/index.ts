@@ -12,11 +12,16 @@ import type {
   ChoiceItemWire,
   MatchCommandWire,
   MatchDialogWire,
+  MatchEnv,
   MatchNodeWire,
+  MatchPageWire,
   MatchScreenWire,
+  MatchSearchWire,
   MatchSessionAPI,
   MatchSheetWire,
+  MatchTabItemWire,
   MatchTextWire,
+  MatchToolbarWire,
   MatchVector,
   TextArgWire,
   TextStyle,
@@ -155,6 +160,31 @@ interface HookScope {
   visited: boolean;
 }
 
+interface TimerSlot {
+  hook: 'timer';
+  timeout: boolean;
+  ms: number | null;
+  fn: () => void;
+  next: number;
+  armed: boolean;
+  fired: boolean;
+}
+
+interface EffectSlot {
+  hook: 'effect';
+  fn: () => void | (() => void);
+  deps?: readonly unknown[];
+  cleanup?: void | (() => void);
+  shouldRun: boolean;
+  ran: boolean;
+}
+
+interface EventSlot {
+  hook: 'event';
+  name: string;
+  fn: (payload: any) => void;
+}
+
 interface RenderContext {
   scopes: Map<string, HookScope>;
   currentScope: HookScope;
@@ -166,6 +196,14 @@ interface RenderContext {
   vectors: Map<string, MatchVector>;
   commands: MatchCommandWire[];
   dirty: boolean;
+  now: number;
+  timers: Set<TimerSlot>;
+  events: Map<string, Set<EventSlot>>;
+  effectQueue: EffectSlot[];
+  viewport: { w: number; h: number; top: number; bottom: number };
+  env: MatchEnv;
+  pendingRequests: Map<string, { resolve: (v: any) => void; reject: (e: any) => void }>;
+  nextReqId: number;
 }
 
 let activeCtx: RenderContext | null = null;
@@ -340,6 +378,125 @@ export function emitCommand(cmd: string, params?: Record<string, string | boolea
   ctx.commands.push(entry);
 }
 
+export function copyText(text: string): void {
+  emitCommand('clipboard.write', { text });
+}
+
+export function haptic(style: 'light' | 'medium' | 'heavy' | 'soft' | 'rigid' | 'selection' | 'success' | 'warning' | 'error'): void {
+  emitCommand('haptic', { style });
+}
+
+export function openLink(url: string): void {
+  emitCommand('link.open', { url });
+}
+
+export function share(value: { text?: string; url?: string }): void {
+  emitCommand('share', { text: value.text, url: value.url });
+}
+
+export function request<T = any>(
+  cmd: string,
+  params?: Record<string, string | boolean | number | undefined>,
+): Promise<T> {
+  const ctx = requireCtx('request');
+  const id = `r${++ctx.nextReqId}`;
+  emitCommand(cmd, { ...params, _rid: id });
+  return new Promise<T>((resolve, reject) => {
+    ctx.pendingRequests.set(id, { resolve, reject });
+  });
+}
+
+function depsChanged(a: readonly unknown[] | undefined, b: readonly unknown[] | undefined): boolean {
+  if (a === undefined || b === undefined) return true;
+  if (a.length !== b.length) return true;
+  for (let i = 0; i < a.length; i++) if (!Object.is(a[i], b[i])) return true;
+  return false;
+}
+
+export function useEffect(fn: () => void | (() => void), deps?: readonly unknown[]): void {
+  const ctx = requireCtx('useEffect');
+  const scope = ctx.currentScope;
+  const idx = scope.hookIndex++;
+  let slot = scope.states[idx] as EffectSlot | undefined;
+  if (!slot || slot.hook !== 'effect') {
+    slot = { hook: 'effect', fn, deps, shouldRun: true, ran: false };
+    scope.states[idx] = slot;
+  } else {
+    slot.shouldRun = deps === undefined || !slot.ran || depsChanged(slot.deps, deps);
+    if (deps !== undefined && slot.deps !== undefined && !depsChanged(slot.deps, deps)) slot.shouldRun = false;
+    slot.fn = fn;
+    slot.deps = deps;
+  }
+  if (slot.shouldRun) ctx.effectQueue.push(slot);
+}
+
+function useTimerHook(ms: number | null, fn: () => void, timeout: boolean): void {
+  const ctx = requireCtx(timeout ? 'useTimeout' : 'useInterval');
+  const scope = ctx.currentScope;
+  const idx = scope.hookIndex++;
+  let slot = scope.states[idx] as TimerSlot | undefined;
+  if (!slot || slot.hook !== 'timer' || slot.timeout !== timeout) {
+    slot = { hook: 'timer', timeout, ms, fn, next: Infinity, armed: false, fired: false };
+    scope.states[idx] = slot;
+    ctx.timers.add(slot);
+  }
+  const active = ms !== null && ms > 0;
+  if (!Object.is(slot.ms, ms)) {
+    slot.ms = ms;
+    slot.armed = active;
+    slot.fired = false;
+    slot.next = active ? ctx.now + Number(ms) : Infinity;
+  } else if (active && !slot.armed && (!timeout || !slot.fired)) {
+    slot.armed = true;
+    slot.next = ctx.now + Number(ms);
+  } else if (!active) {
+    slot.next = Infinity;
+  }
+  slot.fn = fn;
+}
+
+export function useInterval(ms: number | null, fn: () => void): void {
+  useTimerHook(ms, fn, false);
+}
+
+export function useTimeout(ms: number | null, fn: () => void): void {
+  useTimerHook(ms, fn, true);
+}
+
+export function useNow(): number {
+  return requireCtx('useNow').now;
+}
+
+export function useEvent(name: string, fn: (payload: any) => void): void {
+  const ctx = requireCtx('useEvent');
+  const scope = ctx.currentScope;
+  const idx = scope.hookIndex++;
+  let slot = scope.states[idx] as EventSlot | undefined;
+  if (!slot || slot.hook !== 'event') {
+    slot = { hook: 'event', name, fn };
+    scope.states[idx] = slot;
+  } else if (slot.name !== name) {
+    const old = ctx.events.get(slot.name);
+    old?.delete(slot);
+    slot.name = name;
+  }
+  slot.fn = fn;
+  let set = ctx.events.get(name);
+  if (!set) {
+    set = new Set();
+    ctx.events.set(name, set);
+  }
+  set.add(slot);
+}
+
+export function useViewport(): { w: number; h: number; top: number; bottom: number } {
+  return requireCtx('useViewport').viewport;
+}
+
+export function useEnv(): MatchEnv {
+  return requireCtx('useEnv').env;
+}
+
 // --- Tree Rendering ----------------------------------------------------------
 
 function registerTap(
@@ -349,9 +506,7 @@ function registerTap(
   nodeId?: string,
 ): string | undefined {
   if (explicitAction) {
-    if (handler && !ctx.tapHandlers.has(explicitAction)) {
-      ctx.tapHandlers.set(explicitAction, handler);
-    }
+    if (handler) ctx.tapHandlers.set(explicitAction, handler);
     return explicitAction;
   }
   if (!handler) return undefined;
@@ -463,6 +618,7 @@ function renderDialog(val: Child, ctx: RenderContext): MatchDialogWire | undefin
   if (p.body !== undefined && p.body !== null) {
     wire.body = renderTextProp(p.body, 'body');
   }
+  if (p.style) wire.s = p.style;
   return wire;
 }
 
@@ -488,7 +644,82 @@ function renderSheet(val: Child, ctx: RenderContext): MatchSheetWire | undefined
   if (typeof p.bg === 'string' && p.bg) {
     wire.bg = p.bg;
   }
+  if (p.bleed) wire.bleed = true;
+  if (Array.isArray(p.detents) && p.detents.length) wire.dt = p.detents;
+  if (p.cover) wire.cv = true;
   return wire;
+}
+
+function renderToolbar(tb: any, ctx: RenderContext): MatchToolbarWire | undefined {
+  if (!tb || typeof tb !== 'object') return undefined;
+  const out: MatchToolbarWire = {};
+  if (tb.lead) {
+    const l: MatchNodeWire[] = [];
+    flattenChildren(tb.lead, ctx, l);
+    if (l.length) out.l = l;
+  }
+  if (tb.trail) {
+    const t: MatchNodeWire[] = [];
+    flattenChildren(tb.trail, ctx, t);
+    if (t.length) out.t = t;
+  }
+  if (tb.bottom) {
+    const b: MatchNodeWire[] = [];
+    flattenChildren(tb.bottom, ctx, b);
+    if (b.length) out.b = b;
+  }
+  return out.l || out.t || out.b ? out : undefined;
+}
+
+function renderPages(val: Child, ctx: RenderContext): MatchPageWire[] {
+  const out: MatchPageWire[] = [];
+  const walk = (item: any) => {
+    if (item === null || item === undefined || item === false || item === true) return;
+    if (Array.isArray(item)) {
+      for (const x of item) walk(x);
+      return;
+    }
+    const v = resolveVNode(item, ctx);
+    if (!v || typeof v !== 'object') return;
+    if (v.type === Fragment) {
+      walk(v.props?.children);
+      return;
+    }
+    if (v.type !== '__page__') return;
+    const p = v.props;
+    const body: MatchNodeWire[] = [];
+    if (p.children) flattenChildren(p.children, ctx, body);
+    const pg: MatchPageWire = { id: String(p.id ?? out.length), body };
+    if (p.title !== undefined) pg.tt = renderTextProp(p.title, 'title');
+    if (p.titleMode) pg.tm = p.titleMode;
+    const tb = renderToolbar(p.toolbar, ctx);
+    if (tb) pg.tb = tb;
+    if (typeof p.bg === 'string' && p.bg) pg.bg = p.bg;
+    if (p.bleed) pg.bleed = true;
+    if (p.onBack) pg.back = registerTap(ctx, p.onBack, undefined, `page-back-${pg.id}`);
+    if (p.foot) {
+      const f: MatchNodeWire[] = [];
+      flattenChildren(p.foot, ctx, f);
+      if (f.length) pg.foot = f;
+    }
+    out.push(pg);
+  };
+  walk(val);
+  return out;
+}
+
+function applyTextWireProps(out: MatchNodeWire, props: Record<string, any>, span = false): void {
+  if (props.font !== undefined) out.ff = props.font;
+  if (props.italic) out.it = true;
+  if (props.tracking !== undefined) out.tk = props.tracking;
+  if (!span && props.leading !== undefined) out.ld = props.leading;
+  if (props.casing) out.cs = props.casing === 'uppercase' ? 'upper' : props.casing === 'lowercase' ? 'lower' : props.casing;
+  if (span) {
+    if (props.bg) out.bg = props.bg;
+    if (props.radius !== undefined) out.r = props.radius;
+    if (props.underline) out.ul = true;
+    if (props.strike) out.st = true;
+  }
 }
 
 function renderIntrinsic(
@@ -503,9 +734,107 @@ function renderIntrinsic(
   if (props.tone) base.tone = props.tone;
   if (props.weight !== undefined) base.flex = props.weight;
   if (props.flex !== undefined) base.flex = props.flex;
+  if (props.opacity !== undefined) base.op = props.opacity;
+  if (props.rotate !== undefined) base.rt = props.rotate;
+  if (props.scale !== undefined) base.sc = props.scale;
+  if (props.clip) base.clip = true;
+  if (props.z !== undefined) base.z = props.z;
+  if (props.layer) base.ly = props.layer === 'behind' ? 'b' : props.layer === 'front' ? 'f' : undefined;
+  if (props.aspect !== undefined) base.ar = props.aspect;
+  if (props.maxW !== undefined) base.mw = props.maxW;
+  if (props.backdropBlur !== undefined) base.bb = props.backdropBlur;
 
   const bgStr = (bg: any): string | undefined =>
     bg === undefined || bg === null ? undefined : Array.isArray(bg) ? bg.join(',') : String(bg);
+
+  // P1: Universal modifiers on every node
+  if (props.pad !== undefined && props.pad > 0) base.pad = props.pad;
+  if (props.padX !== undefined) base.px = props.padX;
+  if (props.padY !== undefined) base.py = props.padY;
+  if (props.w !== undefined && props.w !== 'fill') base.w = props.w;
+  if (props.h !== undefined) base.h = props.h;
+  if (props.minW !== undefined) base.nw = props.minW;
+  if (props.minH !== undefined) base.nh = props.minH;
+  if (props.maxH !== undefined) base.mh = props.maxH;
+  if (props.fill !== undefined) base.fill = !!props.fill;
+  if (props.offsetX !== undefined) base.ox = props.offsetX;
+  if (props.offsetY !== undefined) base.oy = props.offsetY;
+  if (props.surface) base.sf = props.surface;
+  const baseBg = bgStr(props.bg);
+  if (baseBg) base.bg = baseBg;
+  if (props.radius !== undefined) base.r = props.radius;
+  if (props.border !== undefined) base.bd = props.border;
+  if (props.borderWidth !== undefined) base.bw = props.borderWidth;
+  if (props.dashed) base.dash = true;
+  if (props.shadow !== undefined) {
+    if (typeof props.shadow === 'string') base.sh = props.shadow;
+    else if (props.shadow && typeof props.shadow === 'object') {
+      base.sh = {
+        ...(props.shadow.y !== undefined ? { y: props.shadow.y } : {}),
+        ...(props.shadow.blur !== undefined ? { b: props.shadow.blur } : {}),
+        ...(props.shadow.color ? { c: props.shadow.color } : {}),
+      };
+    }
+  }
+  if (props.blur !== undefined && tag !== 'image' && tag !== 'img') base.bl = props.blur;
+  if (props.hidden) base.hid = true;
+  if (props.disabled) base.off = true;
+  if (props.a11yLabel) base.al = props.a11yLabel;
+  if (props.a11yHint) base.ah = props.a11yHint;
+  if (props.a11yHeading) base.ahd = true;
+  if (props.a11yHidden) base.ahl = true;
+
+  // P2: Identity & motion
+  if (props.transition) base.tr = props.transition;
+  if (props.anim) base.an = props.anim;
+  if (props.matchId) base.mg = props.matchId;
+
+  // P3: General events, contextMenu, swipeActions
+  if (props.onLongPress || props.onDoubleTap || props.onAppear || props.onDisappear || props.onDragEnd) {
+    const on: Record<string, string> = {};
+    const idPrefix = base.id ? `${base.id}:` : undefined;
+    if (props.onLongPress) on.lp = registerTap(ctx, () => props.onLongPress(), undefined, idPrefix ? `${idPrefix}lp` : undefined)!;
+    if (props.onDoubleTap) on.dt = registerTap(ctx, () => props.onDoubleTap(), undefined, idPrefix ? `${idPrefix}dt` : undefined)!;
+    if (props.onAppear) on.ap = registerTap(ctx, () => props.onAppear(), undefined, idPrefix ? `${idPrefix}ap` : undefined)!;
+    if (props.onDisappear) on.dis = registerTap(ctx, () => props.onDisappear(), undefined, idPrefix ? `${idPrefix}dis` : undefined)!;
+    if (props.onDragEnd) {
+      on.dg = registerTap(
+        ctx,
+        (arg) => {
+          const [dx, dy] = arg.split(',').map(Number);
+          props.onDragEnd(dx || 0, dy || 0);
+        },
+        undefined,
+        idPrefix ? `${idPrefix}dg` : undefined,
+      )!;
+    }
+    base.on = on;
+  }
+  if (props.contextMenu) {
+    const cm: MatchNodeWire[] = [];
+    flattenChildren(props.contextMenu, ctx, cm);
+    if (cm.length) base.cm = cm;
+  }
+  if (props.swipeActions) {
+    const sw: Record<string, MatchNodeWire[]> = {};
+    if (props.swipeActions.leading) {
+      const l: MatchNodeWire[] = [];
+      flattenChildren(props.swipeActions.leading, ctx, l);
+      if (l.length) sw.l = l;
+    }
+    if (props.swipeActions.trailing) {
+      const t: MatchNodeWire[] = [];
+      flattenChildren(props.swipeActions.trailing, ctx, t);
+      if (t.length) sw.t = t;
+    }
+    if (sw.l || sw.t) base.sw = sw;
+  }
+
+  // P8: Layout extras
+  if (props.priority !== undefined) base.pri = props.priority;
+  if (props.fixedSize !== undefined) base.fix = props.fixedSize;
+  if (props.ignoresSafeArea) base.ed = props.ignoresSafeArea;
+  if (props.place) base.pl = props.place;
 
   switch (tag) {
     // ── 1. stack (vertical / z-overlay / card / box / section / divider / dot / spacer) ──
@@ -655,6 +984,9 @@ function renderIntrinsic(
       return {
         ...base,
         t: 'stack',
+        sec: true,
+        hd: renderTextProp(props.title, 'eyebrow'),
+        ...(props.footer !== undefined ? { ft: renderTextProp(props.footer, 'caption') } : {}),
         gap: 8,
         c: open ? [headerRow, ...c] : [headerRow],
       };
@@ -761,6 +1093,7 @@ function renderIntrinsic(
         if (props.size !== undefined) out.sz = props.size;
         if (props.fontWeight !== undefined) out.wt = props.fontWeight;
         if (props.mono) out.mono = true;
+        applyTextWireProps(out, props);
         return out;
       }
       const style: TextStyle = props.style ?? 'body';
@@ -785,6 +1118,14 @@ function renderIntrinsic(
                 ...(sp.size !== undefined ? { sz: sp.size } : {}),
                 ...(sp.fontWeight ? { wt: sp.fontWeight } : {}),
                 ...(sp.mono ? { mono: true } : {}),
+                ...(sp.font !== undefined ? { ff: sp.font } : {}),
+                ...(sp.italic ? { it: true } : {}),
+                ...(sp.tracking !== undefined ? { tk: sp.tracking } : {}),
+                ...(sp.casing ? { cs: sp.casing } : {}),
+                ...(sp.bg ? { bg: sp.bg } : {}),
+                ...(sp.radius !== undefined ? { r: sp.radius } : {}),
+                ...(sp.underline ? { ul: true } : {}),
+                ...(sp.strike ? { st: true } : {}),
               },
         );
       } else if (typeof props.children === 'string' || typeof props.children === 'number') {
@@ -799,6 +1140,8 @@ function renderIntrinsic(
       if (props.size !== undefined) base.sz = props.size;
       if (props.fontWeight !== undefined) base.wt = props.fontWeight;
       if (props.mono) base.mono = true;
+      if (props.numericTransition) base.ct = 'num';
+      applyTextWireProps(base, props);
       return base;
     }
     case 'num': {
@@ -808,6 +1151,7 @@ function renderIntrinsic(
       if (props.color) base.color = props.color;
       if (props.size !== undefined) base.sz = props.size;
       if (props.fontWeight !== undefined) base.wt = props.fontWeight;
+      if (props.numericTransition) base.ct = 'num';
       return base;
     }
 
@@ -934,18 +1278,24 @@ function renderIntrinsic(
       };
     }
 
-    // ── 5. input (text / search / number / multiline / slider) ──
+    // ── 5. input (text / search / number / multiline / slider / picker / date / stepper / color / progress) ──
     case 'input': {
-      const a = registerTap(ctx, props.onCommit ?? props.onTap, props.action, base.id);
+      const handler = props.onChange ?? props.onCommit ?? props.onTap;
+      const a = registerTap(ctx, handler, props.action, base.id);
       if (a) base.a = a;
       if (props.label !== undefined) base.label = renderTextProp(props.label, 'label');
       if (props.placeholder !== undefined) base.ph = renderTextProp(props.placeholder, 'body');
       base.v = props.value ?? '';
       base.kind = props.kind ?? 'text';
-      if (props.off) base.off = true;
+      if (props.off || props.disabled) base.off = true;
+      if (props.live || props.onChange) base.live = true;
+      if (props.focus) base.foc = true;
       if (props.min !== undefined) base.min = props.min;
       if (props.max !== undefined) base.max = props.max;
       if (props.step !== undefined) base.step = props.step;
+      if (props.items) base.items = renderChoiceItems(props.items);
+      if (props.pickStyle) base.ps = props.pickStyle;
+      if (props.submitLabel) base.sl = props.submitLabel;
       const bg = bgStr(props.bg);
       if (bg) base.bg = bg;
       if (props.color) base.color = props.color;
@@ -963,6 +1313,59 @@ function renderIntrinsic(
       if (props.disabled) base.off = true;
       const a = registerTap(ctx, props.onChange ?? props.onTap, props.action, base.id);
       if (a) base.a = a;
+      return base;
+    }
+    case 'picker': {
+      base.t = 'input';
+      base.kind = 'pick';
+      base.v = String(props.value ?? '');
+      if (props.label !== undefined) base.label = renderTextProp(props.label, 'label');
+      if (props.items) base.items = renderChoiceItems(props.items);
+      if (props.style) base.ps = props.style;
+      if (props.disabled) base.off = true;
+      const a = registerTap(ctx, props.onChange, undefined, base.id);
+      if (a) base.a = a;
+      return base;
+    }
+    case 'datepicker': {
+      base.t = 'input';
+      base.kind = props.mode ?? 'date';
+      base.v = String(props.value ?? '');
+      if (props.label !== undefined) base.label = renderTextProp(props.label, 'label');
+      if (props.disabled) base.off = true;
+      const a = registerTap(ctx, props.onChange, undefined, base.id);
+      if (a) base.a = a;
+      return base;
+    }
+    case 'stepper': {
+      base.t = 'input';
+      base.kind = 'stepper';
+      base.v = String(props.value ?? 0);
+      if (props.label !== undefined) base.label = renderTextProp(props.label, 'label');
+      if (props.min !== undefined) base.min = props.min;
+      if (props.max !== undefined) base.max = props.max;
+      if (props.step !== undefined) base.step = props.step;
+      if (props.disabled) base.off = true;
+      const a = registerTap(ctx, props.onChange ? (v) => props.onChange(Number(v)) : undefined, undefined, base.id);
+      if (a) base.a = a;
+      return base;
+    }
+    case 'colorpicker': {
+      base.t = 'input';
+      base.kind = 'color';
+      base.v = String(props.value ?? '#007AFF');
+      if (props.label !== undefined) base.label = renderTextProp(props.label, 'label');
+      if (props.disabled) base.off = true;
+      const a = registerTap(ctx, props.onChange, undefined, base.id);
+      if (a) base.a = a;
+      return base;
+    }
+    case 'progress': {
+      base.t = 'input';
+      base.kind = 'progress';
+      if (props.value !== undefined) base.v = String(props.value);
+      if (props.label !== undefined) base.label = renderTextProp(props.label, 'label');
+      if (props.color) base.color = props.color;
       return base;
     }
 
@@ -995,20 +1398,29 @@ function renderIntrinsic(
       if (props.initials !== undefined) base.ini = props.initials;
       if (props.hue !== undefined) base.hue = props.hue;
       if (props.fit) base.fit = props.fit;
+      if (props.fill || props.w === 'fill') base.fill = true;
       if (props.ratio !== undefined) base.rat = props.ratio;
       if (vector) {
-        const [vw, vh] = vectorFrame(vector, props);
-        base.w = Math.round(vw * 100) / 100;
-        base.h = Math.round(vh * 100) / 100;
-        if (props.size !== undefined) base.sz = props.size;
+        if (base.fill) {
+          if (props.h !== undefined) base.h = props.h;
+          if (props.size !== undefined) base.sz = props.size;
+        } else {
+          const [vw, vh] = vectorFrame(vector, props);
+          base.w = Math.round(vw * 100) / 100;
+          base.h = Math.round(vh * 100) / 100;
+          if (props.size !== undefined) base.sz = props.size;
+        }
       } else {
-        if (props.w !== undefined) base.w = props.w;
+        if (props.w !== undefined && props.w !== 'fill') base.w = props.w;
         if (props.h !== undefined) base.h = props.h;
         if (props.size !== undefined) base.sz = props.size;
       }
       if (props.radius !== undefined) base.r = props.radius;
       if (props.rot !== undefined) base.rot = props.rot;
       if (props.color) base.color = props.color;
+      if (Array.isArray(props.colors) && props.colors.length) base.cls = props.colors;
+      if (props.mode) base.md = props.mode;
+      if (props.effect) base.fx = props.effect;
       if (props.ring) base.ring = true;
       if (props.dot) base.dot = true;
       if (props.blur !== undefined) base.blur = props.blur;
@@ -1023,6 +1435,9 @@ function renderIntrinsic(
       if (props.size !== undefined) base.sz = props.size;
       if (props.symbol) base.sf = props.symbol;
       if (props.color) base.color = props.color;
+      if (Array.isArray(props.colors) && props.colors.length) base.cls = props.colors;
+      if (props.mode) base.md = props.mode;
+      if (props.effect) base.fx = props.effect;
       if (props.rot !== undefined) base.rot = props.rot;
       if (props.weight) base.wt = props.weight;
       return base;
@@ -1042,13 +1457,30 @@ function renderIntrinsic(
       return base;
     }
 
-    // ── 8. list (vertical list, horizontal scroll, adaptive grid) ──
+    // ── 8. list (vertical list, horizontal scroll, adaptive grid, nested scroll) ──
     case 'list': {
       const c: MatchNodeWire[] = [];
       flattenChildren(props.children, ctx, c);
       if (props.dir && props.dir !== 'v') base.dir = props.dir;
       if (props.cols) base.cols = props.cols;
+      if (props.minItemW !== undefined) base.miw = props.minItemW;
       if (props.gap !== undefined) base.gap = props.gap;
+      if (props.style) base.s = props.style;
+      if (props.sticky) base.st = true;
+      if (props.onDelete) {
+        base.da = registerTap(ctx, (arg) => props.onDelete(Number(arg)), undefined, base.id ? `${base.id}:del` : undefined);
+      }
+      if (props.onMove) {
+        base.ma = registerTap(
+          ctx,
+          (arg) => {
+            const [f, t] = arg.split(',').map(Number);
+            props.onMove(f || 0, t || 0);
+          },
+          undefined,
+          base.id ? `${base.id}:mov` : undefined,
+        );
+      }
       base.c = c;
       return base;
     }
@@ -1058,6 +1490,13 @@ function renderIntrinsic(
       const c: MatchNodeWire[] = [];
       flattenChildren(props.children, ctx, c);
       if (props.gap !== undefined) base.gap = props.gap;
+      if (props.snap) base.snap = props.snap === 'start' ? 's' : 'c';
+      if (props.peek !== undefined) base.pk = props.peek;
+      if (props.itemSize === 'page') base.iw = 'p';
+      if (props.index !== undefined) base.ix = props.index;
+      if (props.effect === 'carousel') base.fx = 'c';
+      const ia = registerTap(ctx, props.onIndex ? (arg) => props.onIndex(Number(arg)) : undefined, undefined, base.id);
+      if (ia) base.ia = ia;
       base.c = c;
       return base;
     }
@@ -1065,17 +1504,30 @@ function renderIntrinsic(
       base.t = 'list';
       const c: MatchNodeWire[] = [];
       flattenChildren(props.children, ctx, c);
-      base.cols = props.cols ?? [2, 1];
+      if (props.minItemW !== undefined) base.miw = props.minItemW;
+      else base.cols = props.cols ?? [2, 1];
       if (props.gap !== undefined) base.gap = props.gap;
       base.c = c;
       return base;
     }
+    case 'scroll': {
+      base.t = 'list';
+      base.dir = 'sv';
+      const c: MatchNodeWire[] = [];
+      flattenChildren(props.children, ctx, c);
+      if (props.gap !== undefined) base.gap = props.gap;
+      if (props.anchor) base.anc = props.anchor;
+      if (props.scrollTo) base.sct = props.scrollTo;
+      base.c = c;
+      return base;
+    }
 
-    // ── 9. chart (bar, ring, line, area) ──
+    // ── 9. chart (bar, ring, line, area, bars, pie, donut) ──
     case 'chart': {
       base.kind = props.kind ?? 'line';
       if (props.value !== undefined) base.v = props.value;
       if (props.points) base.pts = props.points;
+      if (Array.isArray(props.series) && props.series.length) base.ser = props.series;
       if (props.xLabels) base.xl = props.xLabels;
       if (props.yLabels) base.yl = props.yLabels;
       if (props.h !== undefined) base.h = props.h;
@@ -1085,6 +1537,12 @@ function renderIntrinsic(
       if (props.bg) base.bg = bgStr(props.bg);
       if (props.grid !== undefined) base.grid = props.grid;
       if (props.dot) base.dot = true;
+      if (props.domain !== undefined) base.dom = props.domain === 'padded' ? 'p' : props.domain;
+      if (props.axis === 'none') base.ax = 'none';
+      if (props.area) base.area = true;
+      if (props.onSelect) {
+        base.sa = registerTap(ctx, (arg) => props.onSelect(Number(arg)), undefined, base.id ? `${base.id}:sel` : undefined);
+      }
       if (props.children !== undefined) {
         const c: MatchNodeWire[] = [];
         flattenChildren(props.children, ctx, c);
@@ -1220,6 +1678,36 @@ function withPackedTemplates(screen: MatchScreenWire, locale: string): string {
   });
 }
 
+function cleanupScope(ctx: RenderContext, scope: HookScope): void {
+  for (const slot of scope.states) {
+    if (!slot || typeof slot !== 'object') continue;
+    if ((slot as TimerSlot).hook === 'timer') ctx.timers.delete(slot as TimerSlot);
+    if ((slot as EventSlot).hook === 'event') ctx.events.get((slot as EventSlot).name)?.delete(slot as EventSlot);
+    if ((slot as EffectSlot).hook === 'effect') {
+      const cleanup = (slot as EffectSlot).cleanup;
+      if (typeof cleanup === 'function') {
+        try { cleanup(); } catch { /* effect cleanup errors are host-visible only */ }
+      }
+      (slot as EffectSlot).cleanup = undefined;
+    }
+  }
+}
+
+function runEffectQueue(ctx: RenderContext): void {
+  const queue = ctx.effectQueue.splice(0);
+  activeCtx = ctx;
+  try {
+    for (const slot of queue) {
+      if (typeof slot.cleanup === 'function') slot.cleanup();
+      slot.cleanup = slot.fn() || undefined;
+      slot.ran = true;
+      slot.shouldRun = false;
+    }
+  } finally {
+    activeCtx = null;
+  }
+}
+
 export function createMatchBundle<Facts = Record<string, any>, Config = Record<string, any>>(
   def: MatchScreenDefinition<Facts, Config>,
 ) {
@@ -1243,6 +1731,25 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
         vectors: new Map(),
         commands: [],
         dirty: true,
+        now: 0,
+        timers: new Set(),
+        events: new Map(),
+        effectQueue: [],
+        viewport: { w: 390, h: 844, top: 59, bottom: 34 },
+        env: {
+          w: 390,
+          h: 844,
+          top: 59,
+          bottom: 34,
+          scheme: 'dark',
+          dynamicType: 'large',
+          reduceMotion: false,
+          sizeClass: 'compact',
+          locale: 'en',
+          rtl: false,
+        },
+        pendingRequests: new Map(),
+        nextReqId: 0,
       };
       let lastPart = '';
       let cachedScreenJson: string | null = null;
@@ -1276,6 +1783,23 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
           let bg: string | undefined;
           let footFloat: boolean | undefined;
           let animate: boolean | undefined;
+          let bleed: boolean | undefined;
+          let scheme: 'light' | 'dark' | 'system' | undefined;
+          let tint: string | undefined;
+          let back: MatchNodeWire | undefined;
+          let fit: boolean | undefined;
+          const head: MatchNodeWire[] = [];
+          let scrollStep: number | undefined;
+          let scrollAction: string | undefined;
+          let title: MatchTextWire | undefined;
+          let titleMode: 'large' | 'inline' | undefined;
+          let toolbar: MatchToolbarWire | undefined;
+          let search: MatchSearchWire | undefined;
+          let refreshAction: string | undefined;
+          let pages: MatchPageWire[] | undefined;
+          let tabs: MatchTabItemWire[] | undefined;
+          let tab: string | undefined;
+          let tabAction: string | undefined;
 
           if (out && typeof out === 'object' && out.type === '__screen__') {
             if (out.props.lead) {
@@ -1286,11 +1810,50 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
             if (out.props.peek) flattenChildren(out.props.peek, ctx, peek);
             if (out.props.children) flattenChildren(out.props.children, ctx, body);
             if (out.props.foot) flattenChildren(out.props.foot, ctx, foot);
+            if (out.props.head) flattenChildren(out.props.head, ctx, head);
+            if (out.props.scrollStep !== undefined) scrollStep = out.props.scrollStep;
+            if (out.props.onScrollY) scrollAction = registerTap(ctx, (arg) => out.props.onScrollY(Number(arg)), '__scrollY');
             if (out.props.dialog) dialog = renderDialog(out.props.dialog, ctx);
             if (out.props.sheet) sheet = renderSheet(out.props.sheet, ctx);
             if (out.props.bg) bg = out.props.bg;
             if (out.props.footFloat) footFloat = true;
             if (out.props.animate) animate = true;
+            if (out.props.bleed) bleed = true;
+            if (out.props.scheme) scheme = out.props.scheme;
+            if (out.props.tint) tint = out.props.tint;
+            if (out.props.fit) fit = true;
+            if (out.props.back) {
+              const b: MatchNodeWire[] = [];
+              flattenChildren(out.props.back, ctx, b);
+              back = b[0];
+            }
+            if (out.props.title !== undefined) title = renderTextProp(out.props.title, 'title');
+            if (out.props.titleMode) titleMode = out.props.titleMode;
+            if (out.props.toolbar) toolbar = renderToolbar(out.props.toolbar, ctx);
+            if (out.props.search && typeof out.props.search === 'object') {
+              const s = out.props.search;
+              const a = registerTap(ctx, s.onChange, '__search') ?? '__search';
+              search = {
+                v: String(s.value ?? ''),
+                ...(s.prompt !== undefined ? { ph: renderTextProp(s.prompt, 'body') } : {}),
+                a,
+              };
+            }
+            if (out.props.onRefresh) refreshAction = registerTap(ctx, () => out.props.onRefresh(), '__refresh');
+            if (out.props.pages) {
+              const pg = renderPages(out.props.pages, ctx);
+              if (pg.length) pages = pg;
+            }
+            if (Array.isArray(out.props.tabs) && out.props.tabs.length) {
+              tabs = out.props.tabs.map((tb: any) => ({
+                x: String(tb.x),
+                label: renderTextProp(tb.label, 'caption')!,
+                i: String(tb.icon),
+                ...(tb.badge !== undefined && tb.badge !== null && tb.badge !== '' ? { badge: String(tb.badge) } : {}),
+              }));
+              if (out.props.tab !== undefined) tab = String(out.props.tab);
+              if (out.props.onTab) tabAction = registerTap(ctx, (arg) => out.props.onTab(arg), '__tab');
+            }
           } else if (out) {
             flattenChildren(out, ctx, body);
           }
@@ -1308,8 +1871,28 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
           if (bg) screen.bg = bg;
           if (footFloat) screen.footFloat = true;
           if (animate) screen.anim = true;
+          if (bleed) screen.bleed = true;
+          if (scheme) screen.scheme = scheme;
+          if (tint) screen.tint = tint;
+          if (back) screen.back = back;
+          if (fit) screen.fit = true;
+          if (head.length) screen.head = head;
+          if (scrollAction) screen.sy = scrollAction;
+          if (scrollStep !== undefined) screen.ss = scrollStep;
+          if (title) screen.tt = title;
+          if (titleMode) screen.tm = titleMode;
+          if (toolbar) screen.tb = toolbar;
+          if (search) screen.sr = search;
+          if (refreshAction) screen.rf = refreshAction;
+          if (pages) screen.pg = pages;
+          if (tabs) screen.tabs = tabs;
+          if (tab !== undefined) screen.tab = tab;
+          if (tabAction) screen.ta = tabAction;
           for (const [path, scope] of ctx.scopes) {
-            if (!scope.visited) ctx.scopes.delete(path);
+            if (!scope.visited) {
+              cleanupScope(ctx, scope);
+              ctx.scopes.delete(path);
+            }
           }
           return screen;
         } finally {
@@ -1320,12 +1903,18 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
       function ensureRendered(part: string): string {
         if (ctx.dirty || cachedScreenJson === null || part !== lastPart) {
           lastPart = part;
-          cachedScreenJson = withPackedTemplates(renderToScreen(part), locale);
+          let screen = renderToScreen(part);
+          runEffectQueue(ctx);
+          for (let pass = 0; ctx.dirty && pass < 3; pass++) {
+            screen = renderToScreen(part);
+            runEffectQueue(ctx);
+          }
+          cachedScreenJson = withPackedTemplates(screen, locale);
         }
         return cachedScreenJson;
       }
 
-      const api: MatchSessionAPI = {
+      const api: Omit<MatchSessionAPI, 'event' | 'restore'> & Partial<MatchSessionAPI> = {
         setConfig(key: string, json: string): boolean {
           // Every bundle takes the app language; hosts send it right after creating the session.
           if (key === 'locale') {
@@ -1340,6 +1929,35 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
             ctx.dirty = true;
             cachedScreenJson = null;
             return true;
+          }
+          if (key === 'viewport' || key === 'env') {
+            try {
+              const v = JSON.parse(json);
+              if (!v || typeof v !== 'object') return false;
+              const w = v.w !== undefined ? Number(v.w) || 390 : ctx.viewport.w;
+              const h = v.h !== undefined ? Number(v.h) || 844 : ctx.viewport.h;
+              const top = v.top !== undefined ? Number(v.top) || 0 : ctx.viewport.top;
+              const bottom = v.bottom !== undefined ? Number(v.bottom) || 0 : ctx.viewport.bottom;
+              ctx.viewport = { w, h, top, bottom };
+              ctx.env = {
+                ...ctx.env,
+                w,
+                h,
+                top,
+                bottom,
+                ...(v.scheme === 'light' || v.scheme === 'dark' ? { scheme: v.scheme } : {}),
+                ...(typeof v.dynamicType === 'string' ? { dynamicType: v.dynamicType } : {}),
+                ...(typeof v.reduceMotion === 'boolean' ? { reduceMotion: v.reduceMotion } : {}),
+                ...(v.sizeClass === 'compact' || v.sizeClass === 'regular' ? { sizeClass: v.sizeClass } : {}),
+                ...(typeof v.locale === 'string' ? { locale: v.locale } : {}),
+                ...(typeof v.rtl === 'boolean' ? { rtl: v.rtl } : {}),
+              };
+              ctx.dirty = true;
+              cachedScreenJson = null;
+              return true;
+            } catch {
+              return false;
+            }
           }
           if (!def.parseConfig) return false;
           const next = def.parseConfig(key, json, config);
@@ -1387,6 +2005,50 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
             activeCtx = null;
           }
         },
+        advance(ms: number): boolean {
+          const delta = Math.max(0, Number(ms) || 0);
+          const target = ctx.now + delta;
+          let fired = 0;
+          let changed = false;
+          ensureRendered(lastPart);
+          for (;;) {
+            let due: TimerSlot | undefined;
+            for (const timer of ctx.timers) {
+              if (timer.armed && timer.next <= target && (!due || timer.next < due.next)) due = timer;
+            }
+            if (!due || fired >= 10000) break;
+            const timer = due;
+            ctx.now = timer.next;
+            if (timer.timeout) {
+              timer.armed = false;
+              timer.fired = true;
+              timer.next = Infinity;
+            } else {
+              timer.next = ctx.now + Number(timer.ms || 0);
+            }
+            fired++;
+            activeCtx = ctx;
+            try {
+              timer.fn();
+            } finally {
+              activeCtx = null;
+            }
+            changed = true;
+            if (ctx.dirty) {
+              cachedScreenJson = null;
+              ensureRendered(lastPart);
+            }
+          }
+          ctx.now = target;
+          if (fired >= 10000) changed = true;
+          return changed;
+        },
+        nextTimerMs(): number {
+          ensureRendered(lastPart);
+          let best = Infinity;
+          for (const timer of ctx.timers) if (timer.armed && timer.next < best) best = timer.next;
+          return best === Infinity ? -1 : Math.max(0, best - ctx.now);
+        },
         screenJson(part = ''): string {
           return ensureRendered(part);
         },
@@ -1404,39 +2066,69 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
         },
       };
 
-      if (def.onEvent) {
-        api.event = (json: string): boolean => {
+      api.event = (json: string): boolean => {
+        try {
+          const parsed = JSON.parse(json);
+          const name = parsed && typeof parsed === 'object' ? (parsed.type ?? parsed.e ?? parsed.name) : undefined;
+          let handled = false;
+          ensureRendered(lastPart);
+          activeCtx = ctx;
           try {
-            const parsed = JSON.parse(json);
-            activeCtx = ctx;
-            try {
-              const ok = def.onEvent!(parsed, { facts, config, emit: emitCommand, states: getScope(ctx, '').states });
-              if (ok) {
-                ctx.dirty = true;
-                cachedScreenJson = null;
+            if (name === '@reply' && parsed && typeof parsed.id === 'string') {
+              const pending = ctx.pendingRequests.get(parsed.id);
+              if (pending) {
+                ctx.pendingRequests.delete(parsed.id);
+                if (parsed.ok !== false) pending.resolve(parsed.data);
+                else pending.reject(new Error(String(parsed.error ?? 'Request failed')));
+                handled = true;
               }
-              return ok;
-            } finally {
-              activeCtx = null;
             }
-          } catch {
-            return false;
+            if (typeof name === 'string') {
+              for (const slot of Array.from(ctx.events.get(name) ?? [])) {
+                slot.fn(parsed);
+                handled = true;
+              }
+            }
+            if (def.onEvent && def.onEvent(parsed, { facts, config, emit: emitCommand, states: getScope(ctx, '').states })) handled = true;
+            if (handled) {
+              ctx.dirty = true;
+              cachedScreenJson = null;
+            }
+            return handled;
+          } finally {
+            activeCtx = null;
           }
-        };
-      }
+        } catch {
+          return false;
+        }
+      };
 
-      if (def.restoreState) {
-        api.restore = (stateJson: string): boolean => {
-          const ok = def.restoreState!(stateJson, getScope(ctx, '').states);
+      api.restore = (stateJson: string): boolean => {
+        if (def.restoreState) {
+          const ok = def.restoreState(stateJson, getScope(ctx, '').states);
           if (ok) {
             ctx.dirty = true;
             cachedScreenJson = null;
           }
           return ok;
-        };
-      }
+        }
+        try {
+          const parsed = JSON.parse(stateJson);
+          if (!parsed || typeof parsed !== 'object' || !parsed.scopes) return false;
+          for (const [path, states] of Object.entries(parsed.scopes)) {
+            if (!Array.isArray(states)) continue;
+            const scope = getScope(ctx, path);
+            scope.states = states.slice();
+          }
+          ctx.dirty = true;
+          cachedScreenJson = null;
+          return true;
+        } catch {
+          return false;
+        }
+      };
 
-      return api;
+      return api as MatchSessionAPI;
     },
   };
 }

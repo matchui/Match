@@ -231,6 +231,7 @@ const matchJsxResolvePlugin = {
       if (sub === '/jsx-runtime') return { path: path.join(RUNTIME_DIR, 'jsx-runtime.ts') };
       if (sub === '/jsx-dev-runtime') return { path: path.join(RUNTIME_DIR, 'jsx-runtime.ts') };
       if (sub === '/components') return { path: path.join(RUNTIME_DIR, 'components.ts') };
+      if (sub === '/kit') return { path: path.join(RUNTIME_DIR, '..', 'kit', 'index.tsx') };
       if (sub === '/format') return { path: path.join(RUNTIME_DIR, 'format.ts') };
       if (sub === '/types') return { path: path.join(RUNTIME_DIR, 'types.ts') };
       if (sub === '/decode') return { path: path.join(RUNTIME_DIR, 'decode.ts') };

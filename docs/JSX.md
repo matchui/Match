@@ -95,3 +95,67 @@ Text on the wire stays a catalog key, and native `tr()` resolves it from the str
 To use new wording in a bundle: add the key to `Shared/i18n/catalog.json` with its translations and build; it is packed automatically until a release compiles it in. Run `node match-jsx/build.mjs --rebaseline` only when the oldest app that can load bundles changes (it records the keys that app compiles in).
 
 Limits: a key passed as an *argument* of another text (`{k: …}` in `args`) is not packed; a key built at runtime from pieces is neither linted nor packed. Apps older than the one that reads `d` show a packed key raw, as they did before.
+
+---
+
+## 5. Engine Tranche 1: Type, Time, Layers, Charts, Commands
+
+All fields are optional wire additions; older screens render unchanged when they do not use them.
+
+| Surface | API |
+|---|---|
+| `Text`, span | `font="sans\|serif\|rounded\|mono\|<family>"`, `italic`, `tracking` (pt), `casing="upper\|lower"`; `leading` (line-height multiplier) on `Text`; spans add `bg`, `radius`, `underline`, `strike`. Custom font files are copied from the app's fonts directory; use the font file basename / family name in `font`. |
+| Time | `useEffect(fn, deps?)`, `useInterval(ms \| null, fn)`, `useTimeout(ms \| null, fn)`, `useNow()`, `useEvent(name, fn)`, `useViewport()`. Hosts drive the deterministic session clock with `advance(ms)` / `nextTimerMs()`; events enter through `session.event(json)`. |
+| Layout | `opacity`, `rotate` (degrees), `scale`, `clip`, `z` on stack/card/box/row/text/image nodes. `layer="behind" \| "front"` removes a child from normal layout and draws it in the parent's bounds behind/in front of its siblings. |
+| Image | `fill` (or `w="fill"`) takes the proposed width and derives height from `ratio`, `h`, or intrinsic aspect. |
+| Screen | `bleed` drops the host body horizontal padding; `scheme="light" \| "dark"`; `back` is a fixed full-bleed node behind all content; `fit` disables scrolling and fills the viewport so flex children can expand. `Sheet bleed` drops sheet padding. |
+| Chart | `domain={[lo, hi]}` clamps an explicit y-domain; `domain="padded"` pads the data range by 10%; `axis="none"` hides grid/rules/labels; `area` adds a gradient fill. `Sparkline` is the compact axisless line-chart helper. |
+| Commands | `copyText(text)`, `haptic(style)`, `openLink(url)`, `share({ text?, url? })` emit host commands. |
+
+```tsx
+function LiveCard() {
+  const [ticks, setTicks] = useState(0);
+  useInterval(1000, () => setTicks((n) => n + 1));
+  useEvent('market.tick', (p) => copyText(String(p.price)));
+  return (
+    <Screen scheme="light" bleed back={<Box bg="#F8E8D4,#D7ECE7" fill />}>
+      <Card clip radius={20}>
+        <Image layer="behind" url={poster} fill fit="cover" />
+        <Text font="serif" italic leading={1.15} spans={[{ v: 'highlight', bg: '#F7E463' }]} />
+        <Sparkline points={prices} domain="padded" area />
+      </Card>
+    </Screen>
+  );
+}
+```
+
+---
+
+## 6. Engine Tranche 2: Sizing, Materials, Scroll Chrome
+
+Core stays limited to behavior that needs wire/rendering support. All fields are optional.
+
+| Surface | API |
+|---|---|
+| layout nodes, `Image` | `aspect={width / height}` derives the missing dimension; with neither `w` nor `h`, the node fills the proposed width and derives height. Empty background-only stacks with `aspect` are real nodes, not spacers. |
+| stack/row/box/card/text/button | `maxW={n}` shrink-wraps content up to `n` pt without expanding short content. Combined with `maxLines={1}`, long text truncates. |
+| surfaces | `surface="glass-dark"` is the dark translucent glass treatment on supported containers and buttons. |
+| stack/row/box/card | `backdropBlur={pt}` blurs content behind the node; a translucent `bg` remains visible over the material. |
+| `Screen` | `head={<… />}` pins top chrome while scrolling content passes underneath; `onScrollY={(y) => …}` receives quantized scroll positions and `scrollStep` sets the bucket size (default 16). |
+| `HScroll` | `snap="start" | "center"`, `peek={pt}`, `itemSize="page"`, `index`, and `onIndex` implement snapping carousels. |
+
+## 7. `match-jsx/kit`
+
+The kit is pure JSX composition over primitives and hooks. Use core when behavior needs a wire field or renderer support; use kit for recurring product chrome and controls.
+
+- `TabBar` — stacked, pill, or icon-only tab bars, with optional trailing round action.
+- `Segmented` — equal-width text capsule segments.
+- `Heatmap` — square contribution cells from numeric values; pass integer levels with `max={levels - 1}` for pre-bucketed data.
+- `Carousel` — page-sized snapping `HScroll` with peeking neighbors.
+- `Sparkline` — compact axisless line chart (moved here from core).
+- `Toast` — timed centered pill; render conditionally and keyed (often in `Screen foot` or a front layer) so each show remounts.
+- `Stepper` — clamped − value + control.
+- `IconButton` — circular icon button.
+- `SectionHead` — section title with optional trailing action.
+
+Every kit component exposes color overrides and defaults to `kitColors` (`ink`, `muted`, `surface`, `active`, `border`, `accent`).

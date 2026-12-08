@@ -8,31 +8,108 @@ import { jsx, keyText, lit, type Child, type VNode } from './index';
 import type { CatalogArgs, Key } from 'match-jsx/catalog';
 import type {
   Align,
+  AnimCurve,
   AvatarSize,
   BoxAlign,
   ButtonStyle,
   ChartKind,
+  ChartSeriesSpec,
   ChoiceItemSpec,
   ImageFit,
   InputKind,
   Justify,
+  ListStyle,
   MenuStyle,
   MatchNumWire,
   MatchTextWire,
   MatchVector,
+  PickerStyle,
   RowFit,
+  SafeAreaEdges,
+  ShadowSpec,
+  SheetDetent,
   StatStyle,
+  SubmitLabel,
   Surface,
+  SymbolEffectKind,
+  SymbolRenderMode,
   TabsStyle,
   TextArgWire,
   TextStyle,
   TextWeight,
   Tone,
+  TransitionKind,
   VAlign,
 } from './types';
 
 type Primitive<P> = (props: P) => VNode;
 type TextProp = Key | MatchTextWire;
+
+type VisualProps = {
+  // Visual & transform
+  opacity?: number;
+  rotate?: number;
+  scale?: number;
+  clip?: boolean;
+  z?: number;
+  layer?: 'behind' | 'front';
+  aspect?: number;
+  // Universal frame & spacing (P1)
+  pad?: number;
+  padX?: number;
+  padY?: number;
+  w?: number;
+  h?: number;
+  minW?: number;
+  minH?: number;
+  maxW?: number;
+  maxH?: number;
+  fill?: boolean;
+  offsetX?: number;
+  offsetY?: number;
+  // Universal surface & fill (P1)
+  surface?: Surface;
+  bg?: string | string[];
+  radius?: number;
+  border?: string;
+  borderWidth?: number;
+  dashed?: boolean;
+  shadow?: ShadowSpec;
+  blur?: number;
+  backdropBlur?: number;
+  hidden?: boolean;
+  disabled?: boolean;
+  // Accessibility (P1)
+  a11yLabel?: string;
+  a11yHint?: string;
+  a11yHeading?: boolean;
+  a11yHidden?: boolean;
+  // Identity & motion (P2)
+  transition?: TransitionKind;
+  anim?: AnimCurve;
+  matchId?: string;
+  // General events & menus (P3)
+  onLongPress?: () => void;
+  onDoubleTap?: () => void;
+  onAppear?: () => void;
+  onDisappear?: () => void;
+  onDragEnd?: (dx: number, dy: number) => void;
+  contextMenu?: Child;
+  swipeActions?: { leading?: Child; trailing?: Child };
+  // Layout extras (P8)
+  priority?: number;
+  fixedSize?: boolean | 'h' | 'v';
+  ignoresSafeArea?: SafeAreaEdges;
+  place?: BoxAlign;
+};
+
+type TypeProps = {
+  font?: 'sans' | 'serif' | 'rounded' | 'mono' | string;
+  italic?: boolean;
+  tracking?: number;
+  leading?: number;
+  casing?: 'upper' | 'lower';
+};
 
 export const Screen = '__screen__' as unknown as Primitive<{
   lead?: Child;
@@ -43,6 +120,36 @@ export const Screen = '__screen__' as unknown as Primitive<{
   bg?: string;
   footFloat?: boolean;
   animate?: boolean;
+  bleed?: boolean;
+  scheme?: 'light' | 'dark' | 'system';
+  tint?: string;
+  back?: Child;
+  fit?: boolean;
+  head?: Child;
+  onScrollY?: (y: number) => void;
+  scrollStep?: number;
+  // P4: native screen chrome
+  title?: TextProp;
+  titleMode?: 'large' | 'inline';
+  toolbar?: { lead?: Child; trail?: Child; bottom?: Child };
+  search?: { value: string; prompt?: TextProp; onChange: (value: string) => void };
+  onRefresh?: () => void;
+  pages?: Child;
+  tabs?: ReadonlyArray<{ x: string; label: TextProp; icon: string; badge?: string | number }>;
+  tab?: string;
+  onTab?: (x: string) => void;
+  children?: Child;
+}>;
+
+export const Page = '__page__' as unknown as Primitive<{
+  id: string;
+  title?: TextProp;
+  titleMode?: 'large' | 'inline';
+  toolbar?: { lead?: Child; trail?: Child; bottom?: Child };
+  bg?: string;
+  bleed?: boolean;
+  onBack?: () => void;
+  foot?: Child;
   children?: Child;
 }>;
 
@@ -50,6 +157,7 @@ export const Dialog = '__dialog__' as unknown as Primitive<{
   id: string;
   title: TextProp;
   body?: TextProp;
+  style?: 'alert' | 'sheet';
   dismiss?: string;
   onDismiss?: () => void;
   actions?: Child;
@@ -88,13 +196,16 @@ export const Sheet = '__sheet__' as unknown as Primitive<{
   id: string;
   title?: TextProp;
   bg?: string;
+  bleed?: boolean;
+  detents?: SheetDetent[];
+  cover?: boolean;
   foot?: Child;
   dismiss?: string;
   onDismiss?: () => void;
   children?: Child;
 }>;
 
-export const Stack = 'stack' as unknown as Primitive<{
+export const Stack = 'stack' as unknown as Primitive<VisualProps & {
   id?: string;
   dir?: 'v' | 'z';
   gap?: number;
@@ -120,10 +231,12 @@ export const Stack = 'stack' as unknown as Primitive<{
   weight?: number;
   flex?: number;
   onTap?: (arg: string) => void;
+  maxW?: number;
+  backdropBlur?: number;
   children?: Child;
 }>;
 
-export const Col = 'col' as unknown as Primitive<{
+export const Col = 'col' as unknown as Primitive<VisualProps & {
   id?: string;
   gap?: number;
   pad?: number;
@@ -133,10 +246,12 @@ export const Col = 'col' as unknown as Primitive<{
   padY?: number;
   align?: Align;
   weight?: number;
+  maxW?: number;
+  backdropBlur?: number;
   children?: Child;
 }>;
 
-export const Row = 'row' as unknown as Primitive<{
+export const Row = 'row' as unknown as Primitive<VisualProps & {
   id?: string;
   /** Spacing in dp/pt; negative values overlap children (e.g. `-8` for avatar stacks). */
   gap?: number;
@@ -164,34 +279,58 @@ export const Row = 'row' as unknown as Primitive<{
   weight?: number;
   flex?: number;
   onTap?: (arg: string) => void;
+  maxW?: number;
+  backdropBlur?: number;
   children?: Child;
 }>;
 
-export const Grid = 'grid' as unknown as Primitive<{
+export const Grid = 'grid' as unknown as Primitive<VisualProps & {
   id?: string;
   cols?: number[];
+  minItemW?: number;
   gap?: number;
   weight?: number;
   children?: Child;
 }>;
 
-export const List = 'list' as unknown as Primitive<{
+export const List = 'list' as unknown as Primitive<VisualProps & {
   id?: string;
   dir?: 'v' | 'h';
   cols?: number[];
+  minItemW?: number;
   gap?: number;
+  style?: ListStyle;
+  sticky?: boolean;
+  onDelete?: (index: number) => void;
+  onMove?: (from: number, to: number) => void;
   weight?: number;
   children?: Child;
 }>;
 
-export const HScroll = 'hscroll' as unknown as Primitive<{
+export const HScroll = 'hscroll' as unknown as Primitive<VisualProps & {
   id?: string;
   gap?: number;
   weight?: number;
+  snap?: 'start' | 'center';
+  peek?: number;
+  itemSize?: 'page';
+  index?: number;
+  onIndex?: (i: number) => void;
+  effect?: 'carousel';
   children?: Child;
 }>;
 
-export const Card = 'card' as unknown as Primitive<{
+export const Scroll = 'scroll' as unknown as Primitive<VisualProps & {
+  id?: string;
+  gap?: number;
+  anchor?: 'top' | 'bottom';
+  scrollTo?: string;
+  weight?: number;
+  flex?: number;
+  children?: Child;
+}>;
+
+export const Card = 'card' as unknown as Primitive<VisualProps & {
   id?: string;
   tone?: Tone;
   /** Native surface treatment (`"glass"`, `"glass-tint"`, `"elevated"`, `"inset"`). */
@@ -221,10 +360,12 @@ export const Card = 'card' as unknown as Primitive<{
   arg?: string;
   weight?: number;
   onTap?: (arg: string) => void;
+  maxW?: number;
+  backdropBlur?: number;
   children?: Child;
 }>;
 
-export const Box = 'box' as unknown as Primitive<{
+export const Box = 'box' as unknown as Primitive<VisualProps & {
   id?: string;
   align?: BoxAlign;
   /** Native surface treatment (`"glass"`, `"glass-tint"`, `"inset"`). */
@@ -248,10 +389,12 @@ export const Box = 'box' as unknown as Primitive<{
   arg?: string;
   weight?: number;
   onTap?: (arg: string) => void;
+  maxW?: number;
+  backdropBlur?: number;
   children?: Child;
 }>;
 
-export const Image = 'image' as unknown as Primitive<{
+export const Image = 'image' as unknown as Primitive<Omit<VisualProps, 'w'> & {
   id?: string;
   src?: string;
   url?: string;
@@ -262,12 +405,16 @@ export const Image = 'image' as unknown as Primitive<{
   hue?: number;
   fit?: ImageFit;
   ratio?: number;
-  w?: number;
+  fill?: boolean;
+  w?: number | 'fill';
   h?: number;
   size?: number;
   radius?: number;
   rot?: number;
   color?: string;
+  colors?: string[];
+  mode?: SymbolRenderMode;
+  effect?: SymbolEffectKind;
   tone?: Tone;
   ring?: boolean;
   dot?: boolean;
@@ -278,11 +425,12 @@ export const Image = 'image' as unknown as Primitive<{
   onTap?: (arg: string) => void;
 }>;
 
-export const Chart = 'chart' as unknown as Primitive<{
+export const Chart = 'chart' as unknown as Primitive<VisualProps & {
   id?: string;
   kind?: ChartKind;
   value?: number;
   points?: number[];
+  series?: ChartSeriesSpec[];
   xLabels?: string[];
   yLabels?: string[];
   h?: number;
@@ -293,13 +441,18 @@ export const Chart = 'chart' as unknown as Primitive<{
   bg?: string;
   grid?: number;
   dot?: boolean;
+  domain?: [number, number] | 'padded';
+  axis?: 'none';
+  area?: boolean;
+  onSelect?: (index: number) => void;
   children?: Child;
 }>;
 
-export const Section = 'section' as unknown as Primitive<{
+export const Section = 'section' as unknown as Primitive<VisualProps & {
   id?: string;
   title: TextProp;
   detail?: TextProp;
+  footer?: TextProp;
   open?: boolean;
   action?: string;
   arg?: string;
@@ -308,7 +461,7 @@ export const Section = 'section' as unknown as Primitive<{
   children?: Child;
 }>;
 
-export interface TextSpan {
+export interface TextSpan extends TypeProps {
   k?: Key;
   v?: string | number;
   n?: MatchNumWire;
@@ -318,9 +471,13 @@ export interface TextSpan {
   size?: number;
   fontWeight?: TextWeight;
   mono?: boolean;
+  bg?: string;
+  radius?: number;
+  underline?: boolean;
+  strike?: boolean;
 }
 
-export const Text = 'text' as unknown as <K extends Key>(props: {
+export const Text = 'text' as unknown as <K extends Key>(props: VisualProps & TypeProps & {
   id?: string;
   k?: K;
   v?: string;
@@ -332,16 +489,18 @@ export const Text = 'text' as unknown as <K extends Key>(props: {
   tone?: Tone;
   color?: string;
   align?: Align;
+  maxW?: number;
   maxLines?: number;
   size?: number;
   fontWeight?: TextWeight;
   mono?: boolean;
+  numericTransition?: boolean;
   weight?: number;
   flex?: number;
   children?: string | number;
 }) => VNode;
 
-export const Num = 'num' as unknown as Primitive<{
+export const Num = 'num' as unknown as Primitive<VisualProps & {
   id?: string;
   n: MatchNumWire;
   style?: TextStyle;
@@ -349,16 +508,20 @@ export const Num = 'num' as unknown as Primitive<{
   color?: string;
   size?: number;
   fontWeight?: TextWeight;
+  numericTransition?: boolean;
   weight?: number;
 }>;
 
-export const Icon = 'icon' as unknown as Primitive<{
+export const Icon = 'icon' as unknown as Primitive<VisualProps & {
   id?: string;
   icon: string;
   size?: number;
   symbol?: string;
   tone?: Tone;
   color?: string;
+  colors?: string[];
+  mode?: SymbolRenderMode;
+  effect?: SymbolEffectKind;
   rot?: number;
   weight?: TextWeight;
 }>;
@@ -392,7 +555,7 @@ export const Stat = 'stat' as unknown as Primitive<{
   onTap?: (arg: string) => void;
 }>;
 
-export const Button = 'button' as unknown as Primitive<{
+export const Button = 'button' as unknown as Primitive<VisualProps & {
   id?: string;
   action?: string;
   arg?: string;
@@ -422,10 +585,11 @@ export const Button = 'button' as unknown as Primitive<{
   items?: Child;
   weight?: number;
   flex?: number;
+  maxW?: number;
   children?: Child;
 }>;
 
-export const Toggle = 'toggle' as unknown as Primitive<{
+export const Toggle = 'toggle' as unknown as Primitive<VisualProps & {
   id?: string;
   on: boolean;
   label: TextProp;
@@ -437,7 +601,7 @@ export const Toggle = 'toggle' as unknown as Primitive<{
 
 export const Switch = Toggle;
 
-export const Choice = 'choice' as unknown as Primitive<{
+export const Choice = 'choice' as unknown as Primitive<VisualProps & {
   id?: string;
   label: TextProp;
   items: ChoiceItemSpec[];
@@ -445,7 +609,7 @@ export const Choice = 'choice' as unknown as Primitive<{
   onSelect?: (x: string) => void;
 }>;
 
-export const Tabs = 'tabs' as unknown as Primitive<{
+export const Tabs = 'tabs' as unknown as Primitive<VisualProps & {
   id?: string;
   items: ChoiceItemSpec[];
   style?: TabsStyle;
@@ -453,15 +617,72 @@ export const Tabs = 'tabs' as unknown as Primitive<{
   onSelect?: (x: string) => void;
 }>;
 
-export const Input = 'input' as unknown as Primitive<{
+export const Input = 'input' as unknown as Primitive<VisualProps & {
   id?: string;
-  label: TextProp;
+  label?: TextProp;
   placeholder?: TextProp;
   value: string;
   kind?: InputKind;
   off?: boolean;
+  live?: boolean;
+  focus?: boolean;
+  min?: number;
+  max?: number;
+  step?: number;
+  items?: ChoiceItemSpec[];
+  pickStyle?: PickerStyle;
+  submitLabel?: SubmitLabel;
+  color?: string;
+  size?: number;
   action?: string;
   onCommit?: (value: string) => void;
+  onChange?: (value: string) => void;
+}>;
+
+export const Picker = 'picker' as unknown as Primitive<VisualProps & {
+  id?: string;
+  label?: TextProp;
+  value: string;
+  items: ChoiceItemSpec[];
+  style?: PickerStyle;
+  disabled?: boolean;
+  onChange?: (value: string) => void;
+}>;
+
+export const DatePicker = 'datepicker' as unknown as Primitive<VisualProps & {
+  id?: string;
+  label?: TextProp;
+  value: string;
+  mode?: 'date' | 'time' | 'datetime';
+  disabled?: boolean;
+  onChange?: (iso: string) => void;
+}>;
+
+export const Stepper = 'stepper' as unknown as Primitive<VisualProps & {
+  id?: string;
+  label?: TextProp;
+  value: number;
+  min?: number;
+  max?: number;
+  step?: number;
+  disabled?: boolean;
+  onChange?: (value: number) => void;
+}>;
+
+export const ColorPicker = 'colorpicker' as unknown as Primitive<VisualProps & {
+  id?: string;
+  label?: TextProp;
+  value: string;
+  disabled?: boolean;
+  onChange?: (hex: string) => void;
+}>;
+
+export const Progress = 'progress' as unknown as Primitive<VisualProps & {
+  id?: string;
+  label?: TextProp;
+  value?: number;
+  tone?: Tone;
+  color?: string;
 }>;
 
 export const Menu = 'menu' as unknown as Primitive<{

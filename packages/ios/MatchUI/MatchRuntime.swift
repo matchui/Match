@@ -30,6 +30,25 @@ public final class MatchJSXRuntime {
     }
 
     @discardableResult
+    public func setConfig(key: String, json: String) -> Bool {
+        session.invokeMethod("setConfig", withArguments: [key, json])?.toBool() ?? false
+    }
+
+    @discardableResult
+    public func event(json: String) -> Bool {
+        session.invokeMethod("event", withArguments: [json])?.toBool() ?? false
+    }
+
+    @discardableResult
+    public func advance(ms: Double) -> Bool {
+        session.invokeMethod("advance", withArguments: [ms])?.toBool() ?? false
+    }
+
+    public func nextTimerMs() -> Double {
+        session.invokeMethod("nextTimerMs", withArguments: [])?.toDouble() ?? -1
+    }
+
+    @discardableResult
     public func tap(action: String, arg: String = "") -> Bool {
         session.invokeMethod("tap", withArguments: [action, arg])?.toBool() ?? false
     }
@@ -44,5 +63,14 @@ public final class MatchJSXRuntime {
         let out = session.invokeMethod("commandsJson", withArguments: [])?.toString() ?? "[]"
         _ = session.invokeMethod("clearCommands", withArguments: [])
         return out
+    }
+
+    public func stateJson() -> String? {
+        session.invokeMethod("stateJson", withArguments: [])?.toString()
+    }
+
+    @discardableResult
+    public func restore(stateJson: String) -> Bool {
+        session.invokeMethod("restore", withArguments: [stateJson])?.toBool() ?? false
     }
 }

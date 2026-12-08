@@ -1,19 +1,67 @@
 import SwiftUI
+import Charts
 
-// Pure SwiftUI renderer for Match UI's 12 orthogonal primitives.
+// Pure SwiftUI renderer for Match UI's orthogonal primitives (P0–P10).
 
 public struct MatchRenderContext {
     public let onTap: (String, String) -> Void
     public let slot: (MatchSlot) -> AnyView
     public let vectors: [String: MatchVector]
+    public let namespace: Namespace.ID?
 
-    public init(onTap: @escaping (String, String) -> Void, slot: @escaping (MatchSlot) -> AnyView = { _ in AnyView(EmptyView()) }, vectors: [String: MatchVector] = [:]) {
+    public init(
+        onTap: @escaping (String, String) -> Void,
+        slot: @escaping (MatchSlot) -> AnyView = { _ in AnyView(EmptyView()) },
+        vectors: [String: MatchVector] = [:],
+        namespace: Namespace.ID? = nil
+    ) {
         self.onTap = onTap
         self.slot = slot
         self.vectors = vectors
+        self.namespace = namespace
     }
 
     public func tap(_ t: MatchTap) { onTap(t.action, t.arg) }
+}
+
+// MARK: - Theme & Style Tokens (P0 + P6)
+
+public enum MatchTheme {
+    public static func toneColor(_ tone: String?) -> Color? {
+        switch tone {
+        case "ink", "primary": return .primary
+        case "dim", "secondary": return .secondary
+        case "tertiary": return Color(.tertiaryLabel)
+        case "accent": return .accentColor
+        case "green": return Color(red: 0.20, green: 0.78, blue: 0.35)
+        case "amber": return Color(red: 1.00, green: 0.72, blue: 0.00)
+        case "orange": return Color(red: 1.00, green: 0.58, blue: 0.00)
+        case "red": return Color(red: 1.00, green: 0.27, blue: 0.23)
+        case "blue": return Color(red: 0.04, green: 0.52, blue: 1.00)
+        case "violet": return Color(red: 0.69, green: 0.32, blue: 0.87)
+        case "slate": return Color(red: 0.56, green: 0.58, blue: 0.62)
+        default: return nil
+        }
+    }
+
+    public static func textToken(_ style: String?) -> (size: CGFloat, weight: Font.Weight, textStyle: Font.TextStyle, mono: Bool) {
+        switch style {
+        case "display": return (34, .bold, .largeTitle, false)
+        case "hero": return (28, .bold, .title, true)
+        case "title": return (20, .bold, .title3, false)
+        case "lead": return (17, .semibold, .headline, false)
+        case "sub": return (14, .regular, .subheadline, false)
+        case "label": return (13, .medium, .footnote, false)
+        case "caption": return (12, .regular, .caption, false)
+        case "detail": return (13, .regular, .footnote, false)
+        case "value": return (18, .semibold, .headline, true)
+        case "mono": return (14, .regular, .callout, true)
+        case "button": return (15, .semibold, .callout, false)
+        case "eyebrow": return (11, .semibold, .caption2, false)
+        case "badge": return (11, .semibold, .caption2, false)
+        default: return (15, .regular, .body, false)
+        }
+    }
 }
 
 public enum MatchStyle {
@@ -21,6 +69,8 @@ public enum MatchStyle {
         guard let raw else { return nil }
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if s == "transparent" || s == "clear" { return .clear }
+        if let semantic = MatchTheme.toneColor(s) { return semantic }
+        if s == "line" { return Color.primary.opacity(0.14) }
         if s.hasPrefix("rgba(") && s.hasSuffix(")") {
             let parts = s.dropFirst(5).dropLast().split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
             if parts.count == 4 {
@@ -57,28 +107,291 @@ public enum MatchStyle {
         guard let icon else { return nil }
         return MatchIconMap.table[icon] ?? icon
     }
+
+    public static func boxAlign(_ a: String?) -> Alignment {
+        switch a {
+        case "center": return .center
+        case "top": return .top
+        case "bottom": return .bottom
+        case "top-start": return .topLeading
+        case "top-end": return .topTrailing
+        case "bottom-start": return .bottomLeading
+        case "bottom-end": return .bottomTrailing
+        case "trailing": return .trailing
+        default: return .leading
+        }
+    }
+
+    public static func hAlign(_ a: String?) -> HorizontalAlignment {
+        switch a {
+        case "center": return .center
+        case "trailing": return .trailing
+        default: return .leading
+        }
+    }
+
+    public static func transition(_ raw: String?) -> AnyTransition {
+        switch raw {
+        case "fade": return .opacity
+        case "scale": return .scale.combined(with: .opacity)
+        case "slide": return .slide.combined(with: .opacity)
+        case "push-top": return .move(edge: .top).combined(with: .opacity)
+        case "push-bottom": return .move(edge: .bottom).combined(with: .opacity)
+        case "push-leading": return .move(edge: .leading).combined(with: .opacity)
+        case "push-trailing": return .move(edge: .trailing).combined(with: .opacity)
+        case "blur": return .opacity.combined(with: .scale(scale: 0.96))
+        default: return .identity
+        }
+    }
+
+    public static func animation(_ raw: String?) -> Animation? {
+        switch raw {
+        case "none": return nil
+        case "spring": return .spring(response: 0.36, dampingFraction: 0.78)
+        case "bouncy": return .bouncy(duration: 0.42)
+        case "smooth": return .smooth(duration: 0.3)
+        default: return nil
+        }
+    }
 }
+
+// MARK: - Rich Backdrop (P6: linear(deg), radial(x,y), angular, material)
 
 public struct MatchBackdrop: View {
     public let spec: String
     public init(spec: String) { self.spec = spec }
 
     public var body: some View {
-        let isRadial = spec.hasPrefix("radial:")
-        let raw = isRadial ? String(spec.dropFirst(7)) : spec
-        let stops = raw.split(separator: ",").compactMap { MatchStyle.color(String($0)) }
-        if stops.count >= 2 {
-            if isRadial {
-                RadialGradient(colors: stops, center: UnitPoint(x: 0.5, y: 0.0), startRadius: 10, endRadius: 420)
-            } else {
-                LinearGradient(colors: stops, startPoint: .top, endPoint: .bottom)
+        if spec.hasPrefix("material:") {
+            let kind = String(spec.dropFirst(9))
+            switch kind {
+            case "ultraThin": Rectangle().fill(.ultraThinMaterial)
+            case "thin": Rectangle().fill(.thinMaterial)
+            case "thick": Rectangle().fill(.thickMaterial)
+            case "bar": Rectangle().fill(.bar)
+            default: Rectangle().fill(.regularMaterial)
             }
-        } else if let c = stops.first {
-            c
+        } else if spec.hasPrefix("angular:") {
+            let stops = spec.dropFirst(8).split(separator: ",").compactMap { MatchStyle.color(String($0)) }
+            if stops.count >= 2 {
+                AngularGradient(colors: stops, center: .center)
+            } else {
+                stops.first ?? Color.clear
+            }
+        } else if spec.hasPrefix("radial") {
+            let (center, body) = parseCenterAndBody(prefix: "radial", defaultCenter: UnitPoint(x: 0.5, y: 0.0))
+            let stops = body.split(separator: ",").compactMap { MatchStyle.color(String($0)) }
+            if stops.count >= 2 {
+                RadialGradient(colors: stops, center: center, startRadius: 10, endRadius: 420)
+            } else {
+                stops.first ?? Color.clear
+            }
+        } else if spec.hasPrefix("linear("), let close = spec.firstIndex(of: ")"), let colon = spec[close...].firstIndex(of: ":") {
+            let deg = Double(spec[spec.index(spec.startIndex, offsetBy: 7)..<close]) ?? 180
+            let rad = (deg - 90) * .pi / 180
+            let dx = cos(rad) * 0.5
+            let dy = sin(rad) * 0.5
+            let start = UnitPoint(x: 0.5 - dx, y: 0.5 - dy)
+            let end = UnitPoint(x: 0.5 + dx, y: 0.5 + dy)
+            let stops = spec[spec.index(after: colon)...].split(separator: ",").compactMap { MatchStyle.color(String($0)) }
+            if stops.count >= 2 {
+                LinearGradient(colors: stops, startPoint: start, endPoint: end)
+            } else {
+                stops.first ?? Color.clear
+            }
         } else {
-            Color.clear
+            let stops = spec.split(separator: ",").compactMap { MatchStyle.color(String($0)) }
+            if stops.count >= 2 {
+                LinearGradient(colors: stops, startPoint: .top, endPoint: .bottom)
+            } else if let c = stops.first {
+                c
+            } else {
+                Color.clear
+            }
         }
     }
+
+    private func parseCenterAndBody(prefix: String, defaultCenter: UnitPoint) -> (UnitPoint, Substring) {
+        let rest = spec.dropFirst(prefix.count)
+        if rest.hasPrefix("("), let close = rest.firstIndex(of: ")"), let colon = rest[close...].firstIndex(of: ":") {
+            let coords = rest[rest.index(after: rest.startIndex)..<close].split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+            let pt = coords.count >= 2 ? UnitPoint(x: coords[0], y: coords[1]) : defaultCenter
+            return (pt, rest[rest.index(after: colon)...])
+        }
+        if rest.hasPrefix(":") {
+            return (defaultCenter, rest.dropFirst())
+        }
+        return (defaultCenter, rest)
+    }
+}
+
+// MARK: - Layouts: MatchMaxWidth (fixed), MatchFlow (P0 wrap), MatchCenterSnapBehavior (iOS 18–25)
+
+private struct MatchMaxWidth: Layout {
+    let maxWidth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let width = min(proposal.width ?? maxWidth, maxWidth)
+        let fitted = child.sizeThatFits(ProposedViewSize(width: width, height: proposal.height))
+        return CGSize(width: min(fitted.width, width), height: fitted.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let child = subviews.first else { return }
+        child.place(at: bounds.origin, proposal: ProposedViewSize(width: min(bounds.width, maxWidth), height: bounds.height))
+    }
+}
+
+private struct MatchFlow: Layout {
+    let spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxW = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowH: CGFloat = 0
+        var usedW: CGFloat = 0
+        for sub in subviews {
+            let sz = sub.sizeThatFits(.unspecified)
+            if x > 0 && x + sz.width > maxW {
+                x = 0
+                y += rowH + spacing
+                rowH = 0
+            }
+            x += sz.width + spacing
+            usedW = max(usedW, x - spacing)
+            rowH = max(rowH, sz.height)
+        }
+        return CGSize(width: proposal.width ?? usedW, height: y + rowH)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowH: CGFloat = 0
+        for sub in subviews {
+            let sz = sub.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + sz.width > bounds.maxX {
+                x = bounds.minX
+                y += rowH + spacing
+                rowH = 0
+            }
+            sub.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(sz))
+            x += sz.width + spacing
+            rowH = max(rowH, sz.height)
+        }
+    }
+}
+
+private struct MatchItemCentersKey: PreferenceKey {
+    static var defaultValue: [Int: CGFloat] = [:]
+    static func reduce(value: inout [Int: CGFloat], nextValue: () -> [Int: CGFloat]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
+private struct MatchCenterSnapBehavior: ScrollTargetBehavior {
+    let centers: [CGFloat]
+
+    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+        guard !centers.isEmpty else { return }
+        let proposedCenter = target.rect.midX
+        guard let nearest = centers.min(by: { abs($0 - proposedCenter) < abs($1 - proposedCenter) }) else { return }
+        target.rect.origin.x = max(0, nearest - context.containerSize.width / 2)
+    }
+}
+
+private struct MatchBackdropBlur<Content: View>: View {
+    let content: Content
+    let radius: CGFloat
+    let blur: Double
+    let bg: String?
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var material: Material {
+        if blur <= 8 { return .ultraThinMaterial }
+        if blur <= 16 { return .thinMaterial }
+        if blur <= 28 { return .regularMaterial }
+        return .thickMaterial
+    }
+
+    private var bgIsDark: Bool? {
+        guard let bg, let hash = bg.firstIndex(of: "#") else { return nil }
+        let hex = String(bg[hash...].dropFirst().prefix(6))
+        guard hex.count == 6, let value = UInt64(hex, radix: 16) else { return nil }
+        let r = Double((value >> 16) & 0xff) / 255
+        let g = Double((value >> 8) & 0xff) / 255
+        let b = Double(value & 0xff) / 255
+        return (0.2126 * r + 0.7152 * g + 0.0722 * b) < 0.5
+    }
+
+    var body: some View {
+        let scheme: ColorScheme = (bgIsDark ?? (colorScheme == .dark)) ? .dark : .light
+        content.background {
+            RoundedRectangle(cornerRadius: radius >= 999 ? 999 : radius, style: .continuous)
+                .fill(material)
+                .environment(\.colorScheme, scheme)
+        }
+    }
+}
+
+// MARK: - Shared Menu Builder (P3: reused by Button Menu & ContextMenu)
+
+@ViewBuilder
+private func matchMenuItems(_ items: [MatchButton], ctx: MatchRenderContext) -> some View {
+    ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+        if item.style == "divider" || (item.label == nil && item.icon == nil) {
+            Divider()
+        } else {
+            Button(role: item.tone == "red" ? .destructive : nil) {
+                if let t = item.tap { ctx.tap(t) }
+            } label: {
+                if let sym = MatchStyle.sfSymbol(item.icon) {
+                    Label(item.label?.renderedString ?? "", systemImage: sym)
+                } else {
+                    Text(item.label?.renderedString ?? "")
+                }
+            }
+            .disabled(item.off ?? false)
+        }
+    }
+}
+
+// MARK: - Stable Identity Child Helper (P2)
+
+private struct MatchIndexedNode: Identifiable {
+    let offset: Int
+    let node: MatchNode
+    var id: String { node.id ?? "#\(offset)" }
+}
+
+private func matchIndexed(_ nodes: [MatchNode]) -> [MatchIndexedNode] {
+    nodes.enumerated().map { MatchIndexedNode(offset: $0.offset, node: $0.element) }
+}
+
+public struct MatchChildren: View {
+    let nodes: [MatchNode]
+    let ctx: MatchRenderContext
+
+    public init(_ nodes: [MatchNode], ctx: MatchRenderContext) {
+        self.nodes = nodes
+        self.ctx = ctx
+    }
+
+    public var body: some View {
+        ForEach(matchIndexed(nodes)) { item in
+            MatchNodeView(node: item.node, ctx: ctx)
+        }
+    }
+}
+
+// MARK: - Shared Surface & Universal Node Chrome (P1 + P2 + P3 + P8)
+
+private func matchNodeHasExplicitSize(_ node: MatchNode) -> Bool {
+    if node.w != nil || node.h != nil { return true }
+    if case .image(let i) = node.kind { return i.w != nil || i.h != nil || i.size != nil }
+    return false
 }
 
 private extension View {
@@ -94,7 +407,18 @@ private extension View {
     @ViewBuilder
     func matchGlass(surface: String?, tint: Color? = nil, interactive: Bool = false, radius: CGFloat) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius >= 999 ? 999 : radius, style: .continuous)
-        if surface == "glass" || surface == "glass-tint" {
+        if surface == "glass-dark" {
+            if #available(iOS 26.0, *) {
+                self.glassEffect(.regular.tint(Color.black.opacity(0.45)), in: shape)
+            } else {
+                self.background {
+                    ZStack {
+                        shape.fill(.ultraThinMaterial).environment(\.colorScheme, .dark)
+                        shape.fill(Color.black.opacity(0.25))
+                    }
+                }
+            }
+        } else if surface == "glass" || surface == "glass-tint" {
             if #available(iOS 26.0, *) {
                 let base: Glass = (surface == "glass-tint" && tint != nil) ? .regular.tint(tint!.opacity(0.55)) : .regular
                 self.glassEffect(interactive ? base.interactive() : base, in: shape)
@@ -105,7 +429,193 @@ private extension View {
             self
         }
     }
+
+    @ViewBuilder
+    func matchScrollTargetBehavior(_ snap: String?, centers: [CGFloat]) -> some View {
+        if snap != nil {
+            if #available(iOS 26.0, *) {
+                self.scrollTargetBehavior(.viewAligned(anchor: snap == "c" ? .center : nil))
+            } else if snap == "c", !centers.isEmpty {
+                self.scrollTargetBehavior(MatchCenterSnapBehavior(centers: centers))
+            } else {
+                self.scrollTargetBehavior(.viewAligned)
+            }
+        } else {
+            self
+        }
+    }
+
+    @ViewBuilder
+    func matchScrollPosition(id: Binding<Int?>, snap: String?) -> some View {
+        if snap == "c" {
+            self.scrollPosition(id: id, anchor: .center)
+        } else {
+            self.scrollPosition(id: id)
+        }
+    }
+
+    /// Surface chrome (padding, frame, bg/glass, clip, border, shadow, blur, offset).
+    func matchSurfaceChrome(
+        _ node: MatchNode,
+        expanded: Bool,
+        interactive: Bool,
+        defaultRadius: CGFloat = 0,
+        frameAlignment: Alignment = .center,
+        forceClip: Bool = false,
+        surfaceOverride: String? = nil,
+        bgOverride: String? = nil
+    ) -> AnyView {
+        let sf = surfaceOverride ?? node.surface
+        let bg = bgOverride ?? node.bg
+        let r = CGFloat(node.radius ?? Double(defaultRadius))
+        let padH = CGFloat(node.padX ?? node.pad ?? 0)
+        let padV = CGFloat(node.padY ?? node.pad ?? 0)
+        let isGlass = sf == "glass" || sf == "glass-tint" || sf == "glass-dark"
+        let shape = RoundedRectangle(cornerRadius: r >= 999 ? 999 : r, style: .continuous)
+
+        let surfaceFill: Color? = {
+            if bg != nil || isGlass { return nil }
+            switch sf {
+            case "solid": return MatchTheme.toneColor(node.tone) ?? Color.primary.opacity(0.14)
+            case "soft": return (MatchTheme.toneColor(node.tone) ?? Color.primary).opacity(0.14)
+            case "inset": return Color(.secondarySystemGroupedBackground)
+            case "elevated": return Color(.tertiarySystemGroupedBackground)
+            case "line": return Color.primary.opacity(0.14)
+            default: return nil
+            }
+        }()
+
+        var out = AnyView(self)
+        if padH != 0 || padV != 0 {
+            out = AnyView(out.padding(.horizontal, padH).padding(.vertical, padV))
+        }
+        if node.w != nil || node.h != nil {
+            out = AnyView(out.frame(width: node.w.map { CGFloat($0) }, height: node.h.map { CGFloat($0) }, alignment: frameAlignment))
+        }
+        if node.minW != nil || node.minH != nil || node.maxH != nil || ((node.fill == true || expanded) && node.w == nil) {
+            out = AnyView(out.frame(
+                minWidth: node.minW.map { CGFloat($0) },
+                maxWidth: (node.fill == true || expanded) && node.w == nil ? .infinity : nil,
+                minHeight: node.minH.map { CGFloat($0) },
+                maxHeight: node.maxH.map { CGFloat($0) },
+                alignment: frameAlignment
+            ))
+        }
+        if !isGlass, let bg {
+            out = AnyView(out.background { MatchBackdrop(spec: bg) })
+        } else if let surfaceFill {
+            out = AnyView(out.background(surfaceFill))
+        }
+        let shouldClip = !isGlass && (r > 0 || forceClip)
+        if shouldClip {
+            out = AnyView(out.clipShape(shape))
+        }
+        if !isGlass, let bd = node.border, bd != "none", let c = MatchStyle.color(bd) {
+            let bw = CGFloat(node.borderWidth ?? 1)
+            if node.dashed == true {
+                out = AnyView(out.overlay { shape.strokeBorder(c, style: StrokeStyle(lineWidth: bw, dash: [5, 4])) })
+            } else {
+                out = AnyView(out.overlay { shape.strokeBorder(c, lineWidth: bw) })
+            }
+        }
+        if isGlass {
+            let tint = MatchStyle.color(bg) ?? MatchTheme.toneColor(node.tone)
+            out = AnyView(out.matchGlass(surface: sf, tint: tint, interactive: interactive, radius: r))
+        }
+        if let sh = node.shadow {
+            let sc = MatchStyle.color(sh.color) ?? Color.black.opacity(0.24)
+            out = AnyView(out.shadow(color: sc, radius: CGFloat(sh.blur), x: 0, y: CGFloat(sh.y)))
+        }
+        if let bl = node.blur, bl > 0 {
+            out = AnyView(out.blur(radius: CGFloat(bl)))
+        }
+        if (node.offsetX ?? 0) != 0 || (node.offsetY ?? 0) != 0 {
+            out = AnyView(out.offset(x: CGFloat(node.offsetX ?? 0), y: CGFloat(node.offsetY ?? 0)))
+        }
+        return out
+    }
+
+    /// Universal outer modifiers applied to every node (P1 + P2 + P3 + P8).
+    func matchNodeChrome(_ node: MatchNode, ctx: MatchRenderContext) -> AnyView {
+        let radius = CGFloat(node.radius ?? 0)
+        var out = AnyView(self)
+        if let op = node.opacity { out = AnyView(out.opacity(op)) }
+        if let rt = node.rotate, rt != 0 { out = AnyView(out.rotationEffect(.degrees(rt))) }
+        if let sc = node.scale, sc != 1 { out = AnyView(out.scaleEffect(sc)) }
+        if let mw = node.maxW { out = AnyView(MatchMaxWidth(maxWidth: CGFloat(mw)) { out }) }
+        if let ar = node.aspect {
+            if matchNodeHasExplicitSize(node) {
+                out = AnyView(out.aspectRatio(CGFloat(ar), contentMode: .fit))
+            } else {
+                out = AnyView(out.frame(maxWidth: .infinity).aspectRatio(CGFloat(ar), contentMode: .fit))
+            }
+        }
+        if let bb = node.backdropBlur {
+            out = AnyView(MatchBackdropBlur(content: out, radius: radius, blur: bb, bg: node.bg))
+        }
+        if node.clip == true {
+            out = AnyView(out.clipShape(RoundedRectangle(cornerRadius: radius >= 999 ? 999 : radius, style: .continuous)))
+        }
+        if let z = node.z, z != 0 { out = AnyView(out.zIndex(z)) }
+        if node.disabled == true { out = AnyView(out.disabled(true).opacity(0.45)) }
+        if node.hidden == true { out = AnyView(out.hidden()) }
+
+        // P8: layout priority, fixedSize, ignoresSafeArea
+        if let pri = node.priority { out = AnyView(out.layoutPriority(pri)) }
+        if let fix = node.fixedSize {
+            switch fix {
+            case .both: out = AnyView(out.fixedSize())
+            case .horizontal: out = AnyView(out.fixedSize(horizontal: true, vertical: false))
+            case .vertical: out = AnyView(out.fixedSize(horizontal: false, vertical: true))
+            }
+        }
+        if let ed = node.ignoresSafeArea {
+            let edges: Edge.Set = ed == "top" ? .top : (ed == "bottom" ? .bottom : .all)
+            out = AnyView(out.ignoresSafeArea(edges: edges))
+        }
+
+        // P2: transitions, animation, matchedGeometryEffect
+        if let tr = node.transition { out = AnyView(out.transition(MatchStyle.transition(tr))) }
+        if let an = node.anim { out = AnyView(out.animation(MatchStyle.animation(an), value: node)) }
+        if let mg = node.matchId, let ns = ctx.namespace {
+            out = AnyView(out.matchedGeometryEffect(id: mg, in: ns))
+        }
+
+        // P3: general events, contextMenu, swipeActions
+        if let on = node.on {
+            if let dt = on.doubleTap { out = AnyView(out.onTapGesture(count: 2) { ctx.onTap(dt, "") }) }
+            if let lp = on.longPress { out = AnyView(out.onLongPressGesture { ctx.onTap(lp, "") }) }
+            if let dg = on.dragEnd {
+                out = AnyView(out.gesture(DragGesture(minimumDistance: 12).onEnded { val in
+                    ctx.onTap(dg, "\(Int(val.translation.width)),\(Int(val.translation.height))")
+                }))
+            }
+            if let ap = on.appear { out = AnyView(out.onAppear { ctx.onTap(ap, "") }) }
+            if let dis = on.disappear { out = AnyView(out.onDisappear { ctx.onTap(dis, "") }) }
+        }
+        if let cm = node.contextMenu, !cm.isEmpty {
+            out = AnyView(out.contextMenu { matchMenuItems(cm, ctx: ctx) })
+        }
+        if let sw = node.swipeActions {
+            if let trailing = sw.trailing, !trailing.isEmpty {
+                out = AnyView(out.swipeActions(edge: .trailing) { matchMenuItems(trailing, ctx: ctx) })
+            }
+            if let leading = sw.leading, !leading.isEmpty {
+                out = AnyView(out.swipeActions(edge: .leading) { matchMenuItems(leading, ctx: ctx) })
+            }
+        }
+
+        // P1: Accessibility
+        if let lbl = node.a11yLabel { out = AnyView(out.accessibilityLabel(lbl)) }
+        if let hint = node.a11yHint { out = AnyView(out.accessibilityHint(hint)) }
+        if node.a11yHeading == true { out = AnyView(out.accessibilityAddTraits(.isHeader)) }
+        if node.a11yHidden == true { out = AnyView(out.accessibilityHidden(true)) }
+
+        return out
+    }
 }
+
+// MARK: - Root Node Dispatcher
 
 public struct MatchNodeView: View {
     public let node: MatchNode
@@ -116,219 +626,325 @@ public struct MatchNodeView: View {
         self.ctx = ctx
     }
 
+    private var handlesOwnSurface: Bool {
+        switch node.kind {
+        case .stack, .row, .button: return true
+        default: return false
+        }
+    }
+
     public var body: some View {
         let expanded = (node.flex ?? 0) > 0
         let base = Group {
             switch node.kind {
-            case .stack(let s): StackNodeView(stack: s, tap: node.tap, expanded: expanded, ctx: ctx)
-            case .row(let r): RowNodeView(row: r, tap: node.tap, expanded: expanded, ctx: ctx)
-            case .text(let t): TextNodeView(text: t)
-            case .button(let b): ButtonNodeView(button: b, nodeTap: node.tap, expanded: expanded, ctx: ctx)
-            case .input(let i): InputNodeView(input: i, tap: node.tap, ctx: ctx)
+            case .stack(let s): StackNodeView(node: node, stack: s, expanded: expanded, ctx: ctx)
+            case .row(let r): RowNodeView(node: node, row: r, expanded: expanded, ctx: ctx)
+            case .text(let t): TextNodeView(text: t, nodeTone: node.tone)
+            case .button(let b): ButtonNodeView(node: node, button: b, expanded: expanded, ctx: ctx)
+            case .input(let i): InputNodeView(node: node, input: i, ctx: ctx)
             case .toggle(let t): ToggleNodeView(toggle: t, tap: node.tap, ctx: ctx)
-            case .image(let img): ImageNodeView(image: img, tap: node.tap, ctx: ctx)
+            case .image(let img): ImageNodeView(image: img, nodeTone: node.tone, tap: node.tap, ctx: ctx)
             case .list(let l): ListNodeView(list: l, ctx: ctx)
-            case .chart(let c): ChartNodeView(chart: c, ctx: ctx)
+            case .chart(let c): ChartNodeView(chart: c, nodeTone: node.tone, ctx: ctx)
             case .slot(let s): ctx.slot(s)
             case .unknown: EmptyView()
             }
         }
-        if expanded {
-            let align: Alignment = {
-                if case .stack(let s) = node.kind, s.align == "center" { return .center }
-                if case .stack(let s) = node.kind, s.align == "trailing" { return .trailing }
-                if case .button = node.kind { return .center }
-                return .leading
-            }()
-            base.frame(maxWidth: .infinity, alignment: align)
-        } else {
-            base
+        Group {
+            if handlesOwnSurface {
+                base
+            } else {
+                base.matchSurfaceChrome(node, expanded: expanded, interactive: node.tap != nil)
+            }
         }
+        .matchNodeChrome(node, ctx: ctx)
     }
 }
 
+private func MatchLayerNode(node: MatchNode, fill: Bool, ctx: MatchRenderContext) -> AnyView {
+    let rendered = MatchNodeView(node: node, ctx: ctx)
+    if fill { return AnyView(rendered.frame(maxWidth: .infinity, maxHeight: .infinity)) }
+    return AnyView(rendered)
+}
+
+// MARK: - 1. Stack
+
 private struct StackNodeView: View {
+    let node: MatchNode
     let stack: MatchStack
-    let tap: MatchTap?
     let expanded: Bool
     let ctx: MatchRenderContext
 
     var body: some View {
         let kids = stack.children ?? []
-        let r = CGFloat(stack.radius ?? 0)
-        let padH = CGFloat(stack.padX ?? stack.pad ?? 0)
-        let padV = CGFloat(stack.padY ?? stack.pad ?? 0)
+        let normalKids = kids.filter { $0.layer == nil }
+        let behindKids = kids.filter { $0.layer == "b" }
+        let frontKids = kids.filter { $0.layer == "f" }
+        let hasAspect = node.aspect != nil
 
-        if kids.isEmpty && stack.bg == nil && stack.surface == nil && stack.w == nil && stack.h == nil {
+        if kids.isEmpty && !hasAspect && node.bg == nil && node.surface == nil && node.w == nil && node.h == nil {
             Spacer(minLength: 0)
         } else {
+            let align = MatchStyle.boxAlign(stack.align)
             let content: AnyView = stack.dir == "z"
-                ? AnyView(ZStack(alignment: boxAlign(stack.align)) {
-                    ForEach(Array(kids.enumerated()), id: \.offset) { _, ch in MatchNodeView(node: ch, ctx: ctx) }
+                ? AnyView(ZStack(alignment: align) {
+                    ForEach(matchIndexed(normalKids)) { item in
+                        if let pl = item.node.place {
+                            MatchNodeView(node: item.node, ctx: ctx)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: MatchStyle.boxAlign(pl))
+                        } else {
+                            MatchNodeView(node: item.node, ctx: ctx)
+                        }
+                    }
                 })
-                : AnyView(VStack(alignment: hAlign(stack.align), spacing: CGFloat(stack.gap ?? 0)) {
-                    ForEach(Array(kids.enumerated()), id: \.offset) { _, ch in MatchNodeView(node: ch, ctx: ctx) }
+                : AnyView(VStack(alignment: MatchStyle.hAlign(stack.align), spacing: CGFloat(stack.gap ?? 0)) {
+                    MatchChildren(normalKids, ctx: ctx)
                 })
 
-            let isGlass = stack.surface == "glass" || stack.surface == "glass-tint"
-            let styled = content
-                .padding(.horizontal, padH)
-                .padding(.vertical, padV)
-                .frame(width: stack.w.map { CGFloat($0) }, height: stack.h.map { CGFloat($0) }, alignment: boxAlign(stack.align))
-                .frame(maxWidth: (stack.fill == true || expanded) && stack.w == nil ? .infinity : nil, alignment: boxAlign(stack.align))
-                .background { if !isGlass, let bg = stack.bg { MatchBackdrop(spec: bg) } }
-                .matchClipIfNeeded(radius: r, enabled: !isGlass && (r > 0 || stack.bleed == true))
-                .overlay {
-                    if !isGlass, let bd = stack.border, bd != "none", let c = MatchStyle.color(bd) {
-                        RoundedRectangle(cornerRadius: r >= 999 ? 999 : r, style: .continuous)
-                            .strokeBorder(c, lineWidth: CGFloat(stack.borderWidth ?? 1))
+            let layered = content
+                .background(alignment: align) {
+                    if !behindKids.isEmpty {
+                        ZStack(alignment: align) {
+                            ForEach(matchIndexed(behindKids)) { item in
+                                MatchLayerNode(node: item.node, fill: stack.align == nil, ctx: ctx)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: align)
                     }
                 }
-                .matchGlass(surface: stack.surface, tint: MatchStyle.color(stack.bg), interactive: tap != nil, radius: r)
-                .offset(x: CGFloat(stack.offsetX ?? 0), y: CGFloat(stack.offsetY ?? 0))
+                .overlay(alignment: align) {
+                    if !frontKids.isEmpty {
+                        ZStack(alignment: align) {
+                            ForEach(matchIndexed(frontKids)) { item in
+                                MatchLayerNode(node: item.node, fill: stack.align == nil, ctx: ctx)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: align)
+                    }
+                }
+            let styled = layered.matchSurfaceChrome(
+                node,
+                expanded: expanded,
+                interactive: node.tap != nil,
+                frameAlignment: align,
+                forceClip: stack.bleed == true
+            )
 
-            if let tap {
+            if let tap = node.tap {
                 Button { ctx.tap(tap) } label: { styled }.buttonStyle(.plain)
             } else {
                 styled
             }
         }
     }
-
-    private func hAlign(_ a: String?) -> HorizontalAlignment {
-        switch a {
-        case "center": return .center
-        case "trailing": return .trailing
-        default: return .leading
-        }
-    }
-
-    private func boxAlign(_ a: String?) -> Alignment {
-        switch a {
-        case "center": return .center
-        case "top": return .top
-        case "bottom": return .bottom
-        case "top-start": return .topLeading
-        case "top-end": return .topTrailing
-        case "bottom-start": return .bottomLeading
-        case "bottom-end": return .bottomTrailing
-        case "trailing": return .trailing
-        default: return .leading
-        }
-    }
 }
 
+// MARK: - 2. Row (P0: fit=wrap & fit=stack; P3: drag hack removed)
+
 private struct RowNodeView: View {
+    let node: MatchNode
     let row: MatchRow
-    let tap: MatchTap?
     let expanded: Bool
     let ctx: MatchRenderContext
 
     var body: some View {
         let kids = row.children ?? []
-        let r = CGFloat(row.radius ?? 0)
-        let padH = CGFloat(row.padX ?? row.pad ?? 0)
-        let padV = CGFloat(row.padY ?? row.pad ?? 0)
+        let normalKids = kids.filter { $0.layer == nil }
+        let behindKids = kids.filter { $0.layer == "b" }
+        let frontKids = kids.filter { $0.layer == "f" }
+        let gap = CGFloat(row.gap ?? 0)
         let va: VerticalAlignment = row.valign == "top" ? .top : (row.valign == "bottom" ? .bottom : (row.valign == "baseline" ? .firstTextBaseline : .center))
+        let hAlign: Alignment = row.justify == "center" ? .center : (row.justify == "end" ? .trailing : .leading)
 
-        let isGlass = row.surface == "glass" || row.surface == "glass-tint"
-        let layout = HStack(alignment: va, spacing: CGFloat(row.gap ?? 0)) {
+        let hstack = HStack(alignment: va, spacing: gap) {
             if row.justify == "center" || row.justify == "end" { Spacer(minLength: 0) }
-            ForEach(Array(kids.enumerated()), id: \.offset) { idx, ch in
-                if row.justify == "between" && idx > 0 { Spacer(minLength: 0) }
-                MatchNodeView(node: ch, ctx: ctx)
+            ForEach(matchIndexed(normalKids)) { item in
+                if row.justify == "between" && item.offset > 0 { Spacer(minLength: 0) }
+                if row.justify == "around" { Spacer(minLength: 0) }
+                MatchNodeView(node: item.node, ctx: ctx)
+                if row.justify == "around" && item.offset == normalKids.count - 1 { Spacer(minLength: 0) }
             }
             if row.justify == "center" { Spacer(minLength: 0) }
         }
-        .padding(.horizontal, padH)
-        .padding(.vertical, padV)
-        .frame(width: row.w.map { CGFloat($0) }, height: row.h.map { CGFloat($0) })
-        .frame(
-            maxWidth: (row.fill == true || expanded) && row.w == nil ? .infinity : nil,
-            alignment: row.justify == "center" ? .center : (row.justify == "end" ? .trailing : .leading)
-        )
-        .background { if !isGlass, let bg = row.bg { MatchBackdrop(spec: bg) } }
-        .matchClipIfNeeded(radius: r, enabled: !isGlass && r > 0)
-        .overlay {
-            if !isGlass, let bd = row.border, bd != "none", let c = MatchStyle.color(bd) {
-                RoundedRectangle(cornerRadius: r >= 999 ? 999 : r, style: .continuous)
-                    .strokeBorder(c, lineWidth: CGFloat(row.borderWidth ?? 1))
-            }
-        }
-        .matchGlass(surface: row.surface, tint: MatchStyle.color(row.bg), interactive: tap != nil, radius: r)
-        .offset(x: CGFloat(row.offsetX ?? 0), y: CGFloat(row.offsetY ?? 0))
 
-        if let tap {
-            layout
-                .contentShape(RoundedRectangle(cornerRadius: r >= 999 ? 999 : r, style: .continuous))
-                .onTapGesture { ctx.tap(tap) }
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 18)
-                        .onEnded { value in
-                            if abs(value.translation.height) > abs(value.translation.width) {
-                                ctx.tap(tap)
-                            }
-                        }
-                )
+        let content: AnyView = {
+            if row.fit == "wrap" {
+                return AnyView(MatchFlow(spacing: max(4, gap)) { MatchChildren(normalKids, ctx: ctx) })
+            } else if row.fit == "stack" {
+                return AnyView(ViewThatFits(in: .horizontal) {
+                    hstack
+                    VStack(alignment: .leading, spacing: max(4, gap)) { MatchChildren(normalKids, ctx: ctx) }
+                })
+            } else {
+                return AnyView(hstack)
+            }
+        }()
+
+        let layered = content
+            .background(alignment: .center) {
+                if !behindKids.isEmpty {
+                    ZStack {
+                        ForEach(matchIndexed(behindKids)) { item in MatchLayerNode(node: item.node, fill: true, ctx: ctx) }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .overlay(alignment: .center) {
+                if !frontKids.isEmpty {
+                    ZStack {
+                        ForEach(matchIndexed(frontKids)) { item in MatchLayerNode(node: item.node, fill: true, ctx: ctx) }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+
+        let styled = layered.matchSurfaceChrome(
+            node,
+            expanded: expanded,
+            interactive: node.tap != nil,
+            frameAlignment: hAlign
+        )
+
+        if let tap = node.tap {
+            Button { ctx.tap(tap) } label: { styled }.buttonStyle(.plain)
         } else {
-            layout
+            styled
         }
     }
 }
+
+// MARK: - 3. Text (P0 Dynamic Type + tones, P2 numericText transition, P6 .primary default)
 
 private struct TextNodeView: View {
     let text: MatchText
+    let nodeTone: String?
 
-    var body: some View {
-        let rendered: Text = {
-            if let spans = text.spans, !spans.isEmpty {
-                return spans.reduce(Text("")) { acc, sp in acc + styled(sp) }
-            }
-            return styled(text)
-        }()
-        let al: TextAlignment = text.align == "center" ? .center : (text.align == "trailing" ? .trailing : .leading)
-        rendered
-            .multilineTextAlignment(al)
-            .lineLimit(text.maxLines)
-            .fixedSize(horizontal: false, vertical: text.maxLines == nil)
-            .frame(maxWidth: text.align != nil ? .infinity : nil, alignment: text.align == "center" ? .center : (text.align == "trailing" ? .trailing : .leading))
+    private func makeAttributed() -> AttributedString {
+        var attributed = AttributedString()
+        if let spans = text.spans, !spans.isEmpty {
+            for sp in spans { attributed.append(spanAttributed(sp)) }
+        } else {
+            attributed = spanAttributed(text)
+        }
+        return attributed
     }
 
-    private func styled(_ t: MatchText) -> Text {
-        let sz = CGFloat(t.size ?? 15)
-        let wt = MatchStyle.fontWeight(t.weight)
-        let fg = MatchStyle.color(t.color) ?? .white
-        var out = Text(t.renderedString).font(.system(size: sz, weight: wt)).foregroundColor(fg)
-        if t.mono ?? false { out = out.monospacedDigit() }
-        return out
+    var body: some View {
+        let attributed = makeAttributed()
+        let al: TextAlignment = text.align == "center" ? .center : (text.align == "trailing" ? .trailing : .leading)
+        let tok = MatchTheme.textToken(text.style)
+        let baseSize = text.size.map { CGFloat($0) } ?? tok.size
+        let isMono = (text.mono ?? false) || tok.mono || (text.spans?.contains { $0.mono ?? false } ?? false)
+
+        let base = Group {
+            if isMono {
+                Text(attributed).monospacedDigit()
+            } else {
+                Text(attributed)
+            }
+        }
+        Group {
+            if text.contentTransition == "num" {
+                base.contentTransition(.numericText())
+            } else {
+                base
+            }
+        }
+        .multilineTextAlignment(al)
+        .lineSpacing(max(0, CGFloat(text.leading ?? 1) - 1) * baseSize)
+        .lineLimit(text.maxLines)
+        .fixedSize(horizontal: false, vertical: text.maxLines == nil)
+        .frame(maxWidth: text.align != nil ? .infinity : nil, alignment: text.align == "center" ? .center : (text.align == "trailing" ? .trailing : .leading))
+    }
+
+    private func cased(_ value: String, casing: String?) -> String {
+        if casing == "upper" { return value.uppercased() }
+        if casing == "lower" { return value.lowercased() }
+        return value
+    }
+
+    private func fontFor(_ t: MatchText, weight: Font.Weight) -> Font {
+        let tok = MatchTheme.textToken(t.style)
+        let design: Font.Design = {
+            switch t.fontFamily {
+            case "serif": return .serif
+            case "rounded": return .rounded
+            case "mono": return .monospaced
+            default: return .default
+            }
+        }()
+        if let ff = t.fontFamily, !["sans", "serif", "rounded", "mono"].contains(ff) {
+            if let sz = t.size { return Font.custom(ff, size: CGFloat(sz)).weight(weight) }
+            return Font.custom(ff, size: tok.size, relativeTo: tok.textStyle).weight(weight)
+        }
+        if let sz = t.size {
+            return .system(size: CGFloat(sz), weight: weight, design: design)
+        }
+        // P0: Dynamic Type scaling via relativeTo when no explicit size is set
+        return .system(tok.textStyle, design: design, weight: weight)
+    }
+
+    private func spanAttributed(_ t: MatchText) -> AttributedString {
+        let tok = MatchTheme.textToken(t.style)
+        let wt = t.weight != nil ? MatchStyle.fontWeight(t.weight) : tok.weight
+        let fg = MatchStyle.color(t.color) ?? MatchTheme.toneColor(t.tone ?? nodeTone) ?? .primary
+        var attr = AttributedString(cased(t.renderedString, casing: t.casing))
+        var font = fontFor(t, weight: wt)
+        if t.italic == true { font = font.italic() }
+        attr.font = font
+        attr.foregroundColor = fg
+        if let bg = MatchStyle.color(t.background) { attr.backgroundColor = bg }
+        if let tracking = t.tracking { attr.kern = tracking }
+        if t.underline == true { attr.underlineStyle = .single }
+        if t.strike == true { attr.strikethroughStyle = .single }
+        return attr
     }
 }
 
+// MARK: - 4. Button (P0 styles/lit/busy/compact + P1 shared surface chrome)
+
 private struct ButtonNodeView: View {
+    let node: MatchNode
     let button: MatchButton
-    let nodeTap: MatchTap?
     let expanded: Bool
     let ctx: MatchRenderContext
 
     var body: some View {
-        let tap = button.tap ?? nodeTap
-        let r = CGFloat(button.radius ?? 14)
-        let padH = CGFloat(button.padX ?? button.pad ?? 0)
-        let padV = CGFloat(button.padY ?? button.pad ?? 0)
-        let fg = MatchStyle.color(button.color) ?? .white
+        let tap = button.tap ?? node.tap
+        let style = button.style ?? "primary"
+        let isGlass = node.surface == "glass" || node.surface == "glass-tint" || node.surface == "glass-dark" || style == "glass" || style == "glass-prominent"
+        let toneCol = MatchTheme.toneColor(button.tone ?? node.tone) ?? Color.accentColor
+
+        let defaultBg: String? = {
+            if node.bg != nil || isGlass { return nil }
+            switch style {
+            case "primary": return button.tone == "red" ? "#FF453A" : nil
+            case "chip": return button.lit == true ? nil : nil
+            default: return nil
+            }
+        }()
+
+        let fg: Color = {
+            if let c = MatchStyle.color(button.color) { return c }
+            switch style {
+            case "outline", "plain", "cancel": return MatchTheme.toneColor(button.tone ?? node.tone) ?? .primary
+            case "chip": return button.lit == true ? .white : (MatchTheme.toneColor(button.tone ?? node.tone) ?? .primary)
+            default: return .white
+            }
+        }()
 
         let content = Group {
-            if let kids = button.children, !kids.isEmpty {
-                HStack(spacing: 6) {
-                    ForEach(Array(kids.enumerated()), id: \.offset) { _, ch in MatchNodeView(node: ch, ctx: ctx) }
-                }
+            if button.busy == true {
+                ProgressView().tint(fg)
+            } else if let kids = button.children, !kids.isEmpty {
+                HStack(spacing: 6) { MatchChildren(kids, ctx: ctx) }
             } else {
-                HStack(spacing: 6) {
+                HStack(spacing: button.compact == true ? 4 : 6) {
                     if let sym = MatchStyle.sfSymbol(button.icon) {
-                        Image(systemName: sym).font(.system(size: 16, weight: .semibold))
+                        Image(systemName: sym).font(.system(size: button.compact == true ? 13 : 16, weight: .semibold))
                     }
                     if let label = button.label {
-                        Text(label.renderedString).font(.system(size: 15, weight: .semibold))
+                        Text(label.renderedString).font(.system(size: button.compact == true ? 13 : 15, weight: .semibold))
                     }
                     if let sym = MatchStyle.sfSymbol(button.trailingIcon) {
                         Image(systemName: sym).font(.system(size: 13, weight: .semibold))
@@ -336,68 +952,214 @@ private struct ButtonNodeView: View {
                 }
             }
         }
-        let isGlass = button.surface == "glass" || button.surface == "glass-tint" || button.style == "glass"
-        let styledContent = content
+
+        let hasCustomPad = node.pad != nil || node.padX != nil || node.padY != nil
+        let defaultPadH: CGFloat = hasCustomPad ? 0 : (style == "plain" || style == "icon" ? 0 : (button.compact == true || style == "chip" ? 12 : 16))
+        let defaultPadV: CGFloat = hasCustomPad ? 0 : (style == "plain" || style == "icon" ? 0 : (button.compact == true || style == "chip" ? 6 : 11))
+
+        let fallbackFill: Color? = {
+            if node.bg != nil || isGlass || defaultBg != nil { return nil }
+            switch style {
+            case "primary": return toneCol
+            case "chip": return button.lit == true ? toneCol : Color.primary.opacity(0.10)
+            case "tool", "round": return Color.primary.opacity(0.10)
+            default: return nil
+            }
+        }()
+
+        let styledBase = content
             .foregroundStyle(fg)
-            .padding(.horizontal, padH)
-            .padding(.vertical, padV)
-            .frame(width: button.w.map { CGFloat($0) }, height: button.h.map { CGFloat($0) })
-            .frame(maxWidth: (button.fill == true || expanded) && button.w == nil ? .infinity : nil)
-            .background { if !isGlass, let bg = button.bg { MatchBackdrop(spec: bg) } }
-            .matchClipIfNeeded(radius: r, enabled: !isGlass && r > 0)
+            .padding(.horizontal, defaultPadH)
+            .padding(.vertical, defaultPadV)
+            .background { if let fallbackFill { fallbackFill } }
+            .matchSurfaceChrome(
+                node,
+                expanded: expanded,
+                interactive: true,
+                defaultRadius: style == "chip" || style == "round" ? 999 : 14,
+                surfaceOverride: isGlass ? (node.surface ?? "glass") : node.surface,
+                bgOverride: node.bg ?? defaultBg
+            )
             .overlay {
-                if !isGlass, let bd = button.border, bd != "none", let c = MatchStyle.color(bd) {
-                    RoundedRectangle(cornerRadius: r >= 999 ? 999 : r, style: .continuous).strokeBorder(c, lineWidth: 1)
+                if style == "outline" && node.border == nil {
+                    RoundedRectangle(cornerRadius: CGFloat(node.radius ?? 14), style: .continuous)
+                        .strokeBorder(toneCol.opacity(0.5), lineWidth: 1)
                 }
             }
-            .matchGlass(surface: isGlass ? (button.surface ?? "glass") : nil, tint: MatchStyle.color(button.bg), interactive: true, radius: r)
 
         if let items = button.items, !items.isEmpty {
-            Menu {
-                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                    if item.style == "divider" || (item.label == nil && item.icon == nil) {
-                        Divider()
-                    } else {
-                        Button(role: item.tone == "red" ? .destructive : nil) {
-                            if let t = item.tap { ctx.tap(t) }
-                        } label: {
-                            if let sym = MatchStyle.sfSymbol(item.icon) {
-                                Label(item.label?.renderedString ?? "", systemImage: sym)
-                            } else {
-                                Text(item.label?.renderedString ?? "")
-                            }
-                        }
-                        .disabled(item.off ?? false)
-                    }
-                }
-            } label: { styledContent }
+            Menu { matchMenuItems(items, ctx: ctx) } label: { styledBase }
                 .disabled(button.off ?? false)
         } else {
             Button {
                 if let tap { ctx.tap(tap) }
-            } label: { styledContent }
+            } label: { styledBase }
                 .buttonStyle(.plain)
                 .disabled(button.off ?? false)
         }
     }
 }
 
+// MARK: - 5. Input (P5: covers every native SwiftUI control kind)
+
 private struct InputNodeView: View {
+    let node: MatchNode
     let input: MatchInput
-    let tap: MatchTap?
     let ctx: MatchRenderContext
     @State private var draft = ""
+    @FocusState private var focused: Bool
+
+    private func send(_ value: String) {
+        if let tap = node.tap { ctx.onTap(tap.action, value) }
+    }
+
+    private func submitLbl(_ raw: String?) -> SwiftUI.SubmitLabel {
+        switch raw {
+        case "go": return .go
+        case "search": return .search
+        case "send": return .send
+        case "next": return .next
+        default: return .done
+        }
+    }
+
+    private func keyboardType(_ kind: String?) -> UIKeyboardType {
+        switch kind {
+        case "email": return .emailAddress
+        case "number": return .decimalPad
+        case "url": return .URL
+        case "phone": return .phonePad
+        default: return .default
+        }
+    }
 
     var body: some View {
-        TextField(input.placeholder?.renderedString ?? "", text: $draft)
-            .font(.system(size: CGFloat(input.size ?? 16), weight: .semibold))
-            .foregroundStyle(MatchStyle.color(input.color) ?? .white)
-            .padding(12)
-            .background(MatchStyle.color(input.bg) ?? Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: CGFloat(input.radius ?? 12)))
-            .onAppear { draft = input.value ?? "" }
-            .onSubmit { if let tap { ctx.onTap(tap.action, draft) } }
+        let kind = input.kind ?? "text"
+        let disabled = input.off ?? false
+
+        Group {
+            switch kind {
+            case "slider":
+                let lo = input.min ?? 0
+                let hi = input.max ?? 100
+                let val = Binding<Double>(
+                    get: { Double(input.value ?? "") ?? lo },
+                    set: { send(String(format: "%.2f", $0)) }
+                )
+                if let step = input.step, step > 0 {
+                    Slider(value: val, in: lo...hi, step: step)
+                } else {
+                    Slider(value: val, in: lo...hi)
+                }
+
+            case "stepper":
+                let lo = input.min ?? 0
+                let hi = input.max ?? 100
+                let step = input.step ?? 1
+                let val = Binding<Double>(
+                    get: { Double(input.value ?? "") ?? lo },
+                    set: { send(String(Int($0.rounded()))) }
+                )
+                Stepper(value: val, in: lo...hi, step: step) {
+                    Text(input.label?.renderedString ?? "\(Int(val.wrappedValue))")
+                }
+
+            case "date", "time", "datetime":
+                let comps: DatePickerComponents = kind == "time" ? .hourAndMinute : (kind == "datetime" ? [.date, .hourAndMinute] : .date)
+                let iso = ISO8601DateFormatter()
+                let val = Binding<Date>(
+                    get: { iso.date(from: input.value ?? "") ?? Date() },
+                    set: { send(iso.string(from: $0)) }
+                )
+                DatePicker(input.label?.renderedString ?? "", selection: val, displayedComponents: comps)
+
+            case "color":
+                let val = Binding<Color>(
+                    get: { MatchStyle.color(input.value) ?? .accentColor },
+                    set: { send(hexString(from: $0)) }
+                )
+                ColorPicker(input.label?.renderedString ?? "Color", selection: val)
+
+            case "pick":
+                let items = input.items ?? []
+                let sel = Binding<String>(
+                    get: { input.value ?? items.first?.x ?? "" },
+                    set: { send($0) }
+                )
+                let picker = Picker(input.label?.renderedString ?? "", selection: sel) {
+                    ForEach(items, id: \.x) { item in
+                        Text(item.label.renderedString).tag(item.x)
+                    }
+                }
+                switch input.pickStyle {
+                case "segmented": picker.pickerStyle(.segmented)
+                case "wheel": picker.pickerStyle(.wheel)
+                case "inline": picker.pickerStyle(.inline)
+                default: picker.pickerStyle(.menu)
+                }
+
+            case "progress":
+                if let raw = input.value, let v = Double(raw) {
+                    ProgressView(value: min(max(v, 0), 1)) {
+                        if let lbl = input.label { Text(lbl.renderedString) }
+                    }
+                    .tint(MatchStyle.color(input.color) ?? MatchTheme.toneColor(node.tone))
+                } else {
+                    ProgressView(input.label?.renderedString ?? "")
+                        .tint(MatchStyle.color(input.color) ?? MatchTheme.toneColor(node.tone))
+                }
+
+            case "password":
+                SecureField(input.placeholder?.renderedString ?? "", text: $draft)
+                    .font(.system(size: CGFloat(input.size ?? 16), weight: .regular))
+                    .foregroundStyle(MatchStyle.color(input.color) ?? .primary)
+                    .padding(12)
+                    .background(MatchStyle.color(input.bg) ?? Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: CGFloat(input.radius ?? 12)))
+                    .focused($focused)
+                    .submitLabel(submitLbl(input.submitLabel))
+                    .onSubmit { send(draft) }
+                    .onChange(of: draft) { _, new in if input.live == true && new != (input.value ?? "") { send(new) } }
+
+            default:
+                TextField(
+                    input.placeholder?.renderedString ?? "",
+                    text: $draft,
+                    axis: kind == "multiline" ? .vertical : .horizontal
+                )
+                .lineLimit(kind == "multiline" ? 3...8 : 1...1)
+                .keyboardType(keyboardType(kind))
+                .font(.system(size: CGFloat(input.size ?? 16), weight: .regular))
+                .foregroundStyle(MatchStyle.color(input.color) ?? .primary)
+                .padding(12)
+                .background(MatchStyle.color(input.bg) ?? Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: CGFloat(input.radius ?? 12)))
+                .focused($focused)
+                .submitLabel(submitLbl(input.submitLabel))
+                .onSubmit { send(draft) }
+                .onChange(of: draft) { _, new in if input.live == true && new != (input.value ?? "") { send(new) } }
+            }
+        }
+        .disabled(disabled)
+        .onAppear {
+            draft = input.value ?? ""
+            if input.focus == true { focused = true }
+        }
+        .onChange(of: input.value) { _, new in
+            if let new, new != draft { draft = new }
+        }
+        .onChange(of: input.focus) { _, new in
+            if let new { focused = new }
+        }
+    }
+
+    private func hexString(from color: Color) -> String {
+        let ui = UIColor(color)
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        ui.getRed(&r, green: &g, blue: &b, alpha: &a)
+        return String(format: "#%02X%02X%02X", Int(r * 255), Int(g * 255), Int(b * 255))
     }
 }
+
+// MARK: - 6. Toggle
 
 private struct ToggleNodeView: View {
     let toggle: MatchToggle
@@ -406,133 +1168,433 @@ private struct ToggleNodeView: View {
 
     var body: some View {
         Toggle(isOn: Binding(get: { toggle.on }, set: { _ in if let tap { ctx.tap(tap) } })) {
-            TextNodeView(text: toggle.label)
+            TextNodeView(text: toggle.label, nodeTone: nil)
         }
+        .disabled(toggle.off ?? false)
     }
 }
 
+// MARK: - 7. Image (P0 initials avatar + ring + dot, P2 symbolEffect, P6 symbolRenderingMode)
+
 private struct ImageNodeView: View {
     let image: MatchImage
+    let nodeTone: String?
     let tap: MatchTap?
     let ctx: MatchRenderContext
 
+    @ViewBuilder
+    private func applySymbolStyle<V: View>(_ v: V) -> some View {
+        let colors = (image.colors ?? []).compactMap { MatchStyle.color($0) }
+        let base: AnyView = {
+            switch image.mode {
+            case "hierarchical": return AnyView(v.symbolRenderingMode(.hierarchical))
+            case "palette":
+                if colors.count >= 2 { return AnyView(v.symbolRenderingMode(.palette).foregroundStyle(colors[0], colors[1])) }
+                return AnyView(v.symbolRenderingMode(.palette))
+            case "multicolor": return AnyView(v.symbolRenderingMode(.multicolor))
+            default: return AnyView(v)
+            }
+        }()
+        switch image.effect {
+        case "pulse": base.symbolEffect(.pulse)
+        case "bounce": base.symbolEffect(.bounce, value: image.icon)
+        case "wiggle": base.symbolEffect(.wiggle)
+        case "breathe": base.symbolEffect(.breathe)
+        default: base
+        }
+    }
+
     var body: some View {
+        let sz = CGFloat(image.size ?? 44)
+        let r = CGFloat(image.radius ?? 0)
         let view = Group {
             if let vec = image.vec, let vector = ctx.vectors[vec] {
-                MatchVectorDrawing(vector: vector, currentColor: MatchStyle.color(image.color) ?? .white)
-                    .frame(width: (image.w ?? image.size).map { CGFloat($0) }, height: (image.h ?? image.size).map { CGFloat($0) })
-                    .clipShape(RoundedRectangle(cornerRadius: CGFloat(image.radius ?? 0), style: .continuous))
+                let aspect = vector.vb.count == 4 && vector.vb[3] > 0 ? CGFloat(vector.vb[2] / vector.vb[3]) : 1
+                MatchVectorDrawing(vector: vector, currentColor: MatchStyle.color(image.color) ?? MatchTheme.toneColor(nodeTone) ?? .primary)
+                    .aspectRatio(aspect, contentMode: .fit)
+                    .frame(width: image.fill == true ? nil : (image.w ?? image.size).map { CGFloat($0) }, height: (image.h ?? image.size).map { CGFloat($0) })
+                    .frame(maxWidth: image.fill == true ? .infinity : nil)
+                    .clipShape(RoundedRectangle(cornerRadius: r >= 999 ? 999 : r, style: .continuous))
                     .rotationEffect(.degrees(image.rot ?? 0))
                     .blur(radius: CGFloat(image.blur ?? 0))
             } else if let sym = image.sfSymbol ?? MatchStyle.sfSymbol(image.icon) {
-                Image(systemName: sym)
+                let icon = Image(systemName: sym)
                     .font(.system(size: CGFloat(image.size ?? 18), weight: image.weight == nil ? .semibold : MatchStyle.fontWeight(image.weight)))
-                    .foregroundStyle(MatchStyle.color(image.color) ?? .white)
+                    .foregroundStyle(MatchStyle.color(image.color) ?? MatchTheme.toneColor(nodeTone) ?? .primary)
                     .rotationEffect(.degrees(image.rot ?? 0))
+                applySymbolStyle(icon)
             } else if let urlStr = image.url, let url = URL(string: urlStr) {
                 AsyncImage(url: url) { phase in
-                    if let img = phase.image { img.resizable().scaledToFill() } else { Color.white.opacity(0.1) }
+                    if let img = phase.image {
+                        img.resizable().aspectRatio(image.ratio.map { CGFloat($0) }, contentMode: image.fit == "contain" ? .fit : .fill)
+                    } else { Color.primary.opacity(0.1) }
                 }
-                .frame(width: (image.w ?? image.size).map { CGFloat($0) }, height: (image.h ?? image.size).map { CGFloat($0) })
-                .clipShape(RoundedRectangle(cornerRadius: CGFloat(image.radius ?? 0), style: .continuous))
+                .frame(width: image.fill == true ? nil : (image.w ?? image.size).map { CGFloat($0) }, height: (image.h ?? image.size).map { CGFloat($0) })
+                .frame(maxWidth: image.fill == true ? .infinity : nil)
+                .clipShape(RoundedRectangle(cornerRadius: r >= 999 ? 999 : r, style: .continuous))
+            } else if let ini = image.initials {
+                let bg = Color(hue: Double(image.hue ?? 200) / 360.0, saturation: 0.58, brightness: 0.52)
+                ZStack {
+                    Circle().fill(bg)
+                    Text(ini).font(.system(size: sz * 0.38, weight: .semibold)).foregroundStyle(.white)
+                }
+                .frame(width: sz, height: sz)
+            }
+        }
+        .overlay {
+            if image.ring == true {
+                Circle().strokeBorder(Color(.systemBackground), lineWidth: 2)
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if image.dot == true {
+                Circle().fill(Color.green).frame(width: max(8, sz * 0.24), height: max(8, sz * 0.24))
+                    .overlay(Circle().strokeBorder(Color(.systemBackground), lineWidth: 1.5))
             }
         }
         if let tap { Button { ctx.tap(tap) } label: { view }.buttonStyle(.plain) } else { view }
     }
 }
 
+// MARK: - 8. List (P7 native List/Form + sticky, P8 adaptive Grid + Scroll + carousel)
+
 private struct ListNodeView: View {
     let list: MatchList
     let ctx: MatchRenderContext
+    @State private var scrollPos: Int?
+    @State private var itemCenters: [Int: CGFloat] = [:]
+    @State private var hasAppeared = false
 
     var body: some View {
         let kids = list.children ?? []
         let gap = CGFloat(list.gap ?? 10)
-        if let cols = list.cols, let count = cols.first, count > 0 {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: gap), count: count), spacing: gap) {
-                ForEach(Array(kids.enumerated()), id: \.offset) { _, ch in MatchNodeView(node: ch, ctx: ctx) }
+
+        if let miw = list.minItemW, miw > 0 {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: CGFloat(miw)), spacing: gap)], spacing: gap) {
+                MatchChildren(kids, ctx: ctx)
             }
-        } else if list.dir == "h" {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: gap) {
-                    ForEach(Array(kids.enumerated()), id: \.offset) { _, ch in MatchNodeView(node: ch, ctx: ctx) }
+        } else if let cols = list.cols, let count = cols.first, count > 0 {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: gap), count: count), spacing: gap) {
+                MatchChildren(kids, ctx: ctx)
+            }
+        } else if list.dir == "sv" {
+            // P8: Nested vertical ScrollView + ScrollViewReader + defaultScrollAnchor
+            ScrollViewReader { proxy in
+                ScrollView(showsIndicators: false) {
+                    LazyVStack(alignment: .leading, spacing: gap) {
+                        ForEach(matchIndexed(kids)) { item in
+                            MatchNodeView(node: item.node, ctx: ctx).id(item.node.id ?? "")
+                        }
+                    }
+                }
+                .defaultScrollAnchor(list.anchor == "bottom" ? .bottom : .top)
+                .onChange(of: list.scrollTo) { _, target in
+                    if let target, !target.isEmpty {
+                        withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo(target, anchor: .bottom) }
+                    }
                 }
             }
+        } else if list.dir == "h" {
+            let sortedCenters = itemCenters.keys.sorted().compactMap { itemCenters[$0] }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: gap) {
+                    ForEach(matchIndexed(kids)) { item in
+                        let idx = item.offset
+                        let ch = item.node
+                        let itemView = Group {
+                            if list.itemWidth == "p" {
+                                MatchNodeView(node: ch, ctx: ctx).containerRelativeFrame(.horizontal)
+                            } else {
+                                MatchNodeView(node: ch, ctx: ctx)
+                            }
+                        }
+                        .background {
+                            GeometryReader { g in
+                                Color.clear.preference(key: MatchItemCentersKey.self, value: [idx: g.frame(in: .named("matchHScroll")).midX])
+                            }
+                        }
+                        if list.effect == "c" {
+                            itemView.scrollTransition { content, phase in
+                                content
+                                    .scaleEffect(phase.isIdentity ? 1.0 : 0.92)
+                                    .opacity(phase.isIdentity ? 1.0 : 0.72)
+                            }
+                            .id(idx)
+                        } else {
+                            itemView.id(idx)
+                        }
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .coordinateSpace(name: "matchHScroll")
+            .onPreferenceChange(MatchItemCentersKey.self) { itemCenters = $0 }
+            .matchScrollTargetBehavior(list.snap, centers: sortedCenters)
+            .contentMargins(.horizontal, CGFloat(list.peek ?? 0), for: .scrollContent)
+            .matchScrollPosition(id: $scrollPos, snap: list.snap)
             .scrollClipDisabled()
             .fixedSize(horizontal: false, vertical: true)
+            .onAppear {
+                scrollPos = list.index
+                hasAppeared = true
+            }
+            .onChange(of: list.index) { _, new in
+                if scrollPos != new {
+                    withAnimation(.snappy(duration: 0.22)) { scrollPos = new }
+                }
+            }
+            .onChange(of: scrollPos) { _, new in
+                guard hasAppeared, let new, let action = list.indexAction else { return }
+                if list.index != nil && new != list.index {
+                    ctx.onTap(action, String(new))
+                } else if list.index == nil && new != 0 {
+                    ctx.onTap(action, String(new))
+                }
+            }
+        } else if let style = list.style, style == "inset" || style == "grouped" || (style == "plain" && list.sticky != true) {
+            // P7: Real SwiftUI List with Sections, swipeActions, onDelete, onMove
+            let listView = List {
+                ForEach(matchIndexed(kids)) { item in
+                    let ch = item.node
+                    if case .stack(let st) = ch.kind, st.isSection == true {
+                        let rows = Array((st.children ?? []).dropFirst())
+                        Section {
+                            ForEach(matchIndexed(rows)) { rowItem in
+                                MatchNodeView(node: rowItem.node, ctx: ctx)
+                            }
+                            .onDelete { offsets in
+                                if let da = list.deleteAction, let first = offsets.first { ctx.onTap(da, String(first)) }
+                            }
+                            .onMove { from, to in
+                                if let ma = list.moveAction, let f = from.first { ctx.onTap(ma, "\(f),\(to)") }
+                            }
+                        } header: {
+                            if let hd = st.sectionHeader { Text(hd.renderedString) }
+                        } footer: {
+                            if let ft = st.sectionFooter { Text(ft.renderedString) }
+                        }
+                    } else {
+                        MatchNodeView(node: ch, ctx: ctx)
+                    }
+                }
+                .onDelete { offsets in
+                    if let da = list.deleteAction, let first = offsets.first { ctx.onTap(da, String(first)) }
+                }
+                .onMove { from, to in
+                    if let ma = list.moveAction, let f = from.first { ctx.onTap(ma, "\(f),\(to)") }
+                }
+            }
+            .frame(minHeight: 220)
+            if style == "inset" { listView.listStyle(.insetGrouped) }
+            else if style == "grouped" { listView.listStyle(.grouped) }
+            else { listView.listStyle(.plain) }
+        } else if list.sticky == true {
+            LazyVStack(alignment: .leading, spacing: gap, pinnedViews: .sectionHeaders) {
+                ForEach(matchIndexed(kids)) { item in
+                    let ch = item.node
+                    if case .stack(let st) = ch.kind, st.isSection == true {
+                        let all = st.children ?? []
+                        Section {
+                            MatchChildren(Array(all.dropFirst()), ctx: ctx)
+                        } header: {
+                            if let first = all.first { MatchNodeView(node: first, ctx: ctx) }
+                        }
+                    } else {
+                        MatchNodeView(node: ch, ctx: ctx)
+                    }
+                }
+            }
         } else {
             LazyVStack(alignment: .leading, spacing: gap) {
-                ForEach(Array(kids.enumerated()), id: \.offset) { _, ch in MatchNodeView(node: ch, ctx: ctx) }
+                MatchChildren(kids, ctx: ctx)
             }
         }
     }
 }
 
+// MARK: - 9. Chart (P0 bar & ring + P10 Swift Charts multi-series/bars/pie/donut/selection)
+
 private struct ChartNodeView: View {
     let chart: MatchChart
+    let nodeTone: String?
     let ctx: MatchRenderContext
+    @State private var selectedX: Int?
 
     var body: some View {
-        let accent = MatchStyle.color(chart.color) ?? Color(red: 0.62, green: 0.91, blue: 0.44)
-        let track = MatchStyle.color(chart.bg) ?? Color.white.opacity(0.14)
-        let pts = chart.points ?? []
-        let h = CGFloat(chart.h ?? 150)
-        let yLabels = chart.yLabels ?? []
-        let xLabels = chart.xLabels ?? []
+        let accent = MatchStyle.color(chart.color) ?? MatchTheme.toneColor(nodeTone) ?? Color(red: 0.62, green: 0.91, blue: 0.44)
+        let track = MatchStyle.color(chart.bg) ?? Color.primary.opacity(0.14)
+        let kind = chart.kind ?? "line"
 
-        VStack(spacing: 8) {
-            HStack(alignment: .center, spacing: 8) {
-                Canvas { gc, size in
-                    guard pts.count >= 2 else { return }
-                    let minV = pts.min() ?? 0
-                    let maxV = pts.max() ?? 1
-                    let span = max(maxV - minV, 1e-6)
-                    let padY: CGFloat = 10
-                    let plotW = size.width - 6
-                    let plotH = size.height - padY * 2
-                    let gridCount = chart.grid ?? 3
-                    for i in 0..<gridCount {
-                        let y = padY + plotH * CGFloat(i) / CGFloat(max(gridCount - 1, 1))
-                        var g = Path(); g.move(to: CGPoint(x: 0, y: y)); g.addLine(to: CGPoint(x: plotW, y: y))
-                        gc.stroke(g, with: .color(track), style: StrokeStyle(lineWidth: 1, dash: [3, 4]))
-                    }
-                    var vRule = Path(); vRule.move(to: CGPoint(x: plotW, y: padY)); vRule.addLine(to: CGPoint(x: plotW, y: padY + plotH))
-                    gc.stroke(vRule, with: .color(track), lineWidth: 1)
+        if kind == "bar" {
+            // P0: Progress bar
+            let v = min(max(chart.value ?? 0, 0), 1)
+            let h = CGFloat(chart.h ?? 8)
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(track)
+                    Capsule().fill(accent).frame(width: geo.size.width * v)
+                }
+            }
+            .frame(height: h)
+        } else if kind == "ring" {
+            // P0: Progress ring with optional centered children
+            let v = min(max(chart.value ?? 0, 0), 1)
+            let sz = CGFloat(chart.size ?? 72)
+            let sw = CGFloat(chart.strokeWidth ?? 7)
+            ZStack {
+                Circle().stroke(track, lineWidth: sw)
+                Circle()
+                    .trim(from: 0, to: v)
+                    .stroke(accent, style: StrokeStyle(lineWidth: sw, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                if let kids = chart.children, !kids.isEmpty {
+                    VStack(spacing: 2) { MatchChildren(kids, ctx: ctx) }
+                }
+            }
+            .frame(width: sz, height: sz)
+        } else if kind == "pie" || kind == "donut" {
+            // P10: Swift Charts SectorMark
+            let pts = chart.points ?? []
+            let labels = chart.xLabels ?? []
+            let palette: [Color] = [accent, .blue, .orange, .purple, .pink, .teal]
+            let sz = CGFloat(chart.size ?? chart.h ?? 160)
+            Chart {
+                ForEach(Array(pts.enumerated()), id: \.offset) { idx, val in
+                    let lbl = idx < labels.count ? labels[idx] : "S\(idx + 1)"
+                    SectorMark(
+                        angle: .value(lbl, max(0, val)),
+                        innerRadius: kind == "donut" ? .ratio(0.58) : .ratio(0),
+                        angularInset: 1.5
+                    )
+                    .cornerRadius(4)
+                    .foregroundStyle(palette[idx % palette.count])
+                }
+            }
+            .frame(height: sz)
+        } else if kind == "bars" || (chart.series != nil && !(chart.series!.isEmpty)) || chart.selectAction != nil {
+            // P10: Swift Charts multi-series / bar / interactive selection
+            let series: [MatchChartSeries] = {
+                if let s = chart.series, !s.isEmpty { return s }
+                return [MatchChartSeries(name: "Series", points: chart.points ?? [], color: chart.color)]
+            }()
+            let xLabels = chart.xLabels ?? []
+            let h = CGFloat(chart.h ?? 160)
+            let palette: [Color] = [accent, .blue, .orange, .purple, .pink, .teal]
 
-                    var line = Path()
-                    var last = CGPoint.zero
-                    for (idx, val) in pts.enumerated() {
-                        let x = plotW * CGFloat(idx) / CGFloat(pts.count - 1)
-                        let y = padY + plotH * (1 - CGFloat((val - minV) / span))
-                        last = CGPoint(x: x, y: y)
-                        if idx == 0 { line.move(to: last) } else { line.addLine(to: last) }
-                    }
-                    gc.stroke(line, with: .color(accent), style: StrokeStyle(lineWidth: CGFloat(chart.strokeWidth ?? 2), lineCap: .round, lineJoin: .round))
-                    if chart.dot ?? false {
-                        gc.fill(Path(ellipseIn: CGRect(x: last.x - 13, y: last.y - 13, width: 26, height: 26)), with: .color(accent.opacity(0.18)))
-                        gc.fill(Path(ellipseIn: CGRect(x: last.x - 4.2, y: last.y - 4.2, width: 8.4, height: 8.4)), with: .color(accent))
+            Chart {
+                ForEach(Array(series.enumerated()), id: \.offset) { sIdx, ser in
+                    let col = MatchStyle.color(ser.color) ?? palette[sIdx % palette.count]
+                    let sName = ser.name ?? "S\(sIdx + 1)"
+                    ForEach(Array(ser.points.enumerated()), id: \.offset) { idx, val in
+                        if kind == "bars" {
+                            BarMark(x: .value("X", idx), y: .value("Y", val))
+                                .foregroundStyle(col)
+                                .cornerRadius(4)
+                        } else {
+                            if chart.area == true || kind == "area" {
+                                AreaMark(x: .value("X", idx), y: .value("Y", val), series: .value("S", sName))
+                                    .foregroundStyle(col.opacity(0.22))
+                            }
+                            LineMark(x: .value("X", idx), y: .value("Y", val), series: .value("S", sName))
+                                .foregroundStyle(col)
+                                .lineStyle(StrokeStyle(lineWidth: CGFloat(chart.strokeWidth ?? 2), lineCap: .round, lineJoin: .round))
+                        }
                     }
                 }
-                .frame(height: h)
+                if let sel = selectedX {
+                    RuleMark(x: .value("Selected", sel))
+                        .foregroundStyle(Color.primary.opacity(0.35))
+                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                }
+            }
+            .chartXAxis(chart.axis == "none" ? .hidden : .automatic)
+            .chartYAxis(chart.axis == "none" ? .hidden : .automatic)
+            .chartXSelection(value: $selectedX)
+            .onChange(of: selectedX) { _, new in
+                if let new, let sa = chart.selectAction { ctx.onTap(sa, String(new)) }
+            }
+            .frame(height: h)
+            .overlay(alignment: .bottomLeading) {
+                if !xLabels.isEmpty && chart.axis != "none" { EmptyView() }
+            }
+        } else {
+            // Fast Canvas path for single-series line/area & axis-less sparklines
+            let pts = chart.points ?? []
+            let h = CGFloat(chart.h ?? 150)
+            let yLabels = chart.yLabels ?? []
+            let xLabels = chart.xLabels ?? []
 
-                if !yLabels.isEmpty {
-                    VStack(alignment: .trailing) {
-                        ForEach(Array(yLabels.enumerated()), id: \.offset) { idx, lbl in
-                            if idx > 0 { Spacer(minLength: 0) }
-                            Text(lbl).font(.system(size: 12, weight: .medium)).foregroundStyle(Color.white.opacity(0.65)).monospacedDigit()
+            VStack(spacing: 8) {
+                HStack(alignment: .center, spacing: 8) {
+                    Canvas { gc, size in
+                        guard pts.count >= 2 else { return }
+                        var minV = pts.min() ?? 0
+                        var maxV = pts.max() ?? 1
+                        if case .range(let lo, let hi) = chart.domain {
+                            minV = lo; maxV = hi
+                        } else if chart.domain == .padded {
+                            let rawSpan = max(maxV - minV, 1e-6)
+                            minV -= rawSpan * 0.1
+                            maxV += rawSpan * 0.1
+                        }
+                        let span = max(maxV - minV, 1e-6)
+                        let padY: CGFloat = 10
+                        let plotW = size.width - 6
+                        let plotH = size.height - padY * 2
+                        let gridCount = chart.grid ?? 3
+                        if chart.axis != "none" {
+                            for i in 0..<gridCount {
+                                let y = padY + plotH * CGFloat(i) / CGFloat(max(gridCount - 1, 1))
+                                var g = Path(); g.move(to: CGPoint(x: 0, y: y)); g.addLine(to: CGPoint(x: plotW, y: y))
+                                gc.stroke(g, with: .color(track), style: StrokeStyle(lineWidth: 1, dash: [3, 4]))
+                            }
+                            var vRule = Path(); vRule.move(to: CGPoint(x: plotW, y: padY)); vRule.addLine(to: CGPoint(x: plotW, y: padY + plotH))
+                            gc.stroke(vRule, with: .color(track), lineWidth: 1)
+                        }
+
+                        var line = Path()
+                        var last = CGPoint.zero
+                        var areaPath = Path()
+                        for (idx, rawVal) in pts.enumerated() {
+                            let val = min(max(rawVal, minV), maxV)
+                            let x = plotW * CGFloat(idx) / CGFloat(pts.count - 1)
+                            let y = padY + plotH * (1 - CGFloat((val - minV) / span))
+                            last = CGPoint(x: x, y: y)
+                            if idx == 0 { line.move(to: last); areaPath.move(to: last) } else { line.addLine(to: last); areaPath.addLine(to: last) }
+                        }
+                        if chart.area == true || kind == "area" {
+                            areaPath.addLine(to: CGPoint(x: plotW, y: padY + plotH))
+                            areaPath.addLine(to: CGPoint(x: 0, y: padY + plotH))
+                            areaPath.closeSubpath()
+                            gc.fill(areaPath, with: .linearGradient(Gradient(colors: [accent.opacity(0.25), accent.opacity(0)]), startPoint: CGPoint(x: 0, y: padY), endPoint: CGPoint(x: 0, y: padY + plotH)))
+                        }
+                        gc.stroke(line, with: .color(accent), style: StrokeStyle(lineWidth: CGFloat(chart.strokeWidth ?? 2), lineCap: .round, lineJoin: .round))
+                        if chart.dot ?? false {
+                            gc.fill(Path(ellipseIn: CGRect(x: last.x - 13, y: last.y - 13, width: 26, height: 26)), with: .color(accent.opacity(0.18)))
+                            gc.fill(Path(ellipseIn: CGRect(x: last.x - 4.2, y: last.y - 4.2, width: 8.4, height: 8.4)), with: .color(accent))
                         }
                     }
                     .frame(height: h)
-                }
-            }
-            if !xLabels.isEmpty {
-                HStack {
-                    ForEach(Array(xLabels.enumerated()), id: \.offset) { idx, lbl in
-                        if idx > 0 { Spacer(minLength: 0) }
-                        Text(lbl).font(.system(size: 12, weight: .medium)).foregroundStyle(Color.white.opacity(0.65))
+
+                    if !yLabels.isEmpty && chart.axis != "none" {
+                        VStack(alignment: .trailing) {
+                            ForEach(Array(yLabels.enumerated()), id: \.offset) { idx, lbl in
+                                if idx > 0 { Spacer(minLength: 0) }
+                                Text(lbl).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary).monospacedDigit()
+                            }
+                        }
+                        .frame(height: h)
                     }
                 }
-                .padding(.trailing, 34)
+                if !xLabels.isEmpty && chart.axis != "none" {
+                    HStack {
+                        ForEach(Array(xLabels.enumerated()), id: \.offset) { idx, lbl in
+                            if idx > 0 { Spacer(minLength: 0) }
+                            Text(lbl).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.trailing, 34)
+                }
             }
         }
     }

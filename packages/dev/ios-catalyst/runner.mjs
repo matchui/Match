@@ -62,6 +62,8 @@ function plist() {
 export function catalystSources() {
   return [
     path.join(matchIosDir, 'MatchWire.swift'),
+    path.join(matchIosDir, 'MatchIconMap.swift'),
+    path.join(matchIosDir, 'MatchVector.swift'),
     path.join(matchIosDir, 'MatchRenderer.swift'),
     path.join(here, 'main.swift'),
   ]
