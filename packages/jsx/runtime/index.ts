@@ -2107,9 +2107,17 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
         },
         stateJson(): string {
           if (def.serializeState) return def.serializeState(getScope(ctx, '').states);
-          const scopes: Record<string, any[]> = {};
-          for (const [path, scope] of ctx.scopes) scopes[path] = scope.states;
-          return JSON.stringify({ scopes });
+          const scopes: Record<string, Array<{ i: number; v: any }>> = {};
+          for (const [path, scope] of ctx.scopes) {
+            const plain: Array<{ i: number; v: any }> = [];
+            for (let i = 0; i < scope.states.length; i++) {
+              const slot = scope.states[i];
+              if (slot && typeof slot === 'object' && typeof slot.hook === 'string') continue;
+              plain.push({ i, v: slot });
+            }
+            if (plain.length) scopes[path] = plain;
+          }
+          return JSON.stringify({ v: def.version, scopes });
         },
       };
 
@@ -2161,11 +2169,15 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
         }
         try {
           const parsed = JSON.parse(stateJson);
-          if (!parsed || typeof parsed !== 'object' || !parsed.scopes) return false;
-          for (const [path, states] of Object.entries(parsed.scopes)) {
-            if (!Array.isArray(states)) continue;
+          if (!parsed || typeof parsed !== 'object' || !parsed.scopes || parsed.v !== def.version) return false;
+          for (const [path, entries] of Object.entries(parsed.scopes)) {
+            if (!Array.isArray(entries)) continue;
             const scope = getScope(ctx, path);
-            scope.states = states.slice();
+            for (const entry of entries as any[]) {
+              if (entry && typeof entry === 'object' && typeof entry.i === 'number') {
+                scope.states[entry.i] = entry.v;
+              }
+            }
           }
           ctx.dirty = true;
           cachedScreenJson = null;

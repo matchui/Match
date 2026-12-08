@@ -55,6 +55,7 @@ public final class MatchAppModel: ObservableObject {
         guard let runtime else { return }
         let next = runtime.screen()
         if let err = runtime.lastDecodeError {
+            UserDefaults.standard.removeObject(forKey: stateStorageKey)
             self.errorMessage = err
             return
         }
