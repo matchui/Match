@@ -282,8 +282,10 @@ export function useState<T>(initial: T | (() => T)): [T, (next: T | ((prev: T) =
   const ctx = requireCtx('useState');
   const scope = ctx.currentScope;
   const idx = scope.hookIndex++;
-  if (idx >= scope.states.length) {
+  if (!(idx in scope.states)) {
     scope.states[idx] = typeof initial === 'function' ? (initial as () => T)() : initial;
+  }
+  if (!scope.setters[idx]) {
     scope.setters[idx] = (next: T | ((prev: T) => T)) => {
       const prev = scope.states[idx];
       const resolved = typeof next === 'function' ? (next as (p: T) => T)(prev) : next;
@@ -303,7 +305,7 @@ export function useReducer<S, A>(
   const ctx = requireCtx('useReducer');
   const scope = ctx.currentScope;
   const idx = scope.hookIndex++;
-  if (idx >= scope.states.length) {
+  if (!(idx in scope.states)) {
     scope.states[idx] = typeof initial === 'function' ? (initial as () => S)() : initial;
   }
   // Store latest reducer reference on the setter slot so closures never go stale.
