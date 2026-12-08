@@ -836,6 +836,18 @@ function renderIntrinsic(
   if (props.ignoresSafeArea) base.ed = props.ignoresSafeArea;
   if (props.place) base.pl = props.place;
 
+  // Wave 2 (W3, W5, W6)
+  if (props.scrollEffect) base.se = props.scrollEffect;
+  if (props.popover) {
+    const pop: MatchNodeWire[] = [];
+    flattenChildren(props.popover, ctx, pop);
+    if (pop.length) base.pop = pop;
+  }
+  if (props.redacted) base.red = true;
+  if (props.sensory) base.sen = props.sensory;
+  if (props.badge !== undefined && props.badge !== null && props.badge !== '') base.bdg = String(props.badge);
+  if (props.tint) base.tnt = props.tint;
+
   switch (tag) {
     // ── 1. stack (vertical / z-overlay / card / box / section / divider / dot / spacer) ──
     case 'stack': {
@@ -1181,6 +1193,8 @@ function renderIntrinsic(
       if (props.padY !== undefined) base.py = props.padY;
       if (props.compact) base.compact = true;
       if (props.menuStyle) base.ms = props.menuStyle;
+      if (props.href) base.href = props.href;
+      if (props.share) base.shr = props.share;
       if (props.items) {
         const items: MatchNodeWire[] = [];
         flattenChildren(props.items, ctx, items);
@@ -1366,6 +1380,16 @@ function renderIntrinsic(
       if (props.value !== undefined) base.v = String(props.value);
       if (props.label !== undefined) base.label = renderTextProp(props.label, 'label');
       if (props.color) base.color = props.color;
+      return base;
+    }
+    case 'photopicker': {
+      base.t = 'input';
+      base.kind = 'photo';
+      if (props.value !== undefined) base.v = String(props.value);
+      if (props.label !== undefined) base.label = renderTextProp(props.label, 'label');
+      if (props.disabled) base.off = true;
+      const a = registerTap(ctx, props.onChange, undefined, base.id);
+      if (a) base.a = a;
       return base;
     }
 
@@ -1788,6 +1812,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
           let tint: string | undefined;
           let back: MatchNodeWire | undefined;
           let fit: boolean | undefined;
+          let layout: 'scroll' | 'list' | 'form' | 'fit' | undefined;
           const head: MatchNodeWire[] = [];
           let scrollStep: number | undefined;
           let scrollAction: string | undefined;
@@ -1822,6 +1847,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
             if (out.props.scheme) scheme = out.props.scheme;
             if (out.props.tint) tint = out.props.tint;
             if (out.props.fit) fit = true;
+            if (out.props.layout) layout = out.props.layout;
             if (out.props.back) {
               const b: MatchNodeWire[] = [];
               flattenChildren(out.props.back, ctx, b);
@@ -1876,6 +1902,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
           if (tint) screen.tint = tint;
           if (back) screen.back = back;
           if (fit) screen.fit = true;
+          if (layout) screen.lay = layout;
           if (head.length) screen.head = head;
           if (scrollAction) screen.sy = scrollAction;
           if (scrollStep !== undefined) screen.ss = scrollStep;

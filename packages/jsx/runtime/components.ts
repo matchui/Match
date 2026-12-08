@@ -26,6 +26,9 @@ import type {
   PickerStyle,
   RowFit,
   SafeAreaEdges,
+  ScreenLayout,
+  ScrollEffect,
+  SensoryKind,
   ShadowSpec,
   SheetDetent,
   StatStyle,
@@ -101,6 +104,13 @@ type VisualProps = {
   fixedSize?: boolean | 'h' | 'v';
   ignoresSafeArea?: SafeAreaEdges;
   place?: BoxAlign;
+  // Wave 2: native scroll effects, popover, polish (W3, W5, W6)
+  scrollEffect?: ScrollEffect;
+  popover?: Child;
+  redacted?: boolean;
+  sensory?: SensoryKind;
+  badge?: string | number;
+  tint?: string;
 };
 
 type TypeProps = {
@@ -125,6 +135,7 @@ export const Screen = '__screen__' as unknown as Primitive<{
   tint?: string;
   back?: Child;
   fit?: boolean;
+  layout?: ScreenLayout;
   head?: Child;
   onScrollY?: (y: number) => void;
   scrollStep?: number;
@@ -583,6 +594,8 @@ export const Button = 'button' as unknown as Primitive<VisualProps & {
   compact?: boolean;
   menuStyle?: MenuStyle;
   items?: Child;
+  href?: string;
+  share?: { text?: string; url?: string };
   weight?: number;
   flex?: number;
   maxW?: number;
@@ -683,6 +696,14 @@ export const Progress = 'progress' as unknown as Primitive<VisualProps & {
   value?: number;
   tone?: Tone;
   color?: string;
+}>;
+
+export const PhotoPicker = 'photopicker' as unknown as Primitive<VisualProps & {
+  id?: string;
+  label?: TextProp;
+  value?: string;
+  disabled?: boolean;
+  onChange?: (uri: string) => void;
 }>;
 
 export const Menu = 'menu' as unknown as Primitive<{

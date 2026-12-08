@@ -1,5 +1,6 @@
 import SwiftUI
 import Charts
+import PhotosUI
 
 // Pure SwiftUI renderer for Match UI's orthogonal primitives (P0–P10).
 
@@ -454,7 +455,7 @@ private extension View {
         }
     }
 
-    /// Surface chrome (padding, frame, bg/glass, clip, border, shadow, blur, offset).
+    /// Surface chrome (W1: typed ViewModifier, zero AnyView boxes).
     func matchSurfaceChrome(
         _ node: MatchNode,
         expanded: Bool,
@@ -464,7 +465,38 @@ private extension View {
         forceClip: Bool = false,
         surfaceOverride: String? = nil,
         bgOverride: String? = nil
-    ) -> AnyView {
+    ) -> some View {
+        modifier(MatchSurfaceChromeModifier(
+            node: node,
+            expanded: expanded,
+            interactive: interactive,
+            defaultRadius: defaultRadius,
+            frameAlignment: frameAlignment,
+            forceClip: forceClip,
+            surfaceOverride: surfaceOverride,
+            bgOverride: bgOverride
+        ))
+    }
+
+    /// Universal outer modifiers applied to every node (W1 typed ViewModifier + W3/W5/W6).
+    func matchNodeChrome(_ node: MatchNode, ctx: MatchRenderContext) -> some View {
+        modifier(MatchNodeChromeModifier(node: node, ctx: ctx))
+    }
+}
+
+// MARK: - W1: Typed ViewModifiers (eliminates ~12 AnyView wrappers per node)
+
+private struct MatchSurfaceChromeModifier: ViewModifier {
+    let node: MatchNode
+    let expanded: Bool
+    let interactive: Bool
+    let defaultRadius: CGFloat
+    let frameAlignment: Alignment
+    let forceClip: Bool
+    let surfaceOverride: String?
+    let bgOverride: String?
+
+    func body(content: Content) -> some View {
         let sf = surfaceOverride ?? node.surface
         let bg = bgOverride ?? node.bg
         let r = CGFloat(node.radius ?? Double(defaultRadius))
@@ -485,133 +517,327 @@ private extension View {
             }
         }()
 
-        var out = AnyView(self)
-        if padH != 0 || padV != 0 {
-            out = AnyView(out.padding(.horizontal, padH).padding(.vertical, padV))
-        }
-        if node.w != nil || node.h != nil {
-            out = AnyView(out.frame(width: node.w.map { CGFloat($0) }, height: node.h.map { CGFloat($0) }, alignment: frameAlignment))
-        }
-        if node.minW != nil || node.minH != nil || node.maxH != nil || ((node.fill == true || expanded) && node.w == nil) {
-            out = AnyView(out.frame(
+        let padded = content
+            .padding(.horizontal, padH)
+            .padding(.vertical, padV)
+
+        let framed = padded
+            .frame(width: node.w.map { CGFloat($0) }, height: node.h.map { CGFloat($0) }, alignment: frameAlignment)
+            .frame(
                 minWidth: node.minW.map { CGFloat($0) },
                 maxWidth: (node.fill == true || expanded) && node.w == nil ? .infinity : nil,
                 minHeight: node.minH.map { CGFloat($0) },
                 maxHeight: node.maxH.map { CGFloat($0) },
                 alignment: frameAlignment
-            ))
-        }
-        if !isGlass, let bg {
-            out = AnyView(out.background { MatchBackdrop(spec: bg) })
-        } else if let surfaceFill {
-            out = AnyView(out.background(surfaceFill))
-        }
-        let shouldClip = !isGlass && (r > 0 || forceClip)
-        if shouldClip {
-            out = AnyView(out.clipShape(shape))
-        }
-        if !isGlass, let bd = node.border, bd != "none", let c = MatchStyle.color(bd) {
-            let bw = CGFloat(node.borderWidth ?? 1)
-            if node.dashed == true {
-                out = AnyView(out.overlay { shape.strokeBorder(c, style: StrokeStyle(lineWidth: bw, dash: [5, 4])) })
-            } else {
-                out = AnyView(out.overlay { shape.strokeBorder(c, lineWidth: bw) })
+            )
+
+        let filled = framed
+            .background {
+                if !isGlass, let bg {
+                    MatchBackdrop(spec: bg)
+                } else if let surfaceFill {
+                    surfaceFill
+                }
             }
-        }
-        if isGlass {
-            let tint = MatchStyle.color(bg) ?? MatchTheme.toneColor(node.tone)
-            out = AnyView(out.matchGlass(surface: sf, tint: tint, interactive: interactive, radius: r))
-        }
-        if let sh = node.shadow {
-            let sc = MatchStyle.color(sh.color) ?? Color.black.opacity(0.24)
-            out = AnyView(out.shadow(color: sc, radius: CGFloat(sh.blur), x: 0, y: CGFloat(sh.y)))
-        }
-        if let bl = node.blur, bl > 0 {
-            out = AnyView(out.blur(radius: CGFloat(bl)))
-        }
-        if (node.offsetX ?? 0) != 0 || (node.offsetY ?? 0) != 0 {
-            out = AnyView(out.offset(x: CGFloat(node.offsetX ?? 0), y: CGFloat(node.offsetY ?? 0)))
-        }
-        return out
+            .matchClipIfNeeded(radius: r, enabled: !isGlass && (r > 0 || forceClip))
+            .overlay {
+                if !isGlass, let bd = node.border, bd != "none", let c = MatchStyle.color(bd) {
+                    let bw = CGFloat(node.borderWidth ?? 1)
+                    if node.dashed == true {
+                        shape.strokeBorder(c, style: StrokeStyle(lineWidth: bw, dash: [5, 4]))
+                    } else {
+                        shape.strokeBorder(c, lineWidth: bw)
+                    }
+                }
+            }
+            .matchGlass(surface: isGlass ? sf : nil, tint: MatchStyle.color(bg) ?? MatchTheme.toneColor(node.tone), interactive: interactive, radius: r)
+
+        filled
+            .shadow(
+                color: node.shadow.map { MatchStyle.color($0.color) ?? Color.black.opacity(0.24) } ?? .clear,
+                radius: CGFloat(node.shadow?.blur ?? 0),
+                x: 0,
+                y: CGFloat(node.shadow?.y ?? 0)
+            )
+            .blur(radius: CGFloat(node.blur ?? 0))
+            .offset(x: CGFloat(node.offsetX ?? 0), y: CGFloat(node.offsetY ?? 0))
     }
+}
 
-    /// Universal outer modifiers applied to every node (P1 + P2 + P3 + P8).
-    func matchNodeChrome(_ node: MatchNode, ctx: MatchRenderContext) -> AnyView {
-        let radius = CGFloat(node.radius ?? 0)
-        var out = AnyView(self)
-        if let op = node.opacity { out = AnyView(out.opacity(op)) }
-        if let rt = node.rotate, rt != 0 { out = AnyView(out.rotationEffect(.degrees(rt))) }
-        if let sc = node.scale, sc != 1 { out = AnyView(out.scaleEffect(sc)) }
-        if let mw = node.maxW { out = AnyView(MatchMaxWidth(maxWidth: CGFloat(mw)) { out }) }
-        if let ar = node.aspect {
-            if matchNodeHasExplicitSize(node) {
-                out = AnyView(out.aspectRatio(CGFloat(ar), contentMode: .fit))
-            } else {
-                out = AnyView(out.frame(maxWidth: .infinity).aspectRatio(CGFloat(ar), contentMode: .fit))
+private struct MatchGeometryChromeModifier: ViewModifier {
+    let node: MatchNode
+
+    func body(content: Content) -> some View {
+        content
+            .opacity((node.opacity ?? 1) * (node.disabled == true ? 0.45 : 1) * (node.hidden == true ? 0 : 1))
+            .rotationEffect(.degrees(node.rotate ?? 0))
+            .scaleEffect(node.scale ?? 1)
+            .modifier(MatchMaxWModifier(maxW: node.maxW))
+            .modifier(MatchAspectModifier(aspect: node.aspect, hasExplicitSize: matchNodeHasExplicitSize(node)))
+            .modifier(MatchBackdropBlurModifier(blur: node.backdropBlur, radius: CGFloat(node.radius ?? 0), bg: node.bg))
+            .matchClipIfNeeded(radius: CGFloat(node.radius ?? 0), enabled: node.clip == true)
+            .zIndex(node.z ?? 0)
+            .disabled(node.disabled == true)
+            .layoutPriority(node.priority ?? 0)
+            .modifier(MatchFixedSizeModifier(fixed: node.fixedSize))
+            .modifier(MatchSafeAreaModifier(edges: node.ignoresSafeArea))
+            .modifier(MatchScrollFxModifier(effect: node.scrollEffect))
+    }
+}
+
+private struct MatchMaxWModifier: ViewModifier {
+    let maxW: Double?
+    func body(content: Content) -> some View {
+        if let mw = maxW { MatchMaxWidth(maxWidth: CGFloat(mw)) { content } } else { content }
+    }
+}
+
+private struct MatchAspectModifier: ViewModifier {
+    let aspect: Double?
+    let hasExplicitSize: Bool
+    func body(content: Content) -> some View {
+        if let ar = aspect {
+            if hasExplicitSize { content.aspectRatio(CGFloat(ar), contentMode: .fit) }
+            else { content.frame(maxWidth: .infinity).aspectRatio(CGFloat(ar), contentMode: .fit) }
+        } else {
+            content
+        }
+    }
+}
+
+private struct MatchBackdropBlurModifier: ViewModifier {
+    let blur: Double?
+    let radius: CGFloat
+    let bg: String?
+    func body(content: Content) -> some View {
+        if let bb = blur { MatchBackdropBlur(content: content, radius: radius, blur: bb, bg: bg) } else { content }
+    }
+}
+
+private struct MatchFixedSizeModifier: ViewModifier {
+    let fixed: MatchFixedSize?
+    func body(content: Content) -> some View {
+        switch fixed {
+        case .both: content.fixedSize()
+        case .horizontal: content.fixedSize(horizontal: true, vertical: false)
+        case .vertical: content.fixedSize(horizontal: false, vertical: true)
+        case nil: content
+        }
+    }
+}
+
+private struct MatchSafeAreaModifier: ViewModifier {
+    let edges: String?
+    func body(content: Content) -> some View {
+        if let ed = edges {
+            content.ignoresSafeArea(edges: ed == "top" ? .top : (ed == "bottom" ? .bottom : .all))
+        } else {
+            content
+        }
+    }
+}
+
+private struct MatchScrollFxModifier: ViewModifier {
+    let effect: String?
+    func body(content: Content) -> some View {
+        switch effect {
+        case "fade":
+            content.scrollTransition { c, phase in c.opacity(phase.isIdentity ? 1 : 0.25) }
+        case "scale":
+            content.scrollTransition { c, phase in c.scaleEffect(phase.isIdentity ? 1 : 0.90).opacity(phase.isIdentity ? 1 : 0.65) }
+        case "parallax":
+            content.visualEffect { c, geo in
+                let offset = geo.frame(in: .scrollView).minY
+                return c.offset(y: min(40, max(-40, offset * -0.15)))
             }
+        default:
+            content
         }
-        if let bb = node.backdropBlur {
-            out = AnyView(MatchBackdropBlur(content: out, radius: radius, blur: bb, bg: node.bg))
-        }
-        if node.clip == true {
-            out = AnyView(out.clipShape(RoundedRectangle(cornerRadius: radius >= 999 ? 999 : radius, style: .continuous)))
-        }
-        if let z = node.z, z != 0 { out = AnyView(out.zIndex(z)) }
-        if node.disabled == true { out = AnyView(out.disabled(true).opacity(0.45)) }
-        if node.hidden == true { out = AnyView(out.hidden()) }
+    }
+}
 
-        // P8: layout priority, fixedSize, ignoresSafeArea
-        if let pri = node.priority { out = AnyView(out.layoutPriority(pri)) }
-        if let fix = node.fixedSize {
-            switch fix {
-            case .both: out = AnyView(out.fixedSize())
-            case .horizontal: out = AnyView(out.fixedSize(horizontal: true, vertical: false))
-            case .vertical: out = AnyView(out.fixedSize(horizontal: false, vertical: true))
-            }
-        }
-        if let ed = node.ignoresSafeArea {
-            let edges: Edge.Set = ed == "top" ? .top : (ed == "bottom" ? .bottom : .all)
-            out = AnyView(out.ignoresSafeArea(edges: edges))
-        }
+private struct MatchMatchedGeoModifier: ViewModifier {
+    let matchId: String?
+    let namespace: Namespace.ID?
+    func body(content: Content) -> some View {
+        if let mg = matchId, let ns = namespace { content.matchedGeometryEffect(id: mg, in: ns) } else { content }
+    }
+}
 
-        // P2: transitions, animation, matchedGeometryEffect
-        if let tr = node.transition { out = AnyView(out.transition(MatchStyle.transition(tr))) }
-        if let an = node.anim { out = AnyView(out.animation(MatchStyle.animation(an), value: node)) }
-        if let mg = node.matchId, let ns = ctx.namespace {
-            out = AnyView(out.matchedGeometryEffect(id: mg, in: ns))
-        }
+private struct MatchNodeChromeModifier: ViewModifier {
+    let node: MatchNode
+    let ctx: MatchRenderContext
+    @State private var showPopover = false
+    @State private var sensoryTick = 0
 
-        // P3: general events, contextMenu, swipeActions
-        if let on = node.on {
-            if let dt = on.doubleTap { out = AnyView(out.onTapGesture(count: 2) { ctx.onTap(dt, "") }) }
-            if let lp = on.longPress { out = AnyView(out.onLongPressGesture { ctx.onTap(lp, "") }) }
-            if let dg = on.dragEnd {
-                out = AnyView(out.gesture(DragGesture(minimumDistance: 12).onEnded { val in
+    func body(content: Content) -> some View {
+        content
+            .modifier(MatchGeometryChromeModifier(node: node))
+            .modifier(MatchMatchedGeoModifier(matchId: node.matchId, namespace: ctx.namespace))
+            .transition(node.transition != nil ? MatchStyle.transition(node.transition) : .identity)
+            .animation(node.anim != nil ? MatchStyle.animation(node.anim) : nil, value: node)
+            .modifier(MatchEventsModifier(on: node.on, ctx: ctx))
+            .modifier(MatchContextMenuModifier(items: node.contextMenu, ctx: ctx))
+            .modifier(MatchSwipeActionsModifier(swipe: node.swipeActions, ctx: ctx))
+            .modifier(MatchPopoverModifier(nodes: node.popover, show: $showPopover, ctx: ctx))
+            .modifier(MatchSensoryModifier(kind: node.sensory, trigger: sensoryTick))
+            .simultaneousGesture(
+                TapGesture().onEnded {
+                    if node.sensory != nil { sensoryTick += 1 }
+                    if let pop = node.popover, !pop.isEmpty { showPopover = true }
+                }
+            )
+            .redacted(reason: node.redacted == true ? .placeholder : [])
+            .badge(node.badge.map(Text.init))
+            .tint(MatchStyle.color(node.tint))
+            .accessibilityLabel(node.a11yLabel ?? "")
+            .accessibilityHint(node.a11yHint ?? "")
+            .accessibilityHidden(node.a11yHidden == true)
+            .modifier(MatchA11yHeadingModifier(isHeading: node.a11yHeading == true))
+    }
+}
+
+private struct MatchEventsModifier: ViewModifier {
+    let on: MatchEvents?
+    let ctx: MatchRenderContext
+
+    func body(content: Content) -> some View {
+        let a = Group {
+            if let dt = on?.doubleTap { content.onTapGesture(count: 2) { ctx.onTap(dt, "") } }
+            else { content }
+        }
+        let b = Group {
+            if let lp = on?.longPress { a.onLongPressGesture { ctx.onTap(lp, "") } }
+            else { a }
+        }
+        let c = Group {
+            if let dg = on?.dragEnd {
+                b.gesture(DragGesture(minimumDistance: 12).onEnded { val in
                     ctx.onTap(dg, "\(Int(val.translation.width)),\(Int(val.translation.height))")
-                }))
-            }
-            if let ap = on.appear { out = AnyView(out.onAppear { ctx.onTap(ap, "") }) }
-            if let dis = on.disappear { out = AnyView(out.onDisappear { ctx.onTap(dis, "") }) }
+                })
+            } else { b }
         }
-        if let cm = node.contextMenu, !cm.isEmpty {
-            out = AnyView(out.contextMenu { matchMenuItems(cm, ctx: ctx) })
-        }
-        if let sw = node.swipeActions {
-            if let trailing = sw.trailing, !trailing.isEmpty {
-                out = AnyView(out.swipeActions(edge: .trailing) { matchMenuItems(trailing, ctx: ctx) })
-            }
-            if let leading = sw.leading, !leading.isEmpty {
-                out = AnyView(out.swipeActions(edge: .leading) { matchMenuItems(leading, ctx: ctx) })
-            }
-        }
+        c
+            .onAppear { if let ap = on?.appear { ctx.onTap(ap, "") } }
+            .onDisappear { if let dis = on?.disappear { ctx.onTap(dis, "") } }
+    }
+}
 
-        // P1: Accessibility
-        if let lbl = node.a11yLabel { out = AnyView(out.accessibilityLabel(lbl)) }
-        if let hint = node.a11yHint { out = AnyView(out.accessibilityHint(hint)) }
-        if node.a11yHeading == true { out = AnyView(out.accessibilityAddTraits(.isHeader)) }
-        if node.a11yHidden == true { out = AnyView(out.accessibilityHidden(true)) }
+private struct MatchContextMenuModifier: ViewModifier {
+    let items: [MatchButton]?
+    let ctx: MatchRenderContext
 
-        return out
+    func body(content: Content) -> some View {
+        if let items, !items.isEmpty {
+            content.contextMenu { matchMenuItems(items, ctx: ctx) }
+        } else {
+            content
+        }
+    }
+}
+
+private struct MatchSwipeActionsModifier: ViewModifier {
+    let swipe: MatchSwipeActions?
+    let ctx: MatchRenderContext
+
+    func body(content: Content) -> some View {
+        let step1 = Group {
+            if let trailing = swipe?.trailing, !trailing.isEmpty {
+                content.swipeActions(edge: .trailing) { matchMenuItems(trailing, ctx: ctx) }
+            } else {
+                content
+            }
+        }
+        if let leading = swipe?.leading, !leading.isEmpty {
+            step1.swipeActions(edge: .leading) { matchMenuItems(leading, ctx: ctx) }
+        } else {
+            step1
+        }
+    }
+}
+
+private struct MatchPopoverModifier: ViewModifier {
+    let nodes: [MatchNode]?
+    @Binding var show: Bool
+    let ctx: MatchRenderContext
+
+    func body(content: Content) -> some View {
+        if let nodes, !nodes.isEmpty {
+            content.popover(isPresented: $show) {
+                AnyView(
+                    VStack(alignment: .leading, spacing: 10) {
+                        MatchChildren(nodes, ctx: ctx)
+                    }
+                    .padding(14)
+                )
+                .presentationCompactAdaptation(.popover)
+            }
+        } else {
+            content
+        }
+    }
+}
+
+private struct MatchSensoryModifier: ViewModifier {
+    let kind: String?
+    let trigger: Int
+
+    func body(content: Content) -> some View {
+        switch kind {
+        case "impact": content.sensoryFeedback(.impact, trigger: trigger)
+        case "success": content.sensoryFeedback(.success, trigger: trigger)
+        case "warning": content.sensoryFeedback(.warning, trigger: trigger)
+        case "error": content.sensoryFeedback(.error, trigger: trigger)
+        case "selection": content.sensoryFeedback(.selection, trigger: trigger)
+        default: content
+        }
+    }
+}
+
+private struct MatchA11yHeadingModifier: ViewModifier {
+    let isHeading: Bool
+    func body(content: Content) -> some View {
+        if isHeading { content.accessibilityAddTraits(.isHeader) } else { content }
+    }
+}
+
+// MARK: - W4: NSCache-backed AsyncImage (no flicker on re-render + local file:// support)
+
+private final class MatchImageCache {
+    static let shared = MatchImageCache()
+    private let cache = NSCache<NSURL, UIImage>()
+    func get(_ url: URL) -> UIImage? { cache.object(forKey: url as NSURL) }
+    func set(_ image: UIImage, for url: URL) { cache.setObject(image, forKey: url as NSURL) }
+}
+
+private struct MatchCachedAsyncImage: View {
+    let url: URL
+    let ratio: Double?
+    let fit: String?
+    @State private var uiImage: UIImage?
+
+    var body: some View {
+        Group {
+            if let img = uiImage ?? MatchImageCache.shared.get(url) {
+                Image(uiImage: img)
+                    .resizable()
+                    .aspectRatio(ratio.map { CGFloat($0) }, contentMode: fit == "contain" ? .fit : .fill)
+            } else {
+                Color.primary.opacity(0.1)
+            }
+        }
+        .task(id: url) {
+            if MatchImageCache.shared.get(url) != nil { return }
+            if url.isFileURL, let data = try? Data(contentsOf: url), let img = UIImage(data: data) {
+                MatchImageCache.shared.set(img, for: url)
+                uiImage = img
+                return
+            }
+            if let (data, _) = try? await URLSession.shared.data(from: url), let img = UIImage(data: data) {
+                MatchImageCache.shared.set(img, for: url)
+                uiImage = img
+            }
+        }
     }
 }
 
@@ -635,7 +861,7 @@ public struct MatchNodeView: View {
 
     public var body: some View {
         let expanded = (node.flex ?? 0) > 0
-        let base = Group {
+        let base = AnyView(Group {
             switch node.kind {
             case .stack(let s): StackNodeView(node: node, stack: s, expanded: expanded, ctx: ctx)
             case .row(let r): RowNodeView(node: node, row: r, expanded: expanded, ctx: ctx)
@@ -649,7 +875,7 @@ public struct MatchNodeView: View {
             case .slot(let s): ctx.slot(s)
             case .unknown: EmptyView()
             }
-        }
+        })
         Group {
             if handlesOwnSurface {
                 base
@@ -990,6 +1216,13 @@ private struct ButtonNodeView: View {
         if let items = button.items, !items.isEmpty {
             Menu { matchMenuItems(items, ctx: ctx) } label: { styledBase }
                 .disabled(button.off ?? false)
+        } else if let href = button.href, let url = URL(string: href) {
+            Link(destination: url) { styledBase }
+                .disabled(button.off ?? false)
+        } else if let shr = button.share {
+            let item = shr.url ?? shr.text ?? ""
+            ShareLink(item: item) { styledBase }
+                .disabled(button.off ?? false)
         } else {
             Button {
                 if let tap { ctx.tap(tap) }
@@ -1007,6 +1240,7 @@ private struct InputNodeView: View {
     let input: MatchInput
     let ctx: MatchRenderContext
     @State private var draft = ""
+    @State private var pickedPhoto: PhotosPickerItem?
     @FocusState private var focused: Bool
 
     private func send(_ value: String) {
@@ -1096,6 +1330,25 @@ private struct InputNodeView: View {
                 case "wheel": picker.pickerStyle(.wheel)
                 case "inline": picker.pickerStyle(.inline)
                 default: picker.pickerStyle(.menu)
+                }
+
+            case "photo":
+                PhotosPicker(selection: $pickedPhoto, matching: .images) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "photo.on.rectangle.angled")
+                        Text(input.label?.renderedString ?? "Choose Photo")
+                    }
+                    .font(.system(size: 15, weight: .semibold))
+                }
+                .onChange(of: pickedPhoto) { _, item in
+                    guard let item else { return }
+                    Task {
+                        if let data = try? await item.loadTransferable(type: Data.self) {
+                            let url = FileManager.default.temporaryDirectory.appendingPathComponent("match-photo-\(UUID().uuidString).jpg")
+                            try? data.write(to: url)
+                            await MainActor.run { send(url.absoluteString) }
+                        }
+                    }
                 }
 
             case "progress":
@@ -1224,11 +1477,7 @@ private struct ImageNodeView: View {
                     .rotationEffect(.degrees(image.rot ?? 0))
                 applySymbolStyle(icon)
             } else if let urlStr = image.url, let url = URL(string: urlStr) {
-                AsyncImage(url: url) { phase in
-                    if let img = phase.image {
-                        img.resizable().aspectRatio(image.ratio.map { CGFloat($0) }, contentMode: image.fit == "contain" ? .fit : .fill)
-                    } else { Color.primary.opacity(0.1) }
-                }
+                MatchCachedAsyncImage(url: url, ratio: image.ratio, fit: image.fit)
                 .frame(width: image.fill == true ? nil : (image.w ?? image.size).map { CGFloat($0) }, height: (image.h ?? image.size).map { CGFloat($0) })
                 .frame(maxWidth: image.fill == true ? .infinity : nil)
                 .clipShape(RoundedRectangle(cornerRadius: r >= 999 ? 999 : r, style: .continuous))

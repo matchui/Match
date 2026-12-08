@@ -96,6 +96,11 @@ public struct MatchRow: Codable, Equatable, Sendable {
     }
 }
 
+public struct MatchShareSpec: Codable, Equatable, Sendable {
+    public let text: String?
+    public let url: String?
+}
+
 public struct MatchButton: Codable, Equatable, Sendable {
     public let action: String?
     public let arg: String?
@@ -120,12 +125,14 @@ public struct MatchButton: Codable, Equatable, Sendable {
     public let padY: Double?
     public let items: [MatchButton]?
     public let compact: Bool?
+    public let href: String?
+    public let share: MatchShareSpec?
     public let children: [MatchNode]?
 
     public var tap: MatchTap? { action.map { MatchTap(action: $0, arg: arg ?? "") } }
 
     enum CodingKeys: String, CodingKey {
-        case action = "a", arg = "x", label, icon = "i", trailingIcon = "ti", style = "s", lit, off, busy, fill, surface = "sf", tone, bg, color, border = "bd", radius = "r", w, h, pad, padX = "px", padY = "py", items, compact, children = "c"
+        case action = "a", arg = "x", label, icon = "i", trailingIcon = "ti", style = "s", lit, off, busy, fill, surface = "sf", tone, bg, color, border = "bd", radius = "r", w, h, pad, padX = "px", padY = "py", items, compact, href, share = "shr", children = "c"
     }
 }
 
@@ -485,6 +492,13 @@ public struct MatchNode: Codable, Equatable, Sendable {
     public let fixedSize: MatchFixedSize?
     public let ignoresSafeArea: String?
     public let place: String?
+    // Wave 2 (W3, W5, W6)
+    public let scrollEffect: String?
+    public let popover: [MatchNode]?
+    public let redacted: Bool?
+    public let sensory: String?
+    public let badge: String?
+    public let tint: String?
 
     private enum Keys: String, CodingKey {
         case t, id, tone, a, x, flex, opacity = "op", rotate = "rt", scale = "sc", clip, z, layer = "ly", aspect = "ar", maxW = "mw", backdropBlur = "bb"
@@ -494,6 +508,7 @@ public struct MatchNode: Codable, Equatable, Sendable {
         case transition = "tr", anim = "an", matchId = "mg"
         case on, contextMenu = "cm", swipeActions = "sw"
         case priority = "pri", fixedSize = "fix", ignoresSafeArea = "ed", place = "pl"
+        case scrollEffect = "se", popover = "pop", redacted = "red", sensory = "sen", badge = "bdg", tint = "tnt"
     }
 
     public init(from decoder: Decoder) throws {
@@ -549,6 +564,12 @@ public struct MatchNode: Codable, Equatable, Sendable {
         fixedSize = try c.decodeIfPresent(MatchFixedSize.self, forKey: .fixedSize)
         ignoresSafeArea = try c.decodeIfPresent(String.self, forKey: .ignoresSafeArea)
         place = try c.decodeIfPresent(String.self, forKey: .place)
+        scrollEffect = try c.decodeIfPresent(String.self, forKey: .scrollEffect)
+        popover = try c.decodeIfPresent([MatchNode].self, forKey: .popover)
+        redacted = try c.decodeIfPresent(Bool.self, forKey: .redacted)
+        sensory = try c.decodeIfPresent(String.self, forKey: .sensory)
+        badge = try c.decodeIfPresent(String.self, forKey: .badge)
+        tint = try c.decodeIfPresent(String.self, forKey: .tint)
         switch t {
         case "stack": kind = .stack(try MatchStack(from: decoder))
         case "row": kind = .row(try MatchRow(from: decoder))
@@ -584,6 +605,7 @@ public struct MatchScreen: Codable, Equatable, Sendable {
     public let tint: String?
     public let back: MatchNode?
     public let fit: Bool?
+    public let layout: String?
     public let head: [MatchNode]
     public let scrollYAction: String?
     public let scrollStep: Double?
@@ -598,7 +620,7 @@ public struct MatchScreen: Codable, Equatable, Sendable {
     public let tabAction: String?
 
     enum CodingKeys: String, CodingKey {
-        case v, lead, peek, body, foot, vecs, dialog, sheet, bg, footFloat, anim, bleed, scheme, tint, back, fit, head, scrollYAction = "sy", scrollStep = "ss"
+        case v, lead, peek, body, foot, vecs, dialog, sheet, bg, footFloat, anim, bleed, scheme, tint, back, fit, layout = "lay", head, scrollYAction = "sy", scrollStep = "ss"
         case title = "tt", titleMode = "tm", toolbar = "tb", search = "sr", refreshAction = "rf", pages = "pg", tabs, tab, tabAction = "ta"
     }
 
@@ -635,6 +657,7 @@ public struct MatchScreen: Codable, Equatable, Sendable {
         tint = try c.decodeIfPresent(String.self, forKey: .tint)
         back = try c.decodeIfPresent(MatchNode.self, forKey: .back)
         fit = try c.decodeIfPresent(Bool.self, forKey: .fit)
+        layout = try c.decodeIfPresent(String.self, forKey: .layout)
         head = try c.decodeIfPresent([MatchNode].self, forKey: .head) ?? []
         scrollYAction = try c.decodeIfPresent(String.self, forKey: .scrollYAction)
         scrollStep = try c.decodeIfPresent(Double.self, forKey: .scrollStep)

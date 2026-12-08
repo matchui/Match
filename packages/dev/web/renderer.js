@@ -714,6 +714,11 @@ export function renderMatchScreen(
       if (n.ah) out.setAttribute('aria-description', n.ah)
       if (n.ahd) out.setAttribute('role', 'heading')
       if (n.ahl) out.setAttribute('aria-hidden', 'true')
+      if (n.red) {
+        out.style.filter = 'blur(4px)'
+        out.style.opacity = '0.45'
+        out.style.userSelect = 'none'
+      }
       if (n.on) {
         if (n.on.dt) out.addEventListener('dblclick', (ev) => { ev.stopPropagation(); ctx.onTap(n.on.dt, '') })
         if (n.on.lp) out.addEventListener('contextmenu', (ev) => { ev.preventDefault(); ev.stopPropagation(); ctx.onTap(n.on.lp, '') })
@@ -1018,6 +1023,13 @@ export function renderMatchScreen(
           row.append(inp)
           return row
         }
+        if (n.kind === 'photo') {
+          const btn = el('button', 'm-btn m-btn-outline', n.label ? fmt.textOf(n.label) : 'Choose Photo')
+          btn.type = 'button'
+          btn.style.cssText = 'display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:10px;border:1px solid rgba(120,120,128,0.35);background:rgba(120,120,128,0.12);color:inherit;font-size:14px;font-weight:600;cursor:pointer'
+          btn.onclick = () => n.a && ctx.onTap(n.a, 'photo://demo')
+          return btn
+        }
         if (n.kind === 'progress') {
           const wrap = el('div', 'm-input-wrap')
           if (n.label) wrap.append(el('div', 'm-text m-t-label', fmt.textOf(n.label)))
@@ -1320,7 +1332,12 @@ export function renderMatchScreen(
   }
 
   const bodyNodes = activePage ? (activePage.body || []) : (screen.body || [])
-  for (const n of bodyNodes) root.append(renderNode(n))
+  if (!activePage && (screen.lay === 'form' || screen.lay === 'list')) {
+    const wrapped = { t: 'list', s: 'inset', c: bodyNodes }
+    root.append(renderNode(wrapped))
+  } else {
+    for (const n of bodyNodes) root.append(renderNode(n))
+  }
 
   const footNodes = activePage && activePage.foot ? activePage.foot : (screen.foot || [])
   const appendFoot = (target) => {

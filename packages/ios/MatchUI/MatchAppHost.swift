@@ -53,8 +53,14 @@ public final class MatchAppModel: ObservableObject {
 
     private func publishScreen() {
         guard let runtime else { return }
-        withAnimation(.snappy(duration: 0.22)) {
-            self.screen = runtime.screen()
+        let next = runtime.screen()
+        // W5: Opt-in screen animation so timers/scroll ticks don't jank unrelated layout.
+        if next?.anim == true {
+            withAnimation(.snappy(duration: 0.22)) {
+                self.screen = next
+            }
+        } else {
+            self.screen = next
         }
         performCommands(runtime.drainCommandsJson())
         scheduleClock()
@@ -273,7 +279,7 @@ public struct MatchAppHost: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Namespace private var matchNamespace
     @State private var scrollBucket = -1
-    @State private var navPath: [String] = []
+    @State private var navPaths: [String: [String]] = [:]
     @State private var searchText = ""
     private let slot: (MatchSlot) -> AnyView
     private let background: (() -> AnyView)?
@@ -358,7 +364,41 @@ public struct MatchAppHost: View {
                 .padding(.horizontal, 12)
                 .padding(.top, 8)
                 .padding(.bottom, 8)
-            } else if screen.fit == true {
+            } else if screen.layout == "form" || screen.layout == "list" {
+                // W2: Native root Form / List (no nested ScrollView trap!)
+                let rootNodes = screen.peek + screen.body
+                let content = Group {
+                    ForEach(Array(rootNodes.enumerated()), id: \.offset) { _, ch in
+                        if case .stack(let st) = ch.kind, st.isSection == true {
+                            let rows = Array((st.children ?? []).dropFirst())
+                            Section {
+                                MatchChildren(rows, ctx: ctx)
+                            } header: {
+                                if let hd = st.sectionHeader { Text(hd.renderedString) }
+                            } footer: {
+                                if let ft = st.sectionFooter { Text(ft.renderedString) }
+                            }
+                        } else {
+                            MatchNodeView(node: ch, ctx: ctx)
+                        }
+                    }
+                }
+                let listContainer = Group {
+                    if screen.layout == "form" {
+                        Form { content }
+                    } else {
+                        List { content }.listStyle(.insetGrouped)
+                    }
+                }
+                .scrollContentBackground(screen.bg != nil ? .hidden : .automatic)
+                .scrollDismissesKeyboard(.interactively)
+
+                if let rf = screen.refreshAction {
+                    listContainer.refreshable { model.tap(rf, "") }
+                } else {
+                    listContainer
+                }
+            } else if screen.fit == true || screen.layout == "fit" {
                 VStack(alignment: .leading, spacing: 14) {
                     MatchChildren(screen.peek + screen.body, ctx: ctx)
                 }
@@ -388,6 +428,7 @@ public struct MatchAppHost: View {
                     .padding(.top, 8)
                     .padding(.bottom, screen.foot.isEmpty ? 24 : 96)
                 }
+                .scrollDismissesKeyboard(.interactively)
                 .safeAreaInset(edge: .top, spacing: 0) {
                     if !screen.head.isEmpty {
                         VStack(alignment: .leading, spacing: 10) { MatchChildren(screen.head, ctx: ctx) }
@@ -512,6 +553,37 @@ public struct MatchAppHost: View {
         .preferredColorScheme(preferredScheme)
     }
 
+    @ViewBuilder
+    private func tabNavContent(tabKey: String, screen: MatchScreen, ctx: MatchRenderContext) -> some View {
+        let needsNav = screen.title != nil || screen.toolbar != nil || screen.search != nil || !(screen.pages?.isEmpty ?? true)
+        if needsNav {
+            let pathBinding = Binding<[String]>(
+                get: { navPaths[tabKey] ?? [] },
+                set: { navPaths[tabKey] = $0 }
+            )
+            NavigationStack(path: pathBinding) {
+                decoratedNavContent(screen, ctx: ctx)
+                    .navigationDestination(for: String.self) { pid in
+                        if let page = screen.pages?.first(where: { $0.id == pid }) {
+                            pageView(page, screen: screen, ctx: ctx)
+                        }
+                    }
+            }
+            .onChange(of: screen.pages?.map(\.id) ?? []) { _, ids in
+                if (navPaths[tabKey] ?? []) != ids { navPaths[tabKey] = ids }
+            }
+            .onChange(of: navPaths[tabKey] ?? []) { old, new in
+                if new.count < old.count, let poppedId = old.last,
+                   let page = screen.pages?.first(where: { $0.id == poppedId }),
+                   let back = page.backAction {
+                    model.tap(back, poppedId)
+                }
+            }
+        } else {
+            screenBodyView(screen, ctx: ctx)
+        }
+    }
+
     public var body: some View {
         let ctx = MatchRenderContext(
             onTap: model.tap,
@@ -523,46 +595,22 @@ public struct MatchAppHost: View {
             if let err = model.errorMessage {
                 Text(err).foregroundStyle(.red).padding()
             } else if let screen = model.screen {
-                let needsNav = screen.title != nil || screen.toolbar != nil || screen.search != nil || !(screen.pages?.isEmpty ?? true)
-                let content = Group {
-                    if needsNav {
-                        NavigationStack(path: $navPath) {
-                            decoratedNavContent(screen, ctx: ctx)
-                                .navigationDestination(for: String.self) { pid in
-                                    if let page = screen.pages?.first(where: { $0.id == pid }) {
-                                        pageView(page, screen: screen, ctx: ctx)
-                                    }
-                                }
-                        }
-                        .onChange(of: screen.pages?.map(\.id) ?? []) { _, ids in
-                            if navPath != ids { navPath = ids }
-                        }
-                        .onChange(of: navPath) { old, new in
-                            if new.count < old.count, let poppedId = old.last,
-                               let page = screen.pages?.first(where: { $0.id == poppedId }),
-                               let back = page.backAction {
-                                model.tap(back, poppedId)
-                            }
-                        }
-                    } else {
-                        screenBodyView(screen, ctx: ctx)
-                    }
-                }
                 if let tabs = screen.tabs, !tabs.isEmpty {
                     let sel = Binding<String>(
                         get: { screen.tab ?? tabs.first?.x ?? "" },
                         set: { if let ta = screen.tabAction { model.tap(ta, $0) } }
                     )
+                    // W5: Each tab gets its own independent NavigationStack & scroll state
                     TabView(selection: sel) {
                         ForEach(tabs, id: \.x) { tb in
                             Tab(tb.label.renderedString, systemImage: MatchStyle.sfSymbol(tb.icon) ?? tb.icon, value: tb.x) {
-                                content
+                                tabNavContent(tabKey: tb.x, screen: screen, ctx: ctx)
                             }
                             .badge(tb.badge.map(Text.init))
                         }
                     }
                 } else {
-                    content
+                    tabNavContent(tabKey: "_root", screen: screen, ctx: ctx)
                 }
             } else {
                 Color.black.ignoresSafeArea()

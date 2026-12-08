@@ -36,12 +36,17 @@ public final class MatchJSXRuntime {
 
     @discardableResult
     public func event(json: String) -> Bool {
-        session.invokeMethod("event", withArguments: [json])?.toBool() ?? false
+        let ok = session.invokeMethod("event", withArguments: [json])?.toBool() ?? false
+        // W6: Drain JSC Promise microtasks so `request().then(setState)` updates immediately.
+        _ = ctx.evaluateScript("void 0")
+        return ok
     }
 
     @discardableResult
     public func advance(ms: Double) -> Bool {
-        session.invokeMethod("advance", withArguments: [ms])?.toBool() ?? false
+        let ok = session.invokeMethod("advance", withArguments: [ms])?.toBool() ?? false
+        _ = ctx.evaluateScript("void 0")
+        return ok
     }
 
     public func nextTimerMs() -> Double {
@@ -50,7 +55,9 @@ public final class MatchJSXRuntime {
 
     @discardableResult
     public func tap(action: String, arg: String = "") -> Bool {
-        session.invokeMethod("tap", withArguments: [action, arg])?.toBool() ?? false
+        let ok = session.invokeMethod("tap", withArguments: [action, arg])?.toBool() ?? false
+        _ = ctx.evaluateScript("void 0")
+        return ok
     }
 
     public func screen(part: String = "") -> MatchScreen? {

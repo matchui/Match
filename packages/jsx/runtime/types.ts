@@ -29,6 +29,9 @@ export type SubmitLabel = 'done' | 'go' | 'search' | 'send' | 'next';
 export type ListStyle = 'plain' | 'inset' | 'grouped';
 export type SheetDetent = 'medium' | 'large' | number;
 export type SafeAreaEdges = 'all' | 'top' | 'bottom';
+export type ScreenLayout = 'scroll' | 'list' | 'form' | 'fit';
+export type ScrollEffect = 'fade' | 'scale' | 'parallax';
+export type SensoryKind = 'impact' | 'success' | 'warning' | 'error' | 'selection';
 
 export interface ChartSeriesSpec {
   name?: string;
@@ -97,7 +100,8 @@ export type InputKind =
   | 'datetime'
   | 'color'
   | 'pick'
-  | 'progress';
+  | 'progress'
+  | 'photo';
 export type MenuStyle = 'fill' | 'chip' | 'link';
 export type BoxAlign = 'top-start' | 'top-end' | 'top' | 'bottom-start' | 'bottom-end' | 'bottom' | 'center';
 export type ImageFit = 'cover' | 'contain' | 'fit-width';
@@ -282,6 +286,7 @@ export interface MatchScreenWire {
   tint?: string;
   back?: MatchNodeWire;
   fit?: boolean;
+  lay?: ScreenLayout;
   head?: MatchNodeWire[];
   sy?: string;
   ss?: number;
