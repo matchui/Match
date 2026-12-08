@@ -129,12 +129,13 @@ public struct MatchButton: Codable, Equatable, Sendable {
     public let share: MatchShareSpec?
     public let holdMs: Double?
     public let holdColor: String?
+    public let holdLabel: MatchText?
     public let children: [MatchNode]?
 
     public var tap: MatchTap? { action.map { MatchTap(action: $0, arg: arg ?? "") } }
 
     enum CodingKeys: String, CodingKey {
-        case action = "a", arg = "x", label, icon = "i", trailingIcon = "ti", style = "s", lit, off, busy, fill, surface = "sf", tone, bg, color, border = "bd", radius = "r", w, h, pad, padX = "px", padY = "py", items, compact, href, share = "shr", holdMs = "hm", holdColor = "hc", children = "c"
+        case action = "a", arg = "x", label, icon = "i", trailingIcon = "ti", style = "s", lit, off, busy, fill, surface = "sf", tone, bg, color, border = "bd", radius = "r", w, h, pad, padX = "px", padY = "py", items, compact, href, share = "shr", holdMs = "hm", holdColor = "hc", holdLabel = "hl", children = "c"
     }
 }
 

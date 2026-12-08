@@ -1197,6 +1197,7 @@ function renderIntrinsic(
       if (props.share) base.shr = props.share;
       if (props.holdMs !== undefined) base.hm = props.holdMs;
       if (props.holdColor) base.hc = props.holdColor;
+      if (props.holdLabel !== undefined) base.hl = renderTextProp(props.holdLabel, 'button');
       if (props.items) {
         const items: MatchNodeWire[] = [];
         flattenChildren(props.items, ctx, items);

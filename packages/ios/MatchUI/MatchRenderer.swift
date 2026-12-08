@@ -1245,12 +1245,15 @@ private struct ButtonNodeView: View {
         } else if let hm = button.holdMs, hm > 0, let tap {
             MatchHoldButton(
                 durationMs: hm,
+                idleLabel: button.label?.renderedString ?? "",
+                holdingLabel: button.holdLabel?.renderedString ?? button.label?.renderedString ?? "",
+                baseColor: MatchStyle.color(node.bg) ?? Color(red: 0.23, green: 0.12, blue: 0.10),
                 fillColor: MatchStyle.color(button.holdColor) ?? Color(red: 0.90, green: 0.36, blue: 0.25),
+                fgColor: fg,
+                height: CGFloat(node.h ?? 56),
                 radius: CGFloat(node.radius ?? 14),
                 onComplete: { ctx.tap(tap) }
-            ) {
-                styledBase
-            }
+            )
             .disabled(button.off ?? false)
         } else {
             Button {
@@ -1262,52 +1265,71 @@ private struct ButtonNodeView: View {
     }
 }
 
-private struct MatchHoldButton<Label: View>: View {
+private struct MatchHoldButton: View {
     let durationMs: Double
+    let idleLabel: String
+    let holdingLabel: String
+    let baseColor: Color
     let fillColor: Color
+    let fgColor: Color
+    let height: CGFloat
     let radius: CGFloat
     let onComplete: () -> Void
-    @ViewBuilder let label: () -> Label
     @State private var progress: CGFloat = 0
     @State private var holding = false
     @State private var holdTask: Task<Void, Never>?
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: radius >= 999 ? 999 : radius, style: .continuous)
-        label()
-            .background(alignment: .leading) {
-                GeometryReader { geo in
-                    fillColor
-                        .frame(width: geo.size.width * progress)
-                }
-                .clipShape(shape)
+        ZStack {
+            baseColor
+            GeometryReader { geo in
+                fillColor
+                    .frame(width: geo.size.width * progress)
+                    .frame(maxHeight: .infinity)
             }
-            .contentShape(shape)
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { _ in
-                        guard !holding else { return }
-                        holding = true
-                        withAnimation(.linear(duration: durationMs / 1000.0)) { progress = 1 }
-                        holdTask?.cancel()
-                        holdTask = Task {
-                            try? await Task.sleep(nanoseconds: UInt64(durationMs * 1_000_000))
-                            guard !Task.isCancelled else { return }
-                            await MainActor.run {
-                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                                onComplete()
-                                holding = false
-                                progress = 0
-                            }
+            Text(holding ? holdingLabel : idleLabel)
+                .font(.system(size: holding ? 16 : 15, weight: .bold))
+                .foregroundStyle(fgColor)
+                .contentTransition(.interpolate)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: height)
+        .clipShape(shape)
+        .overlay {
+            if holding {
+                shape.strokeBorder(fillColor.opacity(0.85), lineWidth: 1.5)
+            }
+        }
+        .scaleEffect(holding ? 0.96 : 1.0)
+        .animation(.spring(response: 0.24, dampingFraction: 0.72), value: holding)
+        .contentShape(shape)
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in
+                    guard !holding else { return }
+                    holding = true
+                    UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                    withAnimation(.linear(duration: durationMs / 1000.0)) { progress = 1 }
+                    holdTask?.cancel()
+                    holdTask = Task {
+                        try? await Task.sleep(nanoseconds: UInt64(durationMs * 1_000_000))
+                        guard !Task.isCancelled else { return }
+                        await MainActor.run {
+                            UINotificationFeedbackGenerator().notificationOccurred(.success)
+                            onComplete()
+                            holding = false
+                            progress = 0
                         }
                     }
-                    .onEnded { _ in
-                        holdTask?.cancel()
-                        holdTask = nil
-                        holding = false
-                        withAnimation(.easeOut(duration: 0.18)) { progress = 0 }
-                    }
-            )
+                }
+                .onEnded { _ in
+                    holdTask?.cancel()
+                    holdTask = nil
+                    holding = false
+                    withAnimation(.easeOut(duration: 0.2)) { progress = 0 }
+                }
+        )
     }
 }
 

@@ -598,6 +598,7 @@ export const Button = 'button' as unknown as Primitive<VisualProps & {
   share?: { text?: string; url?: string };
   holdMs?: number;
   holdColor?: string;
+  holdLabel?: TextProp;
   weight?: number;
   flex?: number;
   maxW?: number;
