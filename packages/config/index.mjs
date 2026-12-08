@@ -79,7 +79,6 @@ export function loadMatchConfig({ startDir = process.cwd(), required = true } = 
     rust: {
       workspace: res(rust.workspace, 'rust/Cargo.toml'),
       corePackage: rust.corePackage ?? 'nav-core',
-      devCrate: res(rust.devCrate, 'rust/match-dev'),
     },
     esbuildSearchDirs: [
       ...(raw.esbuildSearchDirs ?? []).map((d) => path.resolve(appRoot, d)),

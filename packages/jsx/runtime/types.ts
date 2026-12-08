@@ -32,6 +32,13 @@ export type SafeAreaEdges = 'all' | 'top' | 'bottom';
 export type ScreenLayout = 'scroll' | 'list' | 'form' | 'fit';
 export type ScrollEffect = 'fade' | 'scale' | 'parallax';
 export type SensoryKind = 'impact' | 'success' | 'warning' | 'error' | 'selection';
+export type EdgeInsets4 = number | [number, number, number, number];
+export type BlendModeKind = 'multiply' | 'screen' | 'overlay' | 'darken' | 'lighten' | 'plusLighter';
+export type MaskKind = 'fade-bottom' | 'fade-top' | 'fade-x' | 'fade-y';
+export type LoopAnimKind = 'shimmer' | 'pulse' | 'spin';
+export type TextTimerStyle = 'timer' | 'relative' | 'offset';
+export type InputContentType = 'otp' | 'email' | 'password' | 'name' | 'url' | 'phone';
+export type InputAutoCap = 'none' | 'words' | 'sentences';
 
 export interface ChartSeriesSpec {
   name?: string;
@@ -102,7 +109,7 @@ export type InputKind =
   | 'pick'
   | 'progress'
   | 'photo';
-export type MenuStyle = 'fill' | 'chip' | 'link';
+export type MenuStyle = 'fill' | 'chip' | 'link' | 'circle';
 export type BoxAlign = 'top-start' | 'top-end' | 'top' | 'bottom-start' | 'bottom-end' | 'bottom' | 'center';
 export type ImageFit = 'cover' | 'contain' | 'fit-width';
 export type TabsStyle = 'pills' | 'segmented' | 'scroll' | 'glass';
@@ -192,6 +199,12 @@ export interface MatchTextWire extends MatchNodeWire {
   r?: number;
   ul?: boolean;
   st?: boolean;
+  ms?: number;
+  sel?: boolean;
+  md?: boolean;
+  tm?: number;
+  ts?: TextTimerStyle;
+  gr?: string;
 }
 
 export interface ChoiceItemSpec {
@@ -233,6 +246,8 @@ export interface MatchSheetWire {
   bleed?: boolean;
   dt?: SheetDetent[];
   cv?: boolean;
+  dd?: boolean;
+  cr?: number;
   body: MatchNodeWire[];
   foot: MatchNodeWire[];
   dismiss: string;
@@ -265,6 +280,7 @@ export interface MatchPageWire {
   bg?: string;
   bleed?: boolean;
   back?: string;
+  zm?: string;
   body: MatchNodeWire[];
   foot?: MatchNodeWire[];
 }

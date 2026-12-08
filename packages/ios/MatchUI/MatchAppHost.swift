@@ -10,21 +10,31 @@ public final class MatchAppModel: ObservableObject {
     @Published public private(set) var screen: MatchScreen?
     @Published public private(set) var errorMessage: String?
     @Published public private(set) var debugErrors: [String] = []
+    @Published public private(set) var liveReloadToast: String?
     public private(set) var vectorsVersion: Int = 0
     private let bundleName: String
     private let initialFactsJson: String
+    private let liveReloadURL: URL?
     private var runtime: MatchJSXRuntime?
     private var clockTask: Task<Void, Never>?
+    private var liveReloadTask: Task<Void, Never>?
+    private var lastLiveVersion: String?
     private var clockAt = Date()
     private var isActive = true
 
     private var stateStorageKey: String { "match.state.\(bundleName)" }
+    private var stateHashKey: String { "match.state.hash.\(bundleName)" }
+    private var currentScriptHash: String = ""
 
-    public init(bundleName: String, initialFactsJson: String = "{}") {
+    public init(bundleName: String, initialFactsJson: String = "{}", liveReloadURL: URL? = nil) {
         self.bundleName = bundleName
         self.initialFactsJson = initialFactsJson
+        self.liveReloadURL = liveReloadURL
         Self.registerBundleFontsOnce()
         boot(restoreSaved: true)
+        #if DEBUG
+        startLiveReloadIfNeeded()
+        #endif
     }
 
     public func recordError(_ message: String) {
@@ -45,9 +55,16 @@ public final class MatchAppModel: ObservableObject {
         boot(restoreSaved: false)
     }
 
-    private func boot(restoreSaved: Bool) {
-        guard let url = Bundle.main.url(forResource: bundleName, withExtension: "js"),
-              let script = try? String(contentsOf: url, encoding: .utf8) else {
+    private func boot(restoreSaved: Bool, scriptOverride: String? = nil) {
+        let script: String
+        let fromCache: Bool
+        if let scriptOverride {
+            script = scriptOverride
+            fromCache = false
+        } else if let resolved = MatchBundleStore.shared.resolveSource(for: bundleName) {
+            script = resolved.script
+            fromCache = resolved.fromCache
+        } else {
             let msg = "Missing bundle \(bundleName).js"
             errorMessage = msg
             recordError(msg)
@@ -55,11 +72,20 @@ public final class MatchAppModel: ObservableObject {
         }
         do {
             let rt = try MatchJSXRuntime(script: script)
+            var h: UInt64 = 14695981039346656037
+            for b in script.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
+            let scriptHash = String(h, radix: 16)
+            self.currentScriptHash = scriptHash
             rt.onRuntimeError = { [weak self] msg in
                 Task { @MainActor in self?.recordError(msg) }
             }
-            if restoreSaved, let saved = UserDefaults.standard.string(forKey: stateStorageKey), !saved.isEmpty {
+            let savedHash = UserDefaults.standard.string(forKey: stateHashKey)
+            if restoreSaved, savedHash == scriptHash,
+               let saved = UserDefaults.standard.string(forKey: stateStorageKey), !saved.isEmpty {
                 _ = rt.restore(stateJson: saved)
+            } else if savedHash != scriptHash {
+                UserDefaults.standard.removeObject(forKey: stateStorageKey)
+                UserDefaults.standard.set(scriptHash, forKey: stateHashKey)
             }
             if initialFactsJson != "{}" {
                 rt.update(factsJson: initialFactsJson)
@@ -67,11 +93,66 @@ public final class MatchAppModel: ObservableObject {
             self.runtime = rt
             publishScreen()
         } catch {
+            if fromCache {
+                MatchBundleStore.shared.quarantineCached(id: bundleName)
+                boot(restoreSaved: restoreSaved, scriptOverride: nil)
+                return
+            }
             let msg = error.localizedDescription
             errorMessage = msg
             recordError(msg)
         }
     }
+
+    #if DEBUG
+    private func startLiveReloadIfNeeded() {
+        guard let baseURL = liveReloadURL else { return }
+        liveReloadTask?.cancel()
+        let name = bundleName
+        liveReloadTask = Task.detached(priority: .utility) { [weak self] in
+            let cfg = URLSessionConfiguration.ephemeral
+            cfg.timeoutIntervalForRequest = 1.5
+            cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+            let session = URLSession(configuration: cfg)
+            let verURL = baseURL.appendingPathComponent("version")
+            let jsURL = baseURL.appendingPathComponent("\(name).js")
+            while !Task.isCancelled {
+                if let (data, resp) = try? await session.data(from: verURL),
+                   (resp as? HTTPURLResponse)?.statusCode == 200,
+                   let ver = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !ver.isEmpty {
+                    let shouldReload = await MainActor.run { () -> Bool in
+                        guard let self else { return false }
+                        if self.lastLiveVersion == nil {
+                            self.lastLiveVersion = ver
+                            return true
+                        }
+                        if self.lastLiveVersion != ver {
+                            self.lastLiveVersion = ver
+                            return true
+                        }
+                        return false
+                    }
+                    if shouldReload,
+                       let (jsData, jsResp) = try? await session.data(from: jsURL),
+                       (jsResp as? HTTPURLResponse)?.statusCode == 200,
+                       let script = String(data: jsData, encoding: .utf8), !script.isEmpty {
+                        await MainActor.run {
+                            guard let self else { return }
+                            self.boot(restoreSaved: false, scriptOverride: script)
+                            self.liveReloadToast = "Live Reloaded"
+                            Task { @MainActor [weak self] in
+                                try? await Task.sleep(nanoseconds: 1_400_000_000)
+                                self?.liveReloadToast = nil
+                            }
+                        }
+                    }
+                }
+                try? await Task.sleep(nanoseconds: 700_000_000)
+            }
+        }
+    }
+    #endif
 
     private static var didRegisterFonts = false
     private static func registerBundleFontsOnce() {
@@ -127,6 +208,9 @@ public final class MatchAppModel: ObservableObject {
     public func saveState() {
         guard let runtime, let json = runtime.stateJson(), !json.isEmpty else { return }
         UserDefaults.standard.set(json, forKey: stateStorageKey)
+        if !currentScriptHash.isEmpty {
+            UserDefaults.standard.set(currentScriptHash, forKey: stateHashKey)
+        }
     }
 
     public func setEnv(
@@ -335,9 +419,10 @@ public struct MatchAppHost: View {
         bundleName: String,
         initialFactsJson: String = "{}",
         sheetBg: String? = nil,
+        liveReloadURL: URL? = nil,
         @ViewBuilder slot: @escaping (MatchSlot) -> some View = { _ in EmptyView() }
     ) {
-        _model = StateObject(wrappedValue: MatchAppModel(bundleName: bundleName, initialFactsJson: initialFactsJson))
+        _model = StateObject(wrappedValue: MatchAppModel(bundleName: bundleName, initialFactsJson: initialFactsJson, liveReloadURL: liveReloadURL))
         self.slot = { AnyView(slot($0)) }
         self.background = nil
         self.backgroundScrollable = true
@@ -466,7 +551,7 @@ public struct MatchAppHost: View {
                 }
             } else {
                 let scroll = ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 14) {
+                    LazyVStack(alignment: .leading, spacing: 14) {
                         MatchChildren(screen.peek + screen.body, ctx: ctx)
                     }
                     .padding(.horizontal, horizontalPad)
@@ -552,7 +637,7 @@ public struct MatchAppHost: View {
                 Color(.systemBackground).ignoresSafeArea()
             }
             ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 14) { MatchChildren(page.body, ctx: ctx) }
+                LazyVStack(alignment: .leading, spacing: 14) { MatchChildren(page.body, ctx: ctx) }
                     .padding(.horizontal, pad)
                     .padding(.top, 8)
                     .padding(.bottom, (page.foot?.isEmpty ?? true) ? 24 : 96)
@@ -610,7 +695,12 @@ public struct MatchAppHost: View {
                 decoratedNavContent(screen, ctx: ctx)
                     .navigationDestination(for: String.self) { pid in
                         if let page = screen.pages?.first(where: { $0.id == pid }) {
-                            pageView(page, screen: screen, ctx: ctx)
+                            if #available(iOS 18.0, *), let zm = page.zoomId {
+                                pageView(page, screen: screen, ctx: ctx)
+                                    .navigationTransition(.zoom(sourceID: zm, in: matchNamespace))
+                            } else {
+                                pageView(page, screen: screen, ctx: ctx)
+                            }
                         }
                     }
             }
@@ -642,15 +732,21 @@ public struct MatchAppHost: View {
                 Text(err).foregroundStyle(.red).padding()
             } else if let screen = model.screen {
                 if let tabs = screen.tabs, !tabs.isEmpty {
+                    let activeTab = screen.tab ?? tabs.first?.x ?? ""
                     let sel = Binding<String>(
-                        get: { screen.tab ?? tabs.first?.x ?? "" },
+                        get: { activeTab },
                         set: { if let ta = screen.tabAction { model.tap(ta, $0) } }
                     )
-                    // W5: Each tab gets its own independent NavigationStack & scroll state
+                    // W5: Each tab gets its own independent NavigationStack & scroll state;
+                    // avoid mounting duplicate copies of the active screen into inactive tabs.
                     TabView(selection: sel) {
                         ForEach(tabs, id: \.x) { tb in
                             Tab(tb.label.renderedString, systemImage: MatchStyle.sfSymbol(tb.icon) ?? tb.icon, value: tb.x) {
-                                tabNavContent(tabKey: tb.x, screen: screen, ctx: ctx)
+                                if tb.x == activeTab {
+                                    tabNavContent(tabKey: tb.x, screen: screen, ctx: ctx)
+                                } else {
+                                    Color.clear
+                                }
                             }
                             .badge(tb.badge.map(Text.init))
                         }
@@ -740,6 +836,8 @@ public struct MatchAppHost: View {
                     sheetContent(sh, ctx: ctx)
                         .presentationDetents(sheetDetents(sh.detents))
                         .presentationDragIndicator(.visible)
+                        .interactiveDismissDisabled(sh.dismissDisabled == true)
+                        .presentationCornerRadius(sh.cornerRadius.map { CGFloat($0) })
                 }
             }
             // P4: Full-screen cover
@@ -753,13 +851,24 @@ public struct MatchAppHost: View {
             }
             .overlay(alignment: .top) {
                 #if DEBUG
-                if let latest = model.debugErrors.first {
-                    MatchDebugErrorBanner(
-                        count: model.debugErrors.count,
-                        latest: latest,
-                        onOpen: { showDebugLogBox = true },
-                        onDismiss: { model.clearDebugErrors() }
-                    )
+                VStack(spacing: 6) {
+                    if let toast = model.liveReloadToast {
+                        HStack(spacing: 6) {
+                            Circle().fill(Color.green).frame(width: 7, height: 7)
+                            Text(toast).font(.caption.bold()).foregroundStyle(.white)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Color.black.opacity(0.78), in: Capsule())
+                    }
+                    if let latest = model.debugErrors.first {
+                        MatchDebugErrorBanner(
+                            count: model.debugErrors.count,
+                            latest: latest,
+                            onOpen: { showDebugLogBox = true },
+                            onDismiss: { model.clearDebugErrors() }
+                        )
+                    }
                 }
                 #endif
             }

@@ -20,7 +20,6 @@
   },
   "rust": {
     "workspace": "rust/Cargo.toml",
-    "corePackage": "app-core",
-    "devCrate": "rust/match-dev"
+    "corePackage": "app-core"
   }
 }

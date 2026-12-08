@@ -10,15 +10,21 @@ import type {
   Align,
   AnimCurve,
   AvatarSize,
+  BlendModeKind,
   BoxAlign,
   ButtonStyle,
   ChartKind,
   ChartSeriesSpec,
   ChoiceItemSpec,
+  EdgeInsets4,
   ImageFit,
+  InputAutoCap,
+  InputContentType,
   InputKind,
   Justify,
   ListStyle,
+  LoopAnimKind,
+  MaskKind,
   MenuStyle,
   MatchNumWire,
   MatchTextWire,
@@ -39,6 +45,7 @@ import type {
   TabsStyle,
   TextArgWire,
   TextStyle,
+  TextTimerStyle,
   TextWeight,
   Tone,
   TransitionKind,
@@ -58,7 +65,7 @@ type VisualProps = {
   layer?: 'behind' | 'front';
   aspect?: number;
   // Universal frame & spacing (P1)
-  pad?: number;
+  pad?: EdgeInsets4;
   padX?: number;
   padY?: number;
   w?: number;
@@ -73,7 +80,7 @@ type VisualProps = {
   // Universal surface & fill (P1)
   surface?: Surface;
   bg?: string | string[];
-  radius?: number;
+  radius?: EdgeInsets4;
   border?: string;
   borderWidth?: number;
   dashed?: boolean;
@@ -107,10 +114,17 @@ type VisualProps = {
   // Wave 2: native scroll effects, popover, polish (W3, W5, W6)
   scrollEffect?: ScrollEffect;
   popover?: Child;
+  actionSheet?: { title: TextProp; body?: TextProp; actions: Child };
   redacted?: boolean;
   sensory?: SensoryKind;
   badge?: string | number;
   tint?: string;
+  // High-coverage SwiftUI extensions
+  hitTest?: boolean;
+  blend?: BlendModeKind;
+  mask?: MaskKind;
+  loop?: LoopAnimKind;
+  zoomId?: string;
 };
 
 type TypeProps = {
@@ -160,6 +174,7 @@ export const Page = '__page__' as unknown as Primitive<{
   bg?: string;
   bleed?: boolean;
   onBack?: () => void;
+  zoomId?: string;
   foot?: Child;
   children?: Child;
 }>;
@@ -210,6 +225,8 @@ export const Sheet = '__sheet__' as unknown as Primitive<{
   bleed?: boolean;
   detents?: SheetDetent[];
   cover?: boolean;
+  dismissDisabled?: boolean;
+  cornerRadius?: number;
   foot?: Child;
   dismiss?: string;
   onDismiss?: () => void;
@@ -312,6 +329,7 @@ export const List = 'list' as unknown as Primitive<VisualProps & {
   gap?: number;
   style?: ListStyle;
   sticky?: boolean;
+  hideSeparator?: boolean;
   onDelete?: (index: number) => void;
   onMove?: (from: number, to: number) => void;
   weight?: number;
@@ -426,6 +444,7 @@ export const Image = 'image' as unknown as Primitive<Omit<VisualProps, 'w'> & {
   colors?: string[];
   mode?: SymbolRenderMode;
   effect?: SymbolEffectKind;
+  variableValue?: number;
   tone?: Tone;
   ring?: boolean;
   dot?: boolean;
@@ -465,6 +484,7 @@ export const Section = 'section' as unknown as Primitive<VisualProps & {
   detail?: TextProp;
   footer?: TextProp;
   open?: boolean;
+  disclosure?: boolean;
   action?: string;
   arg?: string;
   weight?: number;
@@ -506,6 +526,12 @@ export const Text = 'text' as unknown as <K extends Key>(props: VisualProps & Ty
   fontWeight?: TextWeight;
   mono?: boolean;
   numericTransition?: boolean;
+  minScale?: number;
+  selectable?: boolean;
+  markdown?: boolean;
+  timer?: number;
+  timerStyle?: TextTimerStyle;
+  gradient?: string | string[];
   weight?: number;
   flex?: number;
   children?: string | number;
@@ -533,6 +559,7 @@ export const Icon = 'icon' as unknown as Primitive<VisualProps & {
   colors?: string[];
   mode?: SymbolRenderMode;
   effect?: SymbolEffectKind;
+  variableValue?: number;
   rot?: number;
   weight?: TextWeight;
 }>;
@@ -648,6 +675,10 @@ export const Input = 'input' as unknown as Primitive<VisualProps & {
   items?: ChoiceItemSpec[];
   pickStyle?: PickerStyle;
   submitLabel?: SubmitLabel;
+  contentType?: InputContentType;
+  autoCorrect?: boolean;
+  autoCap?: InputAutoCap;
+  keyboardDone?: boolean;
   color?: string;
   size?: number;
   action?: string;
@@ -714,7 +745,7 @@ export const Menu = 'menu' as unknown as Primitive<{
   label: TextProp;
   icon?: string;
   tone?: Tone;
-  /** Trigger look: `fill` (default green capsule/chip), `chip` (a neutral unlit chip), `link` (bare green text). */
+  /** Trigger look: `fill` (default green capsule/chip), `chip` (a neutral unlit chip), `link` (bare green text), `circle` (a 50pt round glass icon button). */
   style?: MenuStyle;
   compact?: boolean;
   items?: Child;
@@ -811,6 +842,12 @@ export const Map = 'map' as unknown as Primitive<VisualProps & {
   route?: Array<[number, number]>;
   routeColor?: string;
   interactive?: boolean;
+}>;
+
+export const Camera = 'camera' as unknown as Primitive<VisualProps & {
+  id?: string;
+  facing?: 'back' | 'front';
+  torch?: boolean;
 }>;
 
 export const Slider = 'slider' as unknown as Primitive<{

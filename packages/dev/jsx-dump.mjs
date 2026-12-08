@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Match JSX screen vectors, byte-compatible with rust/match-dev's match-dump.
+// Match JSX screen vectors (Tests/match-ui-vectors/<id>.json).
 // The bundle is the screen core; Tests/match-fixtures/<id>.json is the host input.
 
 import fs from 'node:fs'
@@ -90,7 +90,7 @@ function loadBundle(id) {
   return bundle
 }
 
-/** One JSX fixture to vector text; intentionally the same byte format as rust/match-dev/src/lib.rs render_fixture. */
+/** One JSX fixture to vector text. */
 export function renderJsxFixture(id, fixtureText, only = []) {
   let rootObj
   try {

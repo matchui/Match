@@ -34,7 +34,6 @@ Measured via `cargo test --manifest-path rust/Cargo.toml --package nav-core --re
 | `settings: update + main screen` | **15.5 µs** | 37.9 µs | 113.6 µs | 6,979 B |
 | `settings: offline screen` | **8.4 µs** | 20.0 µs | 45.5 µs | 3,325 B |
 | `backby: fix event + state_json` | **0.8 µs** | 0.9 µs | 1.0 µs | 148 B |
-| `backby: setup screen` | **1.2 µs** | 1.5 µs | 2.1 µs | 720 B |
 | `race: update + countdown screen` | **2.8 µs** | 3.5 µs | 3.7 µs | 712 B |
 | `race: share_off screen` | **1.5 µs** | 1.8 µs | 2.0 µs | 892 B |
 | `event_onboarding: update + screen` | **2.2 µs** | 2.9 µs | 9.2 µs | 650 B |
@@ -95,15 +94,14 @@ Do **not** migrate if it's a tiny pure-math helper (<100 LOC, where FFI shims do
 Create, iterate, and audit Match screens in batch with **zero native compiles** using the calibrated shared web render engine, then verify native SwiftUI + Compose in one batch pass only after the dev UI passes:
 
 ```sh
-node tools/match-dev/match-dev.mjs batch-new <id1> <id2>              # scaffold self-registering cores + fixtures in batch
+node tools/match-dev/match-dev.mjs batch-new <id1> <id2>              # scaffold JSX screens + their Rust schema + fixtures in batch
 node tools/match-dev/match-dev.mjs fast <ids|--all|--json p> --matrix # headless batch render + i18n/icon/overflow audit (~0.2s/screen)
 node tools/match-dev/match-dev.mjs verify <ids|--all>                 # gate on fast, then batch-render SwiftUI + Compose + parity diff
-node tools/match-dev/match-dev.mjs web                                # live studio: real core (wasm) + web + optional native lanes
 node tools/match-dev/match-dev.mjs shot help --locale th --dark       # PNGs from SwiftUI + Compose, ~1–2 s
 ```
 
-Each lane compiles only what it draws: `rust/match-dev` (nav-core alone, own
-workspace and target dir), the iOS renderer files alone as a hidden Mac
-Catalyst app, the Compose renderer files alone on Compose Desktop. The
+Vectors come from the JSX bundles (`packages/dev/jsx-dump.mjs`, no cargo).
+Each native lane compiles only what it draws: the iOS renderer files alone as
+a hidden Mac Catalyst app, the Compose renderer files alone on Compose Desktop. The
 how-to, including what each lane cannot show, is the `match-ui` skill
 (`.claude/skills/match-ui/SKILL.md`).

@@ -892,10 +892,17 @@ export function renderMatchScreen(
       case 'button': {
         if (Array.isArray(n.items) && n.items.length) {
           const wrap = el('div', 'm-menu-wrap')
-          const trig = el('button', 'm-menu-trigger')
+          const circle = n.ms === 'circle'
+          const trig = el('button', circle ? 'm-btn m-btn-icon m-glass' : 'm-menu-trigger')
           trig.type = 'button'
-          if (n.i) trig.append(createIcon(n.i, { size: 16, weight: 'semibold' }))
-          if (!n.compact && n.label) trig.append(el('span', '', fmt.textOf(n.label)))
+          if (circle) {
+            trig.style.cssText = 'width:50px;height:50px;min-height:50px;border-radius:9999px'
+            trig.append(createIcon(n.i || 'more', { size: 18, weight: 'semibold' }))
+            if (n.label) trig.setAttribute('aria-label', fmt.textOf(n.label))
+          } else {
+            if (n.i) trig.append(createIcon(n.i, { size: 16, weight: 'semibold' }))
+            if (!n.compact && n.label) trig.append(el('span', '', fmt.textOf(n.label)))
+          }
           const pop = el('div', 'm-menu-pop')
           for (const item of n.items) {
             if (item.s === 'divider' || (!item.label && !item.i)) {
@@ -935,7 +942,9 @@ export function renderMatchScreen(
         } else {
           if (n.busy) e.append(el('span', 'm-spin'))
           else if (n.i) e.append(createIcon(n.i, { size: 16, weight: 'semibold' }))
-          if (n.label) e.append(el('span', '', fmt.textOf(n.label)))
+          // Icon-only buttons draw no label on iOS or Android; it is their accessibility name.
+          if (n.label && st === 'icon') e.setAttribute('aria-label', fmt.textOf(n.label))
+          else if (n.label) e.append(el('span', '', fmt.textOf(n.label)))
           if (n.ti) e.append(createIcon(n.ti, { size: 13, weight: 'semibold' }))
         }
         e.onclick = () => { if (!n.off && n.a) ctx.onTap(n.a, n.x || '') }

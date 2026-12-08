@@ -38,6 +38,12 @@ public struct MatchText: Codable, Equatable, Hashable, Sendable {
     public let underline: Bool?
     public let strike: Bool?
     public let contentTransition: String?
+    public let minScale: Double?
+    public let selectable: Bool?
+    public let markdown: Bool?
+    public let timer: Double?
+    public let timerStyle: String?
+    public let gradient: String?
 
     public init(
         key: String? = nil,
@@ -60,7 +66,13 @@ public struct MatchText: Codable, Equatable, Hashable, Sendable {
         radius: Double? = nil,
         underline: Bool? = nil,
         strike: Bool? = nil,
-        contentTransition: String? = nil
+        contentTransition: String? = nil,
+        minScale: Double? = nil,
+        selectable: Bool? = nil,
+        markdown: Bool? = nil,
+        timer: Double? = nil,
+        timerStyle: String? = nil,
+        gradient: String? = nil
     ) {
         self.key = key; self.literal = literal; self.spans = spans; self.style = style
         self.tone = tone; self.color = color; self.align = align; self.maxLines = maxLines
@@ -68,10 +80,12 @@ public struct MatchText: Codable, Equatable, Hashable, Sendable {
         self.italic = italic; self.tracking = tracking; self.leading = leading; self.casing = casing
         self.background = background; self.radius = radius; self.underline = underline
         self.strike = strike; self.contentTransition = contentTransition
+        self.minScale = minScale; self.selectable = selectable; self.markdown = markdown
+        self.timer = timer; self.timerStyle = timerStyle; self.gradient = gradient
     }
 
     enum CodingKeys: String, CodingKey {
-        case key = "k", literal = "v", spans, style = "s", tone, color, align, maxLines = "ml", size = "sz", weight = "wt", mono, fontFamily = "ff", italic = "it", tracking = "tk", leading = "ld", casing = "cs", background = "bg", radius = "r", underline = "ul", strike = "st", contentTransition = "ct"
+        case key = "k", literal = "v", spans, style = "s", tone, color, align, maxLines = "ml", size = "sz", weight = "wt", mono, fontFamily = "ff", italic = "it", tracking = "tk", leading = "ld", casing = "cs", background = "bg", radius = "r", underline = "ul", strike = "st", contentTransition = "ct", minScale = "ms", selectable = "sel", markdown = "md", timer = "tm", timerStyle = "ts", gradient = "gr"
     }
 
     public var renderedString: String {
@@ -110,6 +124,7 @@ public struct MatchStack: Codable, Equatable, Sendable {
     public let offsetX: Double?
     public let offsetY: Double?
     public let isSection: Bool?
+    public let disclosure: Bool?
     public let sectionHeader: MatchText?
     public let sectionFooter: MatchText?
     public let children: [MatchNode]?
@@ -121,7 +136,7 @@ public struct MatchStack: Codable, Equatable, Sendable {
         w: Double? = nil, h: Double? = nil, border: String? = nil,
         borderWidth: Double? = nil, dashed: Bool? = nil, bleed: Bool? = nil,
         fill: Bool? = nil, offsetX: Double? = nil, offsetY: Double? = nil,
-        isSection: Bool? = nil, sectionHeader: MatchText? = nil, sectionFooter: MatchText? = nil,
+        isSection: Bool? = nil, disclosure: Bool? = nil, sectionHeader: MatchText? = nil, sectionFooter: MatchText? = nil,
         children: [MatchNode]? = nil
     ) {
         self.dir = dir; self.gap = gap; self.align = align
@@ -130,12 +145,12 @@ public struct MatchStack: Codable, Equatable, Sendable {
         self.w = w; self.h = h; self.border = border
         self.borderWidth = borderWidth; self.dashed = dashed; self.bleed = bleed
         self.fill = fill; self.offsetX = offsetX; self.offsetY = offsetY
-        self.isSection = isSection; self.sectionHeader = sectionHeader; self.sectionFooter = sectionFooter
+        self.isSection = isSection; self.disclosure = disclosure; self.sectionHeader = sectionHeader; self.sectionFooter = sectionFooter
         self.children = children
     }
 
     enum CodingKeys: String, CodingKey {
-        case dir, gap, align, pad, padX = "px", padY = "py", surface = "sf", bg, radius = "r", w, h, border = "bd", borderWidth = "bw", dashed = "dash", bleed, fill, offsetX = "ox", offsetY = "oy", isSection = "sec", sectionHeader = "hd", sectionFooter = "ft", children = "c"
+        case dir, gap, align, pad, padX = "px", padY = "py", surface = "sf", bg, radius = "r", w, h, border = "bd", borderWidth = "bw", dashed = "dash", bleed, fill, offsetX = "ox", offsetY = "oy", isSection = "sec", disclosure = "disc", sectionHeader = "hd", sectionFooter = "ft", children = "c"
     }
 }
 
@@ -267,6 +282,10 @@ public struct MatchInput: Codable, Equatable, Sendable {
     public let items: [MatchChoiceItem]?
     public let pickStyle: String?
     public let submitLabel: String?
+    public let contentType: String?
+    public let autoCorrect: Bool?
+    public let autoCap: String?
+    public let keyboardDone: Bool?
     public let bg: String?
     public let color: String?
     public let radius: Int?
@@ -277,17 +296,19 @@ public struct MatchInput: Codable, Equatable, Sendable {
         kind: String? = nil, off: Bool? = nil, live: Bool? = nil, focus: Bool? = nil,
         min: Double? = nil, max: Double? = nil, step: Double? = nil,
         items: [MatchChoiceItem]? = nil, pickStyle: String? = nil, submitLabel: String? = nil,
+        contentType: String? = nil, autoCorrect: Bool? = nil, autoCap: String? = nil, keyboardDone: Bool? = nil,
         bg: String? = nil, color: String? = nil, radius: Int? = nil, size: Int? = nil
     ) {
         self.label = label; self.placeholder = placeholder; self.value = value
         self.kind = kind; self.off = off; self.live = live; self.focus = focus
         self.min = min; self.max = max; self.step = step
         self.items = items; self.pickStyle = pickStyle; self.submitLabel = submitLabel
+        self.contentType = contentType; self.autoCorrect = autoCorrect; self.autoCap = autoCap; self.keyboardDone = keyboardDone
         self.bg = bg; self.color = color; self.radius = radius; self.size = size
     }
 
     enum CodingKeys: String, CodingKey {
-        case label, placeholder = "ph", value = "v", kind, off, live, focus = "foc", min, max, step, items, pickStyle = "ps", submitLabel = "sl", bg, color, radius = "r", size = "sz"
+        case label, placeholder = "ph", value = "v", kind, off, live, focus = "foc", min, max, step, items, pickStyle = "ps", submitLabel = "sl", contentType = "ct", autoCorrect = "ac", autoCap = "cap", keyboardDone = "kd", bg, color, radius = "r", size = "sz"
     }
 }
 
@@ -316,6 +337,7 @@ public struct MatchImage: Codable, Equatable, Sendable {
     public let colors: [String]?
     public let mode: String?
     public let effect: String?
+    public let variableValue: Double?
     public let ring: Bool?
     public let dot: Bool?
     public let blur: Int?
@@ -327,19 +349,19 @@ public struct MatchImage: Codable, Equatable, Sendable {
         initials: String? = nil, hue: Int? = nil, fit: String? = nil, fill: Bool? = nil,
         ratio: Double? = nil, w: Double? = nil, h: Double? = nil, size: Double? = nil,
         radius: Double? = nil, rot: Double? = nil, color: String? = nil, colors: [String]? = nil,
-        mode: String? = nil, effect: String? = nil, ring: Bool? = nil, dot: Bool? = nil,
+        mode: String? = nil, effect: String? = nil, variableValue: Double? = nil, ring: Bool? = nil, dot: Bool? = nil,
         blur: Int? = nil, weight: String? = nil, vec: String? = nil
     ) {
         self.url = url; self.icon = icon; self.sfSymbol = sfSymbol
         self.initials = initials; self.hue = hue; self.fit = fit; self.fill = fill
         self.ratio = ratio; self.w = w; self.h = h; self.size = size
         self.radius = radius; self.rot = rot; self.color = color; self.colors = colors
-        self.mode = mode; self.effect = effect; self.ring = ring; self.dot = dot
+        self.mode = mode; self.effect = effect; self.variableValue = variableValue; self.ring = ring; self.dot = dot
         self.blur = blur; self.weight = weight; self.vec = vec
     }
 
     enum CodingKeys: String, CodingKey {
-        case url, icon = "i", sfSymbol = "sf", initials = "ini", hue, fit, fill, ratio = "rat", w, h, size = "sz", radius = "r", rot, color, colors = "cls", mode = "md", effect = "fx", ring, dot, blur, weight = "wt", vec
+        case url, icon = "i", sfSymbol = "sf", initials = "ini", hue, fit, fill, ratio = "rat", w, h, size = "sz", radius = "r", rot, color, colors = "cls", mode = "md", effect = "fx", variableValue = "vv", ring, dot, blur, weight = "wt", vec
     }
 }
 
@@ -355,6 +377,7 @@ public struct MatchList: Codable, Equatable, Sendable {
     public let indexAction: String?
     public let style: String?
     public let sticky: Bool?
+    public let hideSeparator: Bool?
     public let effect: String?
     public let anchor: String?
     public let scrollTo: String?
@@ -366,20 +389,20 @@ public struct MatchList: Codable, Equatable, Sendable {
         dir: String? = nil, cols: [Int]? = nil, minItemW: Double? = nil, gap: Double? = nil,
         snap: String? = nil, peek: Double? = nil, itemWidth: String? = nil,
         index: Int? = nil, indexAction: String? = nil, style: String? = nil,
-        sticky: Bool? = nil, effect: String? = nil, anchor: String? = nil,
+        sticky: Bool? = nil, hideSeparator: Bool? = nil, effect: String? = nil, anchor: String? = nil,
         scrollTo: String? = nil, deleteAction: String? = nil, moveAction: String? = nil,
         children: [MatchNode]? = nil
     ) {
         self.dir = dir; self.cols = cols; self.minItemW = minItemW; self.gap = gap
         self.snap = snap; self.peek = peek; self.itemWidth = itemWidth
         self.index = index; self.indexAction = indexAction; self.style = style
-        self.sticky = sticky; self.effect = effect; self.anchor = anchor
+        self.sticky = sticky; self.hideSeparator = hideSeparator; self.effect = effect; self.anchor = anchor
         self.scrollTo = scrollTo; self.deleteAction = deleteAction; self.moveAction = moveAction
         self.children = children
     }
 
     enum CodingKeys: String, CodingKey {
-        case dir, cols, minItemW = "miw", gap, snap, peek = "pk", itemWidth = "iw", index = "ix", indexAction = "ia", style = "s", sticky = "st", effect = "fx", anchor = "anc", scrollTo = "sct", deleteAction = "da", moveAction = "ma", children = "c"
+        case dir, cols, minItemW = "miw", gap, snap, peek = "pk", itemWidth = "iw", index = "ix", indexAction = "ia", style = "s", sticky = "st", hideSeparator = "hsep", effect = "fx", anchor = "anc", scrollTo = "sct", deleteAction = "da", moveAction = "ma", children = "c"
     }
 }
 
@@ -514,6 +537,8 @@ public struct MatchSheet: Codable, Equatable, Sendable {
     public let bleed: Bool?
     public let detents: [MatchSheetDetent]?
     public let cover: Bool?
+    public let dismissDisabled: Bool?
+    public let cornerRadius: Double?
     public let body: [MatchNode]
     public let foot: [MatchNode]
     public let dismiss: String
@@ -521,13 +546,16 @@ public struct MatchSheet: Codable, Equatable, Sendable {
     public init(
         id: String, title: MatchText? = nil, bg: String? = nil, bleed: Bool? = nil,
         detents: [MatchSheetDetent]? = nil, cover: Bool? = nil,
+        dismissDisabled: Bool? = nil, cornerRadius: Double? = nil,
         body: [MatchNode], foot: [MatchNode], dismiss: String
     ) {
         self.id = id; self.title = title; self.bg = bg; self.bleed = bleed
-        self.detents = detents; self.cover = cover; self.body = body; self.foot = foot; self.dismiss = dismiss
+        self.detents = detents; self.cover = cover
+        self.dismissDisabled = dismissDisabled; self.cornerRadius = cornerRadius
+        self.body = body; self.foot = foot; self.dismiss = dismiss
     }
 
-    enum CodingKeys: String, CodingKey { case id, title, bg, bleed, detents = "dt", cover = "cv", body, foot, dismiss }
+    enum CodingKeys: String, CodingKey { case id, title, bg, bleed, detents = "dt", cover = "cv", dismissDisabled = "dd", cornerRadius = "cr", body, foot, dismiss }
 }
 
 public struct MatchToolbar: Codable, Equatable, Sendable {
@@ -575,19 +603,20 @@ public struct MatchPage: Codable, Equatable, Sendable {
     public let bg: String?
     public let bleed: Bool?
     public let backAction: String?
+    public let zoomId: String?
     public let body: [MatchNode]
     public let foot: [MatchNode]?
 
     public init(
         id: String, title: MatchText? = nil, titleMode: String? = nil, toolbar: MatchToolbar? = nil,
-        bg: String? = nil, bleed: Bool? = nil, backAction: String? = nil,
+        bg: String? = nil, bleed: Bool? = nil, backAction: String? = nil, zoomId: String? = nil,
         body: [MatchNode], foot: [MatchNode]? = nil
     ) {
         self.id = id; self.title = title; self.titleMode = titleMode; self.toolbar = toolbar
-        self.bg = bg; self.bleed = bleed; self.backAction = backAction; self.body = body; self.foot = foot
+        self.bg = bg; self.bleed = bleed; self.backAction = backAction; self.zoomId = zoomId; self.body = body; self.foot = foot
     }
 
-    enum CodingKeys: String, CodingKey { case id, title = "tt", titleMode = "tm", toolbar = "tb", bg, bleed, backAction = "back", body, foot }
+    enum CodingKeys: String, CodingKey { case id, title = "tt", titleMode = "tm", toolbar = "tb", bg, bleed, backAction = "back", zoomId = "zm", body, foot }
 }
 
 public struct MatchShadow: Codable, Equatable, Sendable {
@@ -673,6 +702,8 @@ public struct MatchChromeFlags: OptionSet, Equatable, Sendable {
     public static let swipeActions     = MatchChromeFlags(rawValue: 1 << 7)
     public static let popoverOrSensory = MatchChromeFlags(rawValue: 1 << 8)
     public static let a11yOrMisc       = MatchChromeFlags(rawValue: 1 << 9)
+    public static let visualFx         = MatchChromeFlags(rawValue: 1 << 10)
+    public static let border           = MatchChromeFlags(rawValue: 1 << 11)
 
     public static let outerMask: MatchChromeFlags = [
         .geometry, .matchedGeo, .transition, .anim, .events,
@@ -699,6 +730,7 @@ public final class MatchNodeModifiers: Equatable, Sendable {
     public let backdropBlur: Double?
     // P1: Universal modifiers
     public let pad: Double?
+    public let padEdges: [Double]?
     public let padX: Double?
     public let padY: Double?
     public let w: Double?
@@ -712,6 +744,7 @@ public final class MatchNodeModifiers: Equatable, Sendable {
     public let surface: String?
     public let bg: String?
     public let radius: Double?
+    public let radiusCorners: [Double]?
     public let border: String?
     public let borderWidth: Double?
     public let dashed: Bool?
@@ -739,69 +772,85 @@ public final class MatchNodeModifiers: Equatable, Sendable {
     // Wave 2 (W3, W5, W6)
     public let scrollEffect: String?
     public let popover: [MatchNode]?
+    public let actionSheet: MatchDialog?
     public let redacted: Bool?
     public let sensory: String?
     public let badge: String?
     public let tint: String?
+    // High-coverage SwiftUI extensions
+    public let hitTest: Bool?
+    public let blend: String?
+    public let mask: String?
+    public let loop: String?
+    public let zoomId: String?
 
     public init(
         tap: MatchTap? = nil, flex: Int? = nil, opacity: Double? = nil, rotate: Double? = nil,
         scale: Double? = nil, clip: Bool? = nil, z: Double? = nil, layer: String? = nil,
         aspect: Double? = nil, maxW: Double? = nil, backdropBlur: Double? = nil,
-        pad: Double? = nil, padX: Double? = nil, padY: Double? = nil,
+        pad: Double? = nil, padEdges: [Double]? = nil, padX: Double? = nil, padY: Double? = nil,
         w: Double? = nil, h: Double? = nil, minW: Double? = nil, minH: Double? = nil, maxH: Double? = nil,
         fill: Bool? = nil, offsetX: Double? = nil, offsetY: Double? = nil,
-        surface: String? = nil, bg: String? = nil, radius: Double? = nil,
+        surface: String? = nil, bg: String? = nil, radius: Double? = nil, radiusCorners: [Double]? = nil,
         border: String? = nil, borderWidth: Double? = nil, dashed: Bool? = nil,
         shadow: MatchShadow? = nil, blur: Double? = nil, hidden: Bool? = nil, disabled: Bool? = nil,
         a11yLabel: String? = nil, a11yHint: String? = nil, a11yHeading: Bool? = nil, a11yHidden: Bool? = nil,
         transition: String? = nil, anim: String? = nil, matchId: String? = nil,
         on: MatchEvents? = nil, contextMenu: [MatchButton]? = nil, swipeActions: MatchSwipeActions? = nil,
         priority: Double? = nil, fixedSize: MatchFixedSize? = nil, ignoresSafeArea: String? = nil, place: String? = nil,
-        scrollEffect: String? = nil, popover: [MatchNode]? = nil, redacted: Bool? = nil,
-        sensory: String? = nil, badge: String? = nil, tint: String? = nil
+        scrollEffect: String? = nil, popover: [MatchNode]? = nil, actionSheet: MatchDialog? = nil, redacted: Bool? = nil,
+        sensory: String? = nil, badge: String? = nil, tint: String? = nil,
+        hitTest: Bool? = nil, blend: String? = nil, mask: String? = nil, loop: String? = nil, zoomId: String? = nil
     ) {
         self.tap = tap; self.flex = flex; self.opacity = opacity; self.rotate = rotate
         self.scale = scale; self.clip = clip; self.z = z; self.layer = layer
         self.aspect = aspect; self.maxW = maxW; self.backdropBlur = backdropBlur
-        self.pad = pad; self.padX = padX; self.padY = padY
+        self.pad = pad; self.padEdges = padEdges; self.padX = padX; self.padY = padY
         self.w = w; self.h = h; self.minW = minW; self.minH = minH; self.maxH = maxH
         self.fill = fill; self.offsetX = offsetX; self.offsetY = offsetY
-        self.surface = surface; self.bg = bg; self.radius = radius
+        self.surface = surface; self.bg = bg; self.radius = radius; self.radiusCorners = radiusCorners
         self.border = border; self.borderWidth = borderWidth; self.dashed = dashed
         self.shadow = shadow; self.blur = blur; self.hidden = hidden; self.disabled = disabled
         self.a11yLabel = a11yLabel; self.a11yHint = a11yHint; self.a11yHeading = a11yHeading; self.a11yHidden = a11yHidden
         self.transition = transition; self.anim = anim; self.matchId = matchId
         self.on = on; self.contextMenu = contextMenu; self.swipeActions = swipeActions
         self.priority = priority; self.fixedSize = fixedSize; self.ignoresSafeArea = ignoresSafeArea; self.place = place
-        self.scrollEffect = scrollEffect; self.popover = popover; self.redacted = redacted
+        self.scrollEffect = scrollEffect; self.popover = popover; self.actionSheet = actionSheet; self.redacted = redacted
         self.sensory = sensory; self.badge = badge; self.tint = tint
+        self.hitTest = hitTest; self.blend = blend; self.mask = mask; self.loop = loop; self.zoomId = zoomId
     }
 
     public var chromeFlags: MatchChromeFlags {
         var f = MatchChromeFlags()
-        if pad != nil || padX != nil || padY != nil || w != nil || h != nil ||
+        if pad != nil || padEdges != nil || padX != nil || padY != nil || w != nil || h != nil ||
             minW != nil || minH != nil || maxH != nil || fill == true ||
             offsetX != nil || offsetY != nil || surface != nil || bg != nil ||
-            radius != nil || border != nil || shadow != nil || blur != nil {
+            radius != nil || radiusCorners != nil || border != nil || shadow != nil || blur != nil {
             f.insert(.surface)
         }
         if opacity != nil || rotate != nil || scale != nil || clip == true || z != nil ||
             aspect != nil || maxW != nil || backdropBlur != nil || disabled == true ||
             hidden == true || priority != nil || fixedSize != nil ||
-            ignoresSafeArea != nil || scrollEffect != nil {
+            ignoresSafeArea != nil || scrollEffect != nil ||
+            hitTest == false || blend != nil || mask != nil || loop != nil {
             f.insert(.geometry)
         }
-        if matchId != nil { f.insert(.matchedGeo) }
+        if matchId != nil || zoomId != nil { f.insert(.matchedGeo) }
         if transition != nil { f.insert(.transition) }
         if anim != nil { f.insert(.anim) }
         if on != nil { f.insert(.events) }
         if let cm = contextMenu, !cm.isEmpty { f.insert(.contextMenu) }
         if swipeActions != nil { f.insert(.swipeActions) }
-        if (popover != nil && !popover!.isEmpty) || sensory != nil { f.insert(.popoverOrSensory) }
+        if (popover != nil && !popover!.isEmpty) || actionSheet != nil || sensory != nil { f.insert(.popoverOrSensory) }
         if redacted == true || badge != nil || tint != nil ||
             a11yLabel != nil || a11yHint != nil || a11yHeading == true || a11yHidden == true {
             f.insert(.a11yOrMisc)
+        }
+        if shadow != nil || blur != nil || offsetX != nil || offsetY != nil {
+            f.insert(.visualFx)
+        }
+        if let bd = border, bd != "none" {
+            f.insert(.border)
         }
         return f
     }
@@ -826,8 +875,11 @@ public final class MatchNodeModifiers: Equatable, Sendable {
             lhs.priority == rhs.priority && lhs.fixedSize == rhs.fixedSize &&
             lhs.ignoresSafeArea == rhs.ignoresSafeArea && lhs.place == rhs.place &&
             lhs.scrollEffect == rhs.scrollEffect && lhs.popover == rhs.popover &&
-            lhs.redacted == rhs.redacted && lhs.sensory == rhs.sensory &&
-            lhs.badge == rhs.badge && lhs.tint == rhs.tint
+            lhs.actionSheet == rhs.actionSheet && lhs.redacted == rhs.redacted && lhs.sensory == rhs.sensory &&
+            lhs.badge == rhs.badge && lhs.tint == rhs.tint &&
+            lhs.padEdges == rhs.padEdges && lhs.radiusCorners == rhs.radiusCorners &&
+            lhs.hitTest == rhs.hitTest && lhs.blend == rhs.blend &&
+            lhs.mask == rhs.mask && lhs.loop == rhs.loop && lhs.zoomId == rhs.zoomId
     }
 }
 
@@ -851,6 +903,7 @@ public struct MatchNode: Codable, Equatable, Sendable {
     public let tone: String?
     public let modifiers: MatchNodeModifiers?
     public let chromeFlags: MatchChromeFlags
+    public let structuralHash: Int
 
     public init(
         kind: Kind,
@@ -862,7 +915,86 @@ public struct MatchNode: Codable, Equatable, Sendable {
         self.id = id
         self.tone = tone
         self.modifiers = modifiers
-        self.chromeFlags = modifiers?.chromeFlags ?? []
+        let flags = modifiers?.chromeFlags ?? []
+        self.chromeFlags = flags
+        var h = Hasher()
+        h.combine(flags.rawValue)
+        h.combine(id)
+        h.combine(tone)
+        switch kind {
+        case .stack(let s):
+            h.combine(1)
+            h.combine(s.dir)
+            h.combine(s.gap)
+            h.combine(s.children?.count ?? 0)
+            if let kids = s.children {
+                for k in kids { h.combine(k.structuralHash) }
+            }
+        case .row(let r):
+            h.combine(2)
+            h.combine(r.gap)
+            h.combine(r.justify)
+            h.combine(r.children?.count ?? 0)
+            if let kids = r.children {
+                for k in kids { h.combine(k.structuralHash) }
+            }
+        case .text(let t):
+            h.combine(3)
+            h.combine(t.literal)
+            h.combine(t.key)
+            h.combine(t.style)
+            h.combine(t.color)
+            h.combine(t.spans?.count ?? 0)
+        case .button(let b):
+            h.combine(4)
+            h.combine(b.action)
+            h.combine(b.arg)
+            h.combine(b.lit)
+            h.combine(b.off)
+            h.combine(b.busy)
+            h.combine(b.label?.literal)
+            h.combine(b.children?.count ?? 0)
+            if let kids = b.children {
+                for k in kids { h.combine(k.structuralHash) }
+            }
+        case .input(let i):
+            h.combine(5)
+            h.combine(i.kind)
+            h.combine(i.value)
+            h.combine(i.off)
+        case .toggle(let tg):
+            h.combine(6)
+            h.combine(tg.on)
+            h.combine(tg.off)
+        case .image(let img):
+            h.combine(7)
+            h.combine(img.url)
+            h.combine(img.icon)
+            h.combine(img.sfSymbol)
+            h.combine(img.vec)
+            h.combine(img.initials)
+        case .list(let l):
+            h.combine(8)
+            h.combine(l.dir)
+            h.combine(l.index)
+            h.combine(l.children?.count ?? 0)
+            if let kids = l.children {
+                for k in kids { h.combine(k.structuralHash) }
+            }
+        case .chart(let c):
+            h.combine(9)
+            h.combine(c.kind)
+            h.combine(c.value)
+            h.combine(c.points?.count ?? 0)
+        case .slot(let sl):
+            h.combine(10)
+            h.combine(sl.name)
+            h.combine(sl.state)
+        case .unknown(let u):
+            h.combine(11)
+            h.combine(u)
+        }
+        self.structuralHash = h.finalize()
     }
 
     // Backwards-compatible inline accessors for MatchRenderer
@@ -878,6 +1010,7 @@ public struct MatchNode: Codable, Equatable, Sendable {
     @inlinable public var maxW: Double? { modifiers?.maxW }
     @inlinable public var backdropBlur: Double? { modifiers?.backdropBlur }
     @inlinable public var pad: Double? { modifiers?.pad }
+    @inlinable public var padEdges: [Double]? { modifiers?.padEdges }
     @inlinable public var padX: Double? { modifiers?.padX }
     @inlinable public var padY: Double? { modifiers?.padY }
     @inlinable public var w: Double? { modifiers?.w }
@@ -891,6 +1024,7 @@ public struct MatchNode: Codable, Equatable, Sendable {
     @inlinable public var surface: String? { modifiers?.surface }
     @inlinable public var bg: String? { modifiers?.bg }
     @inlinable public var radius: Double? { modifiers?.radius }
+    @inlinable public var radiusCorners: [Double]? { modifiers?.radiusCorners }
     @inlinable public var border: String? { modifiers?.border }
     @inlinable public var borderWidth: Double? { modifiers?.borderWidth }
     @inlinable public var dashed: Bool? { modifiers?.dashed }
@@ -914,12 +1048,19 @@ public struct MatchNode: Codable, Equatable, Sendable {
     @inlinable public var place: String? { modifiers?.place }
     @inlinable public var scrollEffect: String? { modifiers?.scrollEffect }
     @inlinable public var popover: [MatchNode]? { modifiers?.popover }
+    @inlinable public var actionSheet: MatchDialog? { modifiers?.actionSheet }
     @inlinable public var redacted: Bool? { modifiers?.redacted }
     @inlinable public var sensory: String? { modifiers?.sensory }
     @inlinable public var badge: String? { modifiers?.badge }
     @inlinable public var tint: String? { modifiers?.tint }
+    @inlinable public var hitTest: Bool? { modifiers?.hitTest }
+    @inlinable public var blend: String? { modifiers?.blend }
+    @inlinable public var mask: String? { modifiers?.mask }
+    @inlinable public var loop: String? { modifiers?.loop }
+    @inlinable public var zoomId: String? { modifiers?.zoomId }
 
     public static func == (lhs: MatchNode, rhs: MatchNode) -> Bool {
+        if lhs.structuralHash != rhs.structuralHash { return false }
         if lhs.chromeFlags != rhs.chromeFlags { return false }
         if lhs.id != rhs.id || lhs.tone != rhs.tone { return false }
         if lhs.modifiers !== rhs.modifiers && lhs.modifiers != rhs.modifiers { return false }

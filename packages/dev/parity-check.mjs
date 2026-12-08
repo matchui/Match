@@ -27,7 +27,10 @@ for (let i = 0; i < args.length; i++) {
   else if (!args[i].startsWith('-')) screens.push(args[i])
 }
 if (!screens.length) {
-  screens.push('match_conformance', 'wise_home', 'wallet_send', 'wallet_send_to', 'crypto_wallet', 'wise_calculator')
+  // Every bundle the host project has built.
+  if (fs.existsSync(bundlesDir)) {
+    for (const f of fs.readdirSync(bundlesDir).sort()) if (f.endsWith('.js')) screens.push(f.replace(/\.js$/, ''))
+  }
 }
 
 function evalScreen(screenId) {

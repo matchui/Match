@@ -80,12 +80,31 @@ function sourceFiles(dir) {
   return out;
 }
 
+/** A screen's own sources plus the shared modules (outside `screens/`) they import. */
+function screenFiles(screenId) {
+  const files = sourceFiles(path.join(SCREENS_DIR, screenId));
+  const seen = new Set(files);
+  for (let i = 0; i < files.length; i++) {
+    const text = fs.readFileSync(files[i], 'utf8');
+    for (const m of text.matchAll(/from\s+['"](\.{1,2}\/[^'"]+)['"]/g)) {
+      const base = path.resolve(path.dirname(files[i]), m[1]);
+      if (base.startsWith(path.join(SCREENS_DIR, screenId) + path.sep)) continue;
+      const hit = [base, `${base}.tsx`, `${base}.ts`].find((f) => fs.existsSync(f) && fs.statSync(f).isFile());
+      if (hit && !seen.has(hit)) {
+        seen.add(hit);
+        files.push(hit);
+      }
+    }
+  }
+  return files;
+}
+
 const KEY_LITERAL = /['"`]([a-z][a-z0-9_]*\.[a-z0-9_]+)['"`]/g;
 
 /** Catalog keys a screen can emit: every key-shaped literal in its sources and the runtime's. */
 function usedKeys(screenId, catalog) {
   const namespaces = new Set(Object.keys(catalog).map((k) => k.slice(0, k.indexOf('.'))));
-  const files = [...sourceFiles(path.join(SCREENS_DIR, screenId)), ...sourceFiles(RUNTIME_DIR)];
+  const files = [...screenFiles(screenId), ...sourceFiles(RUNTIME_DIR)];
   const keys = new Set();
   const unknown = [];
   for (const f of files) {
@@ -174,7 +193,7 @@ const OPAQUE_HEX_LITERAL = /['"`](#[0-9a-fA-F]{6})['"`]/g;
  *  `surface` ("inset" | "soft" | "elevated" | "glass") + `tone` instead.
  *  Dark poster gradients (luma < 0.42) and translucent scrims (#RRGGBBAA) are allowed. */
 function checkThemeSafety(screenId) {
-  const files = sourceFiles(path.join(SCREENS_DIR, screenId));
+  const files = screenFiles(screenId);
   const violations = [];
   for (const f of files) {
     const src = fs.readFileSync(f, 'utf8');

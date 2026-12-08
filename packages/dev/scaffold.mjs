@@ -1,6 +1,8 @@
 // Batch scaffolder for Match UI screens (`match-dev.mjs batch-new`).
-// Generates self-registering rust/nav-core/src/<id>.rs + Tests/match-fixtures/<id>.json
-// with zero central files to edit (rust/nav-core/build.rs discovers crate::match_screen!).
+// Generates a Match JSX screen (<screens>/<id>/index.tsx), its self-registering
+// schema rust/nav-core/src/<id>.rs (rust/nav-core/build.rs discovers
+// crate::match_jsx_screen!) and Tests/match-fixtures/<id>.json, with zero
+// central files to edit.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -24,8 +26,6 @@ function sanitizeId(id) {
 function rustTemplate(spec) {
   const id = sanitizeId(spec.id)
   const pascal = toPascal(id)
-  const session = `${pascal}Session`
-  const titleKey = spec.titleKey || 'common.ok'
   const facts = spec.facts && spec.facts.length
     ? spec.facts
     : [
@@ -68,18 +68,12 @@ function rustTemplate(spec) {
   }).join('\n')
 
   const slotEntries = slots.map((s) => `"${s}"`).join(', ')
-  const primaryTap = taps[0].name
-  const primaryCmd = commands[0].name
-  const hasReady = facts.some((f) => f.field === 'ready' && f.type === 'flag')
 
-  return `//! ${spec.doc || `${pascal} (Match core + UI).`}
+  const needsString = facts.some((f) => !['flag', 'num', 'count'].includes(f.type))
 
-use alloc::string::String;
-use alloc::vec;
-use alloc::vec::Vec;
+  return `//! ${spec.doc || `${pascal}: schema for the Match JSX screen \`${id}\`.`}
 
-use crate::schema::{read_facts, Fact, FactSet, Name};
-use crate::ui::{Button, Cmd, Node, Screen, Text, Tone};
+${needsString ? 'use alloc::string::String;\n\n' : ''}use crate::schema::{Fact, FactSet, Name};
 
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
@@ -100,72 +94,53 @@ ${cmdEntries}
 
 pub const SLOTS: &[&str] = &[${slotEntries}];
 
-#[derive(Default)]
-pub struct ${session} {
-    pub facts: Facts,
-    commands: Vec<Cmd>,
-}
-
-impl ${session} {
-    pub fn new() -> Self { Self::default() }
-
-    pub fn update(&mut self, facts_json: &str) -> Result<(), String> {
-        self.facts = read_facts(FACTS, facts_json)?;
-        Ok(())
-    }
-
-    pub fn tap(&mut self, action: &str, _arg: &str) -> bool {
-        match action {
-            "${primaryTap}" => {
-                self.commands.push(Cmd { name: "${primaryCmd}", fields: vec![] });
-                true
-            }
-            _ => false,
-        }
-    }
-
-    pub fn commands_json(&self) -> String {
-        crate::ui::commands_json(&self.commands)
-    }
-
-    pub fn clear_commands(&mut self) { self.commands.clear(); }
-
-    pub fn screen(&self) -> Screen {
-        let mut body = vec![
-            Node::Text(Text::key("${titleKey}", "title")),
-        ];
-        ${hasReady ? `if !self.facts.ready {
-            body.push(Node::Card {
-                id: "empty",
-                tone: None,
-                action: None,
-                c: vec![Node::Text(Text::key("common.loading", "sub").tone(Tone::Dim))],
-            });
-            return Screen { lead: None, peek: vec![], body, foot: vec![] };
-        }` : ''}
-        body.push(Node::Card {
-            id: "main",
-            tone: None,
-            action: None,
-            c: vec![
-                Node::Text(Text::key("${titleKey}", "body")),
-            ],
-        });
-        let primary = Button::new("${primaryTap}", "primary")
-            .label(Text::key("common.continue", "button"));
-        Screen { lead: None, peek: vec![], body, foot: vec![Node::Button(primary)] }
-    }
-
-    pub fn screen_json(&self) -> String { self.screen().to_json() }
-}
-
-// --- Match screen registration (rust/nav-core/build.rs finds the macro) ---
-
-crate::match_screen! {
+crate::match_jsx_screen! {
     id: "${id}",
-    session: ${session},
-    screen: screen_json,
 }
+`
+}
+
+function jsxTemplate(spec) {
+  const id = sanitizeId(spec.id)
+  const pascal = toPascal(id)
+  const titleKey = spec.titleKey || 'common.title'
+  const tap = spec.taps && spec.taps.length ? spec.taps[0].name : `${id}_primary`
+  const cmd = spec.commands && spec.commands.length ? spec.commands[0].name : `${id}_done`
+  return `// Match JSX bundle for \`${id}\`; its schema is rust/nav-core/src/${id}.rs.
+
+import { createMatchBundle, emitCommand, keyText, useAction } from 'match-jsx';
+import { Button, Card, Screen, Text } from 'match-jsx/components';
+
+export interface ${pascal}Facts {
+  ready?: boolean;
+  title?: string;
+}
+
+function ${pascal}({ facts }: { facts: ${pascal}Facts }) {
+  useAction('${tap}', () => emitCommand('${cmd}'));
+  if (!facts.ready) {
+    return (
+      <Screen>
+        <Text k="${titleKey}" style="title" />
+        <Text k="common.loading" style="sub" tone="dim" />
+      </Screen>
+    );
+  }
+  return (
+    <Screen foot={[<Button action="${tap}" style="primary" fill label={keyText('common.continue_button', 'button')} />]}>
+      <Text k="${titleKey}" style="title" />
+      <Card id="main">
+        <Text k="${titleKey}" style="body" />
+      </Card>
+    </Screen>
+  );
+}
+
+export default createMatchBundle<${pascal}Facts>({
+  id: '${id}',
+  version: '1.0.0',
+  render: ({ facts }) => <${pascal} facts={facts} />,
+});
 `
 }
 
@@ -182,8 +157,9 @@ function fixtureTemplate(spec) {
 /**
  * Scaffold one or more Match UI screens in batch.
  * specs: [{ id, doc?, titleKey?, facts?, taps?, commands?, slots?, cases? }]
+ * screensDir: where the JSX screens live (match.config.json "screens").
  */
-export function scaffoldBatch(root, specs, { force = false } = {}) {
+export function scaffoldBatch(root, specs, { force = false, screensDir = path.join(root, 'match-screens/screens') } = {}) {
   const created = []
   const skipped = []
   for (const raw of specs) {
@@ -193,6 +169,15 @@ export function scaffoldBatch(root, specs, { force = false } = {}) {
     const dirRsPath = path.join(root, 'rust/nav-core/src', id, 'mod.rs')
     const rsPath = fs.existsSync(dirRsPath) ? dirRsPath : flatRsPath
     const fxPath = path.join(root, 'Tests/match-fixtures', `${id}.json`)
+    const jsxPath = path.join(screensDir, id, 'index.tsx')
+
+    if (!force && fs.existsSync(jsxPath)) {
+      skipped.push(path.relative(root, jsxPath))
+    } else {
+      fs.mkdirSync(path.dirname(jsxPath), { recursive: true })
+      fs.writeFileSync(jsxPath, jsxTemplate(spec))
+      created.push(path.relative(root, jsxPath))
+    }
 
     if (!force && fs.existsSync(rsPath)) {
       skipped.push(path.relative(root, rsPath))

@@ -757,6 +757,8 @@ function renderSheet(val: Child, ctx: RenderContext): MatchSheetWire | undefined
   if (p.bleed) wire.bleed = true;
   if (Array.isArray(p.detents) && p.detents.length) wire.dt = p.detents;
   if (p.cover) wire.cv = true;
+  if (p.dismissDisabled) wire.dd = true;
+  if (p.cornerRadius !== undefined) wire.cr = p.cornerRadius;
   return wire;
 }
 
@@ -807,6 +809,7 @@ function renderPages(val: Child, ctx: RenderContext): MatchPageWire[] {
     if (typeof p.bg === 'string' && p.bg) pg.bg = p.bg;
     if (p.bleed) pg.bleed = true;
     if (p.onBack) pg.back = registerTap(ctx, p.onBack, undefined, `page-back-${pg.id}`);
+    if (p.zoomId) pg.zm = p.zoomId;
     if (p.foot) {
       const f: MatchNodeWire[] = [];
       flattenChildren(p.foot, ctx, f);
@@ -867,7 +870,7 @@ function renderIntrinsic(
       case 'aspect': base.ar = v; break;
       case 'maxW': base.mw = v; break;
       case 'backdropBlur': base.bb = v; break;
-      case 'pad': if (v > 0) base.pad = v; break;
+      case 'pad': if (Array.isArray(v) || v > 0) base.pad = v; break;
       case 'padX': base.px = v; break;
       case 'padY': base.py = v; break;
       case 'w': if (v !== 'fill') base.w = v; break;
@@ -979,10 +982,33 @@ function renderIntrinsic(
           if (pop.length) base.pop = pop;
         }
         break;
+      case 'actionSheet':
+        if (v && typeof v === 'object') {
+          const acts: MatchNodeWire[] = [];
+          flattenChildren(v.actions, ctx, acts);
+          if (acts.length) {
+            const asWire: Record<string, any> = {
+              id: base.id ? `${base.id}:as` : 'as',
+              title: renderTextProp(v.title, 'title')!,
+              actions: acts,
+              dismiss: '',
+            };
+            if (v.body !== undefined && v.body !== null) {
+              asWire.body = renderTextProp(v.body, 'body');
+            }
+            base.as = asWire;
+          }
+        }
+        break;
       case 'redacted': if (v) base.red = true; break;
       case 'sensory': if (v) base.sen = v; break;
       case 'badge': if (v !== null && v !== '') base.bdg = String(v); break;
       case 'tint': if (v) base.tnt = v; break;
+      case 'hitTest': if (v === false) base.ht = false; break;
+      case 'blend': if (v) base.bm = v; break;
+      case 'mask': if (v) base.mk = v; break;
+      case 'loop': if (v) base.lp = v; break;
+      case 'zoomId': if (v) base.zm = v; break;
     }
   }
   if (ev) base.ev = ev;
@@ -1109,6 +1135,7 @@ function renderIntrinsic(
       if (props.arg !== undefined && props.arg !== '') headerRow.x = props.arg;
       base.t = 'stack';
       base.sec = true;
+      if (props.disclosure) base.disc = true;
       base.hd = renderTextProp(props.title, 'eyebrow');
       if (props.footer !== undefined) base.ft = renderTextProp(props.footer, 'caption');
       base.gap = 8;
@@ -1251,6 +1278,12 @@ function renderIntrinsic(
       if (props.fontWeight !== undefined) base.wt = props.fontWeight;
       if (props.mono) base.mono = true;
       if (props.numericTransition) base.ct = 'num';
+      if (props.minScale !== undefined) base.ms = props.minScale;
+      if (props.selectable) base.sel = true;
+      if (props.markdown) base.md = true;
+      if (props.timer !== undefined) base.tm = props.timer;
+      if (props.timerStyle) base.ts = props.timerStyle;
+      if (props.gradient) { const g = bgStr(props.gradient); if (g) base.gr = g; }
       applyTextWireProps(base, props);
       return base;
     }
@@ -1373,6 +1406,29 @@ function renderIntrinsic(
     case 'tabs': {
       const a = registerTap(ctx, props.onSelect ?? props.onTap, props.action, base.id) ?? '';
       const items = renderChoiceItems(props.items);
+      if (props.style === 'segmented') {
+        const segBtns: MatchNodeWire[] = items.map((it) => ({
+          t: 'button',
+          a,
+          x: it.x,
+          flex: 1,
+          s: 'plain',
+          r: 999,
+          px: 8,
+          py: 9,
+          ...(it.on ? { lit: true, sf: 'elevated' } : { tone: 'dim' }),
+          label: it.label,
+        }));
+        return {
+          ...base,
+          t: 'row',
+          sf: 'soft',
+          r: 999,
+          pad: 4,
+          gap: 4,
+          c: segBtns,
+        };
+      }
       const btns: MatchNodeWire[] = items.map((it) => ({
         t: 'button',
         a,
@@ -1411,6 +1467,10 @@ function renderIntrinsic(
       if (props.items) base.items = renderChoiceItems(props.items);
       if (props.pickStyle) base.ps = props.pickStyle;
       if (props.submitLabel) base.sl = props.submitLabel;
+      if (props.contentType) base.ct = props.contentType;
+      if (props.autoCorrect === false) base.ac = false;
+      if (props.autoCap) base.cap = props.autoCap;
+      if (props.keyboardDone) base.kd = true;
       const bg = bgStr(props.bg);
       if (bg) base.bg = bg;
       if (props.color) base.color = props.color;
@@ -1547,6 +1607,7 @@ function renderIntrinsic(
       if (Array.isArray(props.colors) && props.colors.length) base.cls = props.colors;
       if (props.mode) base.md = props.mode;
       if (props.effect) base.fx = props.effect;
+      if (props.variableValue !== undefined) base.vv = props.variableValue;
       if (props.ring) base.ring = true;
       if (props.dot) base.dot = true;
       if (props.blur !== undefined) base.blur = props.blur;
@@ -1564,6 +1625,7 @@ function renderIntrinsic(
       if (Array.isArray(props.colors) && props.colors.length) base.cls = props.colors;
       if (props.mode) base.md = props.mode;
       if (props.effect) base.fx = props.effect;
+      if (props.variableValue !== undefined) base.vv = props.variableValue;
       if (props.rot !== undefined) base.rot = props.rot;
       if (props.weight) base.wt = props.weight;
       return base;
@@ -1593,6 +1655,7 @@ function renderIntrinsic(
       if (props.gap !== undefined) base.gap = props.gap;
       if (props.style) base.s = props.style;
       if (props.sticky) base.st = true;
+      if (props.hideSeparator) base.hsep = true;
       if (props.onDelete) {
         base.da = registerTap(ctx, (arg) => props.onDelete(Number(arg)), undefined, base.id ? `${base.id}:del` : undefined);
       }
@@ -1711,6 +1774,15 @@ function renderIntrinsic(
       if (props.routeColor) p.rc = props.routeColor;
       if (Array.isArray(props.pins) && props.pins.length) p.pins = JSON.stringify(props.pins);
       if (Array.isArray(props.route) && props.route.length) p.route = JSON.stringify(props.route);
+      base.p = p;
+      return base;
+    }
+    case 'camera': {
+      base.t = 'slot';
+      base.slot = '__camera__';
+      const p: Record<string, string> = {};
+      if (props.facing) p.facing = String(props.facing);
+      if (props.torch) p.torch = '1';
       base.p = p;
       return base;
     }

@@ -1,9 +1,7 @@
 #!/usr/bin/env node
 // Match UI fast loop: see a screen on the real SwiftUI and Compose renderers
-// (and live in a browser running the real core as wasm) without building
-// either app. docs/MATCH_UI_ARCHITECTURE.md §5 "Fast loop".
+// without building either app. docs/MATCH_UI_ARCHITECTURE.md §5 "Fast loop".
 //
-//   node tools/match-dev/match-dev.mjs web [--port 8078]                 live preview, hot reload, taps run the core
 //   node tools/match-dev/match-dev.mjs fast <screens|--all|--json path>  batch headless render + audit (ZERO native builds)
 //        --case a,b  --locale en,de,th  --dark  --cockpit  --big  --width 320  --platform ios|android|both  --slots parity|rich  --matrix  --no-shots
 //   node tools/match-dev/match-dev.mjs verify <screens|--all> [opts]     gate with fast first, then batch-verify native iOS/Android + parity diff
@@ -15,11 +13,11 @@
 //   node tools/match-dev/match-dev.mjs dump <screen> [--case a] [--check] vectors from the fixture (never blessed)
 //   node tools/match-dev/match-dev.mjs stop                              stop the resident render hosts
 //
-// Each lane compiles only what it draws: the core alone (cargo, its own
-// target dir), the iOS renderer files alone (swiftc → a hidden Mac Catalyst
-// app), the Compose renderer files alone (Compose Desktop). The render hosts
-// stay resident and re-render on each request, so after the first build a
-// core edit reaches pixels in about two seconds.
+// Screens are Match JSX bundles; their vectors come from jsx-dump.mjs (no
+// cargo). Each native lane compiles only what it draws: the iOS renderer files
+// alone (swiftc → a hidden Mac Catalyst app), the Compose renderer files alone
+// (Compose Desktop). The render hosts stay resident and re-render on each
+// request, so after the first build an edit reaches pixels in about two seconds.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -34,11 +32,6 @@ const cfg = loadMatchConfig()
 export const root = cfg.appRoot
 export const work = path.join(root, '.match-dev')
 const cache = path.join(os.homedir(), `.cache/${cfg.name}/match-dev`)
-// One cargo target per checkout: worktrees sharing one overwrite each other's
-// match-dump / wasm between build and use (~150 MB each).
-const cargoTarget = process.env.MATCH_DEV_TARGET ||
-  path.join(os.homedir(), `.cache/${cfg.name}/match-dev-target`, crypto.createHash('sha1').update(root).digest('hex').slice(0, 8))
-const crate = cfg.rust.devCrate
 fs.mkdirSync(work, { recursive: true })
 fs.mkdirSync(cache, { recursive: true })
 // The renderers compile the generated Match types, which are git-ignored:
@@ -81,74 +74,29 @@ export const locales = JSON.parse(fs.readFileSync(path.join(root, 'Shared/i18n/l
 
 // ── core ────────────────────────────────────────────────────────────────
 
-const forgeBin = process.env.MATCH_DEV_CARGO
-  ? null
-  : [process.env.FORGE_BIN, path.join(os.homedir(), '.forge/bin/forge')].find((p) => p && fs.existsSync(p)) || null
-
-export function buildCore({ wasm = false, screen = null } = {}) {
-  const t = Date.now()
-  const targetDir = screen ? path.join(cargoTarget, 's-' + screen) : cargoTarget
-  const env = {
-    ...process.env,
-    CARGO_TARGET_DIR: targetDir,
-    ...(screen ? { MATCH_DEV_SCREEN: screen } : {}),
-  }
-  const useForge = !wasm && Boolean(forgeBin)
-  const bin = useForge ? forgeBin : 'cargo'
-  const args = wasm
-    ? ['rustc', '-q', '--lib', '--target', 'wasm32-unknown-unknown', '--crate-type', 'cdylib']
-    : ['build', '-q', '--bin', 'match-dump']
-  const r = run(bin, args, { cwd: crate, env, allowFail: true })
-  return {
-    ok: r.status === 0,
-    ms: Date.now() - t,
-    compiler: useForge ? 'forge' : 'cargo',
-    targetDir,
-    error: r.status === 0 ? null : (r.stderr || r.stdout).slice(-6000),
-  }
-}
-export const wasmPath = path.join(cargoTarget, 'wasm32-unknown-unknown/debug/match_dev.wasm')
-
 const isJsxScreen = (id) => jsxScreenIds().includes(id)
-
-/** One screen's vectors from its fixture (built core, never the golden). */
-export function dump(screen, { cases = [], fixture } = {}) {
-  if (isJsxScreen(screen)) return JSON.parse(renderJsxScreen(screen, { cases, fixture }))
-  const b = buildCore({ screen })
-  if (!b.ok) throw new Error(b.error)
-  const args = [screen, ...cases.flatMap((c) => ['--case', c])]
-  if (fixture) args.push('--fixture', fixture)
-  const r = run(path.join(b.targetDir, 'debug/match-dump'), args)
-  return JSON.parse(r.stdout)
+function needJsx(screen) {
+  if (!isJsxScreen(screen)) throw new Error(`${screen}: not a Match JSX screen (no ${path.join(cfg.screens, screen, 'index.tsx')})`)
 }
 
-/** Many screens (or all) dumped in one binary invocation; JSX screens split to their bundle driver. */
+/** One screen's vectors from its fixture (the built bundle, never the golden). */
+export function dump(screen, { cases = [], fixture } = {}) {
+  needJsx(screen)
+  return JSON.parse(renderJsxScreen(screen, { cases, fixture }))
+}
+
+/** Many screens (or all) dumped through their bundles. */
 export function dumpBatch(screens, { cases = [], all = false } = {}) {
-  const jsxIds = all ? jsxScreenIds() : screens.filter(isJsxScreen)
-  const rustIds = all ? [] : screens.filter((id) => !isJsxScreen(id))
-  const merged = {}
-  if (all || rustIds.length) {
-    const single = !all && rustIds.length === 1 ? rustIds[0] : null
-    const b = buildCore({ screen: single })
-    if (!b.ok) throw new Error(b.error)
-    const args = all ? ['--all'] : ['--batch', rustIds.join(',')]
-    for (const c of cases) args.push('--case', c)
-    const r = run(path.join(b.targetDir, 'debug/match-dump'), args)
-    Object.assign(merged, JSON.parse(r.stdout))
-  }
-  if (jsxIds.length) Object.assign(merged, renderJsxBatch(jsxIds, { cases }))
+  const ids = all ? jsxScreenIds() : screens
+  ids.forEach(needJsx)
+  const merged = renderJsxBatch(ids, { cases })
   return Object.fromEntries(Object.entries(merged).sort(([a], [b]) => a.localeCompare(b)))
 }
 
 /** Compare one screen's current vectors with its committed golden. */
 export function dumpCheck(screen, { cases = [], fixture } = {}) {
-  if (isJsxScreen(screen)) return checkJsxScreen(screen, { cases, fixture })
-  const b = buildCore({ screen })
-  if (!b.ok) throw new Error(b.error)
-  const args = [screen, ...cases.flatMap((c) => ['--case', c]), '--check']
-  if (fixture) args.push('--fixture', fixture)
-  const r = run(path.join(b.targetDir, 'debug/match-dump'), args, { allowFail: true })
-  return { ok: r.status === 0, status: r.status, error: (r.stderr || r.stdout || '').trim() }
+  needJsx(screen)
+  return checkJsxScreen(screen, { cases, fixture })
 }
 
 /** Verify tools/match-dev/web/icons.js covers 100% of rust/nav-core/src/ui.rs::ICON_GLYPHS. */
@@ -712,7 +660,7 @@ async function main() {
       console.error('usage: match-dev.mjs batch-new <id1> [id2 ...] [--spec file.json] [--force]')
       process.exit(2)
     }
-    const res = scaffoldBatch(root, specs, { force: !!o.force })
+    const res = scaffoldBatch(root, specs, { force: !!o.force, screensDir: cfg.screens })
     for (const f of res.created) console.log('created:', f)
     for (const f of res.skipped) console.log('skipped (exists):', f)
     console.log(`scaffolded ${res.created.length} file(s); next: node tools/match-dev/match-dev.mjs fast ${specs.map((s) => (typeof s === 'string' ? s : s.id)).join(',')}`)
@@ -845,101 +793,13 @@ async function main() {
       const cfg = fs.existsSync(rsFile) ? (fs.readFileSync(rsFile, 'utf8').match(/config:\s*\{[^}]*\}/)?.[0] || '') : ''
       console.log(`=== ${name} ===\n${facts}\n${cmds}${slots ? '\n' + slots : ''}${parts ? '\n' + parts : ''}${cfg ? '\n' + cfg : ''}\n`)
     }
-  } else if (cmd === 'drive') {
-    if (!screen) {
-      console.error('usage: match-dev.mjs drive <screen> [--case name] [--step tap:action:arg | facts:{...} | clock:+60000] [--layout] [--platform ios|android]')
-      process.exit(2)
-    }
-    const t0 = Date.now()
-    const b = buildCore({ screen })
-    if (!b.ok) throw new Error(b.error)
-    const coreBuildMs = b.ms
-
-    // Collect repeated --step flags from raw argv
-    const rawSteps = []
-    for (let i = 0; i < process.argv.length; i++) {
-      if (process.argv[i] === '--step' && process.argv[i + 1]) rawSteps.push(process.argv[++i])
-    }
-    const steps = rawSteps.map((s) => {
-      if (s.startsWith('tap:')) {
-        const rest = s.slice(4)
-        const idx = rest.indexOf(':')
-        return idx < 0
-          ? { op: 'tap', action: rest, arg: '' }
-          : { op: 'tap', action: rest.slice(0, idx), arg: rest.slice(idx + 1) }
-      }
-      if (s.startsWith('facts:')) return { op: 'facts', patch: JSON.parse(s.slice(6)) }
-      if (s.startsWith('clock:')) {
-        const v = s.slice(6)
-        return v.startsWith('+') || v.startsWith('-')
-          ? { op: 'clock', deltaMs: Number(v) }
-          : { op: 'clock', setMs: Number(v) }
-      }
-      if (s.startsWith('event:')) return { op: 'event', json: s.slice(6) }
-      throw new Error(`unknown --step "${s}" (use tap:action[:arg], facts:{...}, clock:+ms, or event:{...})`)
-    })
-
-    // Seed from fixture case if available
-    let baseFacts = {}
-    let baseConfig = undefined
-    let part = o.part || ''
-    const fixturePath = o.fixture || path.join(root, `Tests/match-fixtures/${screen}.json`)
-    if (fs.existsSync(fixturePath)) {
-      const fx = JSON.parse(fs.readFileSync(fixturePath, 'utf8'))
-      const chosen = o.case
-        ? fx.cases.find((c) => c.name === o.case)
-        : fx.cases[0]
-      if (chosen) {
-        baseFacts = chosen.facts || {}
-        baseConfig = chosen.config
-        if (!part) part = chosen.part || ''
-      }
-    }
-
-    const tDrive = Date.now()
-    const spec = { id: screen, part, facts: baseFacts, config: baseConfig, clockMs: 0, steps }
-    const tmpSpec = path.join(work, `drive-${process.pid}.json`)
-    fs.writeFileSync(tmpSpec, JSON.stringify(spec))
-    const r = run(path.join(b.targetDir, 'debug/match-dump'), ['--drive', tmpSpec])
-    fs.rmSync(tmpSpec, { force: true })
-    const result = JSON.parse(r.stdout)
-    const driveMs = Date.now() - tDrive
-
-    let layout = undefined
-    let layoutMs = undefined
-    if (o.layout) {
-      const tLayout = Date.now()
-      const { fastRenderBatch } = await import('./fast-render.mjs')
-      const platform = o.platform === 'android' ? 'android' : 'ios'
-      const { results } = await fastRenderBatch(
-        [{
-          name: `${screen}-drive`,
-          screen: result.screen,
-          locale: o.locale || 'en',
-          theme: o.dark ? 'dark' : 'light',
-          big: !!o.big,
-          width: Number(o.width) || 390,
-          platform,
-        }],
-        { screenshots: false },
-      )
-      layout = results[0]
-      layoutMs = Date.now() - tLayout
-    }
-
-    const payload = {
-      ...result,
-      ...(layout ? { layout } : {}),
-      timing: { coreBuildMs, driveMs, ...(layoutMs != null ? { layoutMs } : {}), totalMs: Date.now() - t0 },
-    }
-    process.stdout.write(JSON.stringify(payload, null, 2) + '\n')
   } else if (cmd === 'dump') {
     const cases = o.case ? o.case.split(',') : []
     if (o.check) {
       const r = dumpCheck(screen, { cases, fixture: o.fixture })
       if (!r.ok) {
         console.error(r.error || `${screen}: vectors differ`)
-        process.exit(r.status === 3 || isJsxScreen(screen) ? 3 : 1)
+        process.exit(3)
       }
     } else {
       const v = dump(screen, { cases, fixture: o.fixture })
@@ -961,11 +821,8 @@ async function main() {
     await review(screen, o)
   } else if (cmd === 'stop') {
     stop()
-  } else if (cmd === 'web') {
-    const { serve } = await import('./server.mjs')
-    await serve({ port: Number(o.port) || 8078 })
   } else {
-    console.error('usage: match-dev.mjs web | fast <screens|--all|--json p> | verify <screens|--all> | drive <screen> [--case c] [--step ...] [--layout] | batch-new <ids...> | check-icons | review <screen> | shot <screen> | dump <screen> | stop')
+    console.error('usage: match-dev.mjs fast <screens|--all|--json p> | verify <screens|--all> | batch-new <ids...> | check-icons | review <screen> | shot <screen> | dump <screen> | stop')
     process.exit(2)
   }
 }

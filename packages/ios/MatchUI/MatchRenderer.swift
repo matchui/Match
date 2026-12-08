@@ -2,6 +2,7 @@ import SwiftUI
 import Charts
 import PhotosUI
 import MapKit
+import AVFoundation
 
 // Pure SwiftUI renderer for Match UI's orthogonal primitives (P0–P10).
 
@@ -201,8 +202,43 @@ public struct MatchBackdrop: View {
     public let spec: String
     public init(spec: String) { self.spec = spec }
 
+    private func parseStops(_ raw: Substring) -> Gradient? {
+        let parts = raw.split(separator: ",")
+        guard parts.count >= 2 else { return nil }
+        var stops: [Gradient.Stop] = []
+        var hasExplicit = false
+        for (idx, part) in parts.enumerated() {
+            if let at = part.firstIndex(of: "@"),
+               let col = MatchStyle.color(String(part[..<at])),
+               let loc = Double(part[part.index(after: at)...].trimmingCharacters(in: .whitespaces)) {
+                hasExplicit = true
+                stops.append(Gradient.Stop(color: col, location: CGFloat(min(max(loc, 0), 1))))
+            } else if let col = MatchStyle.color(String(part)) {
+                let loc = CGFloat(idx) / CGFloat(max(parts.count - 1, 1))
+                stops.append(Gradient.Stop(color: col, location: loc))
+            }
+        }
+        guard stops.count >= 2 else { return nil }
+        return hasExplicit ? Gradient(stops: stops) : Gradient(colors: stops.map(\.color))
+    }
+
     public var body: some View {
-        if spec.hasPrefix("material:") {
+        if spec.hasPrefix("mesh("), let close = spec.firstIndex(of: ")"), let colon = spec[close...].firstIndex(of: ":") {
+            let dims = spec[spec.index(spec.startIndex, offsetBy: 5)..<close].split(separator: "x").compactMap { Int($0) }
+            let cols = spec[spec.index(after: colon)...].split(separator: ",").compactMap { MatchStyle.color(String($0)) }
+            let w = max(2, dims.first ?? 3)
+            let h = max(2, dims.count > 1 ? dims[1] : 3)
+            if #available(iOS 18.0, *), cols.count >= w * h {
+                let pts: [SIMD2<Float>] = (0..<h).flatMap { y in
+                    (0..<w).map { x in SIMD2<Float>(Float(x) / Float(w - 1), Float(y) / Float(h - 1)) }
+                }
+                MeshGradient(width: w, height: h, points: pts, colors: Array(cols.prefix(w * h)))
+            } else if cols.count >= 2 {
+                LinearGradient(colors: cols, startPoint: .topLeading, endPoint: .bottomTrailing)
+            } else {
+                cols.first ?? Color.clear
+            }
+        } else if spec.hasPrefix("material:") {
             let kind = String(spec.dropFirst(9))
             switch kind {
             case "ultraThin": Rectangle().fill(.ultraThinMaterial)
@@ -212,19 +248,17 @@ public struct MatchBackdrop: View {
             default: Rectangle().fill(.regularMaterial)
             }
         } else if spec.hasPrefix("angular:") {
-            let stops = spec.dropFirst(8).split(separator: ",").compactMap { MatchStyle.color(String($0)) }
-            if stops.count >= 2 {
-                AngularGradient(colors: stops, center: .center)
+            if let g = parseStops(spec.dropFirst(8)) {
+                AngularGradient(gradient: g, center: .center)
             } else {
-                stops.first ?? Color.clear
+                MatchStyle.color(String(spec.dropFirst(8))) ?? Color.clear
             }
         } else if spec.hasPrefix("radial") {
             let (center, body) = parseCenterAndBody(prefix: "radial", defaultCenter: UnitPoint(x: 0.5, y: 0.0))
-            let stops = body.split(separator: ",").compactMap { MatchStyle.color(String($0)) }
-            if stops.count >= 2 {
-                RadialGradient(colors: stops, center: center, startRadius: 10, endRadius: 420)
+            if let g = parseStops(body) {
+                RadialGradient(gradient: g, center: center, startRadius: 10, endRadius: 420)
             } else {
-                stops.first ?? Color.clear
+                MatchStyle.color(String(body)) ?? Color.clear
             }
         } else if spec.hasPrefix("linear("), let close = spec.firstIndex(of: ")"), let colon = spec[close...].firstIndex(of: ":") {
             let deg = Double(spec[spec.index(spec.startIndex, offsetBy: 7)..<close]) ?? 180
@@ -233,17 +267,16 @@ public struct MatchBackdrop: View {
             let dy = sin(rad) * 0.5
             let start = UnitPoint(x: 0.5 - dx, y: 0.5 - dy)
             let end = UnitPoint(x: 0.5 + dx, y: 0.5 + dy)
-            let stops = spec[spec.index(after: colon)...].split(separator: ",").compactMap { MatchStyle.color(String($0)) }
-            if stops.count >= 2 {
-                LinearGradient(colors: stops, startPoint: start, endPoint: end)
+            let body = spec[spec.index(after: colon)...]
+            if let g = parseStops(body) {
+                LinearGradient(gradient: g, startPoint: start, endPoint: end)
             } else {
-                stops.first ?? Color.clear
+                MatchStyle.color(String(body)) ?? Color.clear
             }
         } else {
-            let stops = spec.split(separator: ",").compactMap { MatchStyle.color(String($0)) }
-            if stops.count >= 2 {
-                LinearGradient(colors: stops, startPoint: .top, endPoint: .bottom)
-            } else if let c = stops.first {
+            if let g = parseStops(spec[...]) {
+                LinearGradient(gradient: g, startPoint: .top, endPoint: .bottom)
+            } else if let c = MatchStyle.color(spec) {
                 c
             } else {
                 Color.clear
@@ -515,7 +548,8 @@ private extension View {
         frameAlignment: Alignment = .center,
         forceClip: Bool = false,
         surfaceOverride: String? = nil,
-        bgOverride: String? = nil
+        bgOverride: String? = nil,
+        fallbackFill: Color? = nil
     ) -> some View {
         modifier(MatchSurfaceChromeModifier(
             node: node,
@@ -525,7 +559,8 @@ private extension View {
             frameAlignment: frameAlignment,
             forceClip: forceClip,
             surfaceOverride: surfaceOverride,
-            bgOverride: bgOverride
+            bgOverride: bgOverride,
+            fallbackFill: fallbackFill
         ))
     }
 
@@ -546,6 +581,7 @@ private struct MatchSurfaceChromeModifier: ViewModifier {
     let forceClip: Bool
     let surfaceOverride: String?
     let bgOverride: String?
+    let fallbackFill: Color?
 
     func body(content: Content) -> some View {
         let sf = surfaceOverride ?? node.surface
@@ -564,54 +600,146 @@ private struct MatchSurfaceChromeModifier: ViewModifier {
             case "inset": return Color(.secondarySystemGroupedBackground)
             case "elevated": return Color(.tertiarySystemGroupedBackground)
             case "line": return Color.primary.opacity(0.14)
-            default: return nil
+            default: return fallbackFill
             }
         }()
 
-        let padded = content
-            .padding(.horizontal, padH)
-            .padding(.vertical, padV)
-
-        let framed = padded
-            .frame(width: node.w.map { CGFloat($0) }, height: node.h.map { CGFloat($0) }, alignment: frameAlignment)
-            .frame(
-                minWidth: node.minW.map { CGFloat($0) },
-                maxWidth: (node.fill == true || expanded) && node.w == nil ? .infinity : nil,
-                minHeight: node.minH.map { CGFloat($0) },
-                maxHeight: node.maxH.map { CGFloat($0) },
-                alignment: frameAlignment
-            )
-
-        let filled = framed
-            .background {
-                if !isGlass, let bg {
-                    MatchBackdrop(spec: bg)
-                } else if let surfaceFill {
-                    surfaceFill
-                }
+        let padded = Group {
+            if let edges = node.padEdges, edges.count == 4 {
+                content.padding(EdgeInsets(
+                    top: CGFloat(edges[0]),
+                    leading: CGFloat(edges[3]),
+                    bottom: CGFloat(edges[2]),
+                    trailing: CGFloat(edges[1])
+                ))
+            } else if padH > 0 || padV > 0 {
+                content
+                    .padding(.horizontal, padH)
+                    .padding(.vertical, padV)
+            } else {
+                content
             }
-            .matchClipIfNeeded(radius: r, enabled: !isGlass && (r > 0 || forceClip))
-            .overlay {
-                if !isGlass, let bd = node.border, bd != "none", let c = MatchStyle.color(bd) {
-                    let bw = CGFloat(node.borderWidth ?? 1)
+        }
+
+        let hasFixedFrame = node.w != nil || node.h != nil
+        let hasFlexFrame = node.minW != nil || node.minH != nil || node.maxH != nil || ((node.fill == true || expanded) && node.w == nil)
+        let framed = Group {
+            if hasFixedFrame && hasFlexFrame {
+                padded
+                    .frame(width: node.w.map { CGFloat($0) }, height: node.h.map { CGFloat($0) }, alignment: frameAlignment)
+                    .frame(
+                        minWidth: node.minW.map { CGFloat($0) },
+                        maxWidth: (node.fill == true || expanded) && node.w == nil ? .infinity : nil,
+                        minHeight: node.minH.map { CGFloat($0) },
+                        maxHeight: node.maxH.map { CGFloat($0) },
+                        alignment: frameAlignment
+                    )
+            } else if hasFixedFrame {
+                padded.frame(width: node.w.map { CGFloat($0) }, height: node.h.map { CGFloat($0) }, alignment: frameAlignment)
+            } else if hasFlexFrame {
+                padded.frame(
+                    minWidth: node.minW.map { CGFloat($0) },
+                    maxWidth: (node.fill == true || expanded) && node.w == nil ? .infinity : nil,
+                    minHeight: node.minH.map { CGFloat($0) },
+                    maxHeight: node.maxH.map { CGFloat($0) },
+                    alignment: frameAlignment
+                )
+            } else {
+                padded
+            }
+        }
+
+        let hasBgFill = !isGlass && (bg != nil || surfaceFill != nil)
+        let unevenShape: UnevenRoundedRectangle? = {
+            guard let rc = node.radiusCorners, rc.count == 4 else { return nil }
+            return UnevenRoundedRectangle(
+                topLeadingRadius: CGFloat(rc[0]),
+                bottomLeadingRadius: CGFloat(rc[3]),
+                bottomTrailingRadius: CGFloat(rc[2]),
+                topTrailingRadius: CGFloat(rc[1]),
+                style: .continuous
+            )
+        }()
+        let skipOuterClip: Bool = {
+            if case .image(let img) = node.kind, img.dot == true { return true }
+            return false
+        }()
+        let bgApplied = Group {
+            if hasBgFill {
+                let withBg = framed.background {
+                    if let bg {
+                        MatchBackdrop(spec: bg)
+                    } else if let surfaceFill {
+                        surfaceFill
+                    }
+                }
+                if skipOuterClip {
+                    withBg
+                } else if let unevenShape {
+                    withBg.clipShape(unevenShape)
+                } else {
+                    withBg.matchClipIfNeeded(radius: r, enabled: r > 0 || forceClip)
+                }
+            } else if skipOuterClip {
+                framed
+            } else if let unevenShape, !isGlass {
+                framed.clipShape(unevenShape)
+            } else {
+                framed.matchClipIfNeeded(radius: r, enabled: !isGlass && (r > 0 || forceClip))
+            }
+        }
+
+        let bordered = Group {
+            if !isGlass, node.chromeFlags.contains(.border), let bd = node.border, let c = MatchStyle.color(bd) {
+                let bw = CGFloat(node.borderWidth ?? 1)
+                bgApplied.overlay {
                     if node.dashed == true {
                         shape.strokeBorder(c, style: StrokeStyle(lineWidth: bw, dash: [5, 4]))
                     } else {
                         shape.strokeBorder(c, lineWidth: bw)
                     }
                 }
+            } else {
+                bgApplied
             }
-            .matchGlass(surface: isGlass ? sf : nil, tint: MatchStyle.color(bg) ?? MatchTheme.toneColor(node.tone), interactive: interactive, radius: r)
+        }
 
-        filled
-            .shadow(
-                color: node.shadow.map { MatchStyle.color($0.color) ?? Color.black.opacity(0.24) } ?? .clear,
-                radius: CGFloat(node.shadow?.blur ?? 0),
-                x: 0,
-                y: CGFloat(node.shadow?.y ?? 0)
-            )
-            .blur(radius: CGFloat(node.blur ?? 0))
-            .offset(x: CGFloat(node.offsetX ?? 0), y: CGFloat(node.offsetY ?? 0))
+        let glassed = Group {
+            if isGlass {
+                bordered.matchGlass(surface: sf, tint: MatchStyle.color(bg) ?? MatchTheme.toneColor(node.tone), interactive: interactive, radius: r)
+            } else {
+                bordered
+            }
+        }
+
+        if node.chromeFlags.contains(.visualFx) {
+            let shadowed = Group {
+                if let sh = node.shadow {
+                    glassed.shadow(
+                        color: MatchStyle.color(sh.color) ?? Color.black.opacity(0.24),
+                        radius: CGFloat(sh.blur),
+                        x: 0,
+                        y: CGFloat(sh.y)
+                    )
+                } else {
+                    glassed
+                }
+            }
+            let blurred = Group {
+                if let bl = node.blur, bl > 0 {
+                    shadowed.blur(radius: CGFloat(bl))
+                } else {
+                    shadowed
+                }
+            }
+            if node.offsetX != nil || node.offsetY != nil {
+                blurred.offset(x: CGFloat(node.offsetX ?? 0), y: CGFloat(node.offsetY ?? 0))
+            } else {
+                blurred
+            }
+        } else {
+            glassed
+        }
     }
 }
 
@@ -633,6 +761,70 @@ private struct MatchGeometryChromeModifier: ViewModifier {
             .modifier(MatchFixedSizeModifier(fixed: node.fixedSize))
             .modifier(MatchSafeAreaModifier(edges: node.ignoresSafeArea))
             .modifier(MatchScrollFxModifier(effect: node.scrollEffect))
+            .modifier(MatchExtraFxModifier(hitTest: node.hitTest, blend: node.blend, mask: node.mask, loop: node.loop))
+    }
+}
+
+private struct MatchExtraFxModifier: ViewModifier {
+    let hitTest: Bool?
+    let blend: String?
+    let mask: String?
+    let loop: String?
+    @State private var phase = false
+
+    private func blendMode(_ raw: String) -> BlendMode {
+        switch raw {
+        case "multiply": return .multiply
+        case "screen": return .screen
+        case "overlay": return .overlay
+        case "darken": return .darken
+        case "lighten": return .lighten
+        case "plusLighter": return .plusLighter
+        default: return .normal
+        }
+    }
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        let step1 = Group {
+            if hitTest == false { content.allowsHitTesting(false) } else { content }
+        }
+        let step2 = Group {
+            if let bm = blend { step1.blendMode(blendMode(bm)) } else { step1 }
+        }
+        let step3 = Group {
+            switch mask {
+            case "fade-bottom":
+                step2.mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.78), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+            case "fade-top":
+                step2.mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.22), .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom))
+            case "fade-x":
+                step2.mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.08), .init(color: .black, location: 0.92), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
+            case "fade-y":
+                step2.mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.08), .init(color: .black, location: 0.92), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+            default:
+                step2
+            }
+        }
+        switch loop {
+        case "pulse":
+            step3
+                .opacity(phase ? 0.55 : 1.0)
+                .animation(.easeInOut(duration: 1.0).repeatForever(autoreverses: true), value: phase)
+                .onAppear { phase = true }
+        case "spin":
+            step3
+                .rotationEffect(.degrees(phase ? 360 : 0))
+                .animation(.linear(duration: 1.4).repeatForever(autoreverses: false), value: phase)
+                .onAppear { phase = true }
+        case "shimmer":
+            step3
+                .opacity(phase ? 0.45 : 0.95)
+                .animation(.easeInOut(duration: 0.85).repeatForever(autoreverses: true), value: phase)
+                .onAppear { phase = true }
+        default:
+            step3
+        }
     }
 }
 
@@ -709,9 +901,17 @@ private struct MatchScrollFxModifier: ViewModifier {
 
 private struct MatchMatchedGeoModifier: ViewModifier {
     let matchId: String?
+    let zoomId: String?
     let namespace: Namespace.ID?
     func body(content: Content) -> some View {
-        if let mg = matchId, let ns = namespace { content.matchedGeometryEffect(id: mg, in: ns) } else { content }
+        let base = Group {
+            if let mg = matchId, let ns = namespace { content.matchedGeometryEffect(id: mg, in: ns) } else { content }
+        }
+        if #available(iOS 18.0, *), let zm = zoomId, let ns = namespace {
+            base.matchedTransitionSource(id: zm, in: ns)
+        } else {
+            base
+        }
     }
 }
 
@@ -730,18 +930,50 @@ private struct MatchInteractiveChromeModifier: ViewModifier {
     let node: MatchNode
     let ctx: MatchRenderContext
     @State private var showPopover = false
+    @State private var showActionSheet = false
     @State private var sensoryTick = 0
 
     func body(content: Content) -> some View {
         content
             .modifier(MatchPopoverModifier(nodes: node.popover, show: $showPopover, ctx: ctx))
+            .modifier(MatchActionSheetModifier(dialog: node.actionSheet, show: $showActionSheet, ctx: ctx))
             .modifier(MatchSensoryModifier(kind: node.sensory, trigger: sensoryTick))
             .simultaneousGesture(
                 TapGesture().onEnded {
                     if node.sensory != nil { sensoryTick += 1 }
                     if let pop = node.popover, !pop.isEmpty { showPopover = true }
+                    if node.actionSheet != nil { showActionSheet = true }
                 }
             )
+    }
+}
+
+private struct MatchActionSheetModifier: ViewModifier {
+    let dialog: MatchDialog?
+    @Binding var show: Bool
+    let ctx: MatchRenderContext
+
+    func body(content: Content) -> some View {
+        if let dlg = dialog {
+            content.confirmationDialog(
+                dlg.title.renderedString,
+                isPresented: $show,
+                titleVisibility: .visible
+            ) {
+                ForEach(Array(dlg.actions.enumerated()), id: \.offset) { _, act in
+                    Button(
+                        act.label?.renderedString ?? "OK",
+                        role: act.tone == "red" ? .destructive : (act.style == "cancel" ? .cancel : nil)
+                    ) {
+                        if let t = act.tap { ctx.tap(t) }
+                    }
+                }
+            } message: {
+                if let body = dlg.body { Text(body.renderedString) }
+            }
+        } else {
+            content
+        }
     }
 }
 
@@ -775,7 +1007,7 @@ private struct MatchNodeChromeModifier: ViewModifier {
                 else { content }
             }
             let s2 = Group {
-                if flags.contains(.matchedGeo) { s1.modifier(MatchMatchedGeoModifier(matchId: node.matchId, namespace: ctx.namespace)) }
+                if flags.contains(.matchedGeo) { s1.modifier(MatchMatchedGeoModifier(matchId: node.matchId, zoomId: node.zoomId, namespace: ctx.namespace)) }
                 else { s1 }
             }
             let s3 = Group {
@@ -953,12 +1185,14 @@ private struct MatchCachedAsyncImage: View {
         }
         .task(id: url) {
             if MatchImageCache.shared.get(url) != nil { return }
-            if url.isFileURL, let data = try? Data(contentsOf: url), let img = UIImage(data: data) {
+            if url.isFileURL, let data = try? Data(contentsOf: url), let raw = UIImage(data: data) {
+                let img = await raw.byPreparingForDisplay() ?? raw
                 MatchImageCache.shared.set(img, for: url)
                 uiImage = img
                 return
             }
-            if let (data, _) = try? await URLSession.shared.data(from: url), let img = UIImage(data: data) {
+            if let (data, _) = try? await URLSession.shared.data(from: url), let raw = UIImage(data: data) {
+                let img = await raw.byPreparingForDisplay() ?? raw
                 MatchImageCache.shared.set(img, for: url)
                 uiImage = img
             }
@@ -1016,6 +1250,8 @@ public struct MatchNodeView: View, Equatable {
         case .slot(let s):
             if s.name == "__map__" {
                 MatchMapView(slot: s)
+            } else if s.name == "__camera__" {
+                MatchCameraView(slot: s)
             } else {
                 ctx.slot(s)
             }
@@ -1081,6 +1317,13 @@ private struct StackNodeView: View {
                     }
                 }
             }
+        } else if stack.disclosure == true && stack.isSection == true {
+            let rows = Array(normalKids.dropFirst())
+            DisclosureGroup(stack.sectionHeader?.renderedString ?? "") {
+                VStack(alignment: MatchStyle.hAlign(stack.align), spacing: CGFloat(stack.gap ?? 0)) {
+                    MatchChildren(rows, ctx: ctx)
+                }
+            }
         } else {
             VStack(alignment: MatchStyle.hAlign(stack.align), spacing: CGFloat(stack.gap ?? 0)) {
                 MatchChildren(normalKids, ctx: ctx)
@@ -1139,7 +1382,7 @@ private struct StackNodeView: View {
 
     var body: some View {
         let kids = stack.children ?? []
-        if kids.isEmpty && node.aspect == nil && !node.chromeFlags.hasSurface {
+        if kids.isEmpty && node.aspect == nil && node.bg == nil && node.surface == nil && node.border == nil && node.w == nil && node.h == nil {
             Spacer(minLength: 0)
         } else {
             let align = MatchStyle.boxAlign(stack.align)
@@ -1270,26 +1513,44 @@ private struct TextNodeView: View {
     private var rawTextView: some View {
         let tok = MatchTheme.textToken(text.style)
         let isMono = (text.mono ?? false) || tok.mono || (text.spans?.contains { $0.mono ?? false } ?? false)
-        if text.isPlainText {
-            let wt = text.weight != nil ? MatchStyle.fontWeight(text.weight) : tok.weight
-            let fg = MatchStyle.color(text.color) ?? MatchTheme.toneColor(text.tone ?? nodeTone) ?? .primary
-            let rawFont = fontFor(text, weight: wt)
-            let font = text.italic == true ? rawFont.italic() : rawFont
-            let plain = Text(cased(text.renderedString, casing: text.casing))
-                .font(font)
-                .foregroundStyle(fg)
-            if isMono {
-                plain.monospacedDigit()
+        let wt = text.weight != nil ? MatchStyle.fontWeight(text.weight) : tok.weight
+        let fg = MatchStyle.color(text.color) ?? MatchTheme.toneColor(text.tone ?? nodeTone) ?? .primary
+        let rawFont = fontFor(text, weight: wt)
+        let font = text.italic == true ? rawFont.italic() : rawFont
+
+        let core = Group {
+            if let epochMs = text.timer {
+                let date = Date(timeIntervalSince1970: epochMs / 1000.0)
+                let style: Text.DateStyle = text.timerStyle == "relative" ? .relative : (text.timerStyle == "offset" ? .offset : .timer)
+                Text(date, style: style).font(font)
+            } else if text.markdown == true, let md = try? AttributedString(markdown: cased(text.renderedString, casing: text.casing)) {
+                Text(md).font(font)
+            } else if text.isPlainText {
+                Text(cased(text.renderedString, casing: text.casing)).font(font)
             } else {
-                plain
+                Text(makeAttributed())
             }
+        }
+
+        let colored = Group {
+            if let gr = text.gradient {
+                let cols = gr.split(separator: ",").compactMap { MatchStyle.color(String($0)) }
+                if cols.count >= 2 {
+                    core.foregroundStyle(LinearGradient(colors: cols, startPoint: .leading, endPoint: .trailing))
+                } else {
+                    core.foregroundStyle(cols.first ?? fg)
+                }
+            } else if text.isPlainText || text.timer != nil || text.markdown == true {
+                core.foregroundStyle(fg)
+            } else {
+                core
+            }
+        }
+
+        if isMono {
+            colored.monospacedDigit()
         } else {
-            let attributed = makeAttributed()
-            if isMono {
-                Text(attributed).monospacedDigit()
-            } else {
-                Text(attributed)
-            }
+            colored
         }
     }
 
@@ -1312,10 +1573,25 @@ private struct TextNodeView: View {
             .lineLimit(text.maxLines)
             .fixedSize(horizontal: false, vertical: text.maxLines == nil)
 
+        let scaled = Group {
+            if let ms = text.minScale, ms > 0 && ms < 1 {
+                aligned.minimumScaleFactor(CGFloat(ms))
+            } else {
+                aligned
+            }
+        }
+        let selectable = Group {
+            if text.selectable == true {
+                scaled.textSelection(.enabled)
+            } else {
+                scaled
+            }
+        }
+
         if let a = text.align {
-            aligned.frame(maxWidth: .infinity, alignment: a == "center" ? .center : (a == "trailing" ? .trailing : .leading))
+            selectable.frame(maxWidth: .infinity, alignment: a == "center" ? .center : (a == "trailing" ? .trailing : .leading))
         } else {
-            aligned
+            selectable
         }
     }
 
@@ -1416,8 +1692,8 @@ private struct ButtonNodeView: View {
         }
 
         let hasCustomPad = node.pad != nil || node.padX != nil || node.padY != nil
-        let defaultPadH: CGFloat = hasCustomPad ? 0 : (style == "plain" || style == "icon" ? 0 : (button.compact == true || style == "chip" ? 12 : 16))
-        let defaultPadV: CGFloat = hasCustomPad ? 0 : (style == "plain" || style == "icon" ? 0 : (button.compact == true || style == "chip" ? 6 : 11))
+        let defaultPadH: CGFloat = hasCustomPad ? 0 : (style == "plain" || style == "icon" ? 0 : (button.compact == true || style == "chip" ? 14 : 20))
+        let defaultPadV: CGFloat = hasCustomPad ? 0 : (style == "plain" || style == "icon" ? 0 : (button.compact == true || style == "chip" ? 7 : 13))
 
         let fallbackFill: Color? = {
             if node.bg != nil || isGlass || defaultBg != nil { return nil }
@@ -1429,25 +1705,34 @@ private struct ButtonNodeView: View {
             }
         }()
 
-        let styledBase = content
-            .foregroundStyle(fg)
-            .padding(.horizontal, defaultPadH)
-            .padding(.vertical, defaultPadV)
-            .background { if let fallbackFill { fallbackFill } }
-            .matchSurfaceChrome(
-                node,
-                expanded: expanded,
-                interactive: true,
-                defaultRadius: style == "chip" || style == "round" ? 999 : 14,
-                surfaceOverride: isGlass ? (node.surface ?? "glass") : node.surface,
-                bgOverride: node.bg ?? defaultBg
-            )
-            .overlay {
-                if style == "outline" && node.border == nil {
-                    RoundedRectangle(cornerRadius: CGFloat(node.radius ?? 14), style: .continuous)
+        let fgStyled = content.foregroundStyle(fg)
+        let padStyled = Group {
+            if defaultPadH > 0 || defaultPadV > 0 {
+                fgStyled.padding(.horizontal, defaultPadH).padding(.vertical, defaultPadV)
+            } else {
+                fgStyled
+            }
+        }
+        let defaultRadius: CGFloat = (style == "primary" || style == "chip" || style == "round") ? 999 : 14
+        let chromed = padStyled.matchSurfaceChrome(
+            node,
+            expanded: expanded,
+            interactive: true,
+            defaultRadius: defaultRadius,
+            surfaceOverride: isGlass ? (node.surface ?? "glass") : node.surface,
+            bgOverride: node.bg ?? defaultBg,
+            fallbackFill: fallbackFill
+        )
+        let styledBase = Group {
+            if style == "outline" && node.border == nil {
+                chromed.overlay {
+                    RoundedRectangle(cornerRadius: CGFloat(node.radius ?? Double(defaultRadius)), style: .continuous)
                         .strokeBorder(toneCol.opacity(0.5), lineWidth: 1)
                 }
+            } else {
+                chromed
             }
+        }
 
         if let items = button.items, !items.isEmpty {
             Menu { matchMenuItems(items, ctx: ctx) } label: { styledBase }
@@ -1550,6 +1835,96 @@ private struct MatchHoldButton: View {
     }
 }
 
+private final class MatchCameraPreviewUIView: UIView {
+    private let session = AVCaptureSession()
+    private let previewLayer = AVCaptureVideoPreviewLayer()
+    private var configured = false
+    private var currentPosition: AVCaptureDevice.Position = .back
+    private var activeDevice: AVCaptureDevice?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .black
+        previewLayer.videoGravity = .resizeAspectFill
+        previewLayer.session = session
+        layer.addSublayer(previewLayer)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        previewLayer.frame = bounds
+    }
+
+    func configure(position: AVCaptureDevice.Position, torch: Bool) {
+        if !configured || currentPosition != position {
+            configured = true
+            currentPosition = position
+            let status = AVCaptureDevice.authorizationStatus(for: .video)
+            if status == .authorized {
+                startSession(position: position, torch: torch)
+            } else if status == .notDetermined {
+                AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
+                    guard granted else { return }
+                    DispatchQueue.main.async { self?.startSession(position: position, torch: torch) }
+                }
+            }
+        } else {
+            setTorch(torch)
+        }
+    }
+
+    private func startSession(position: AVCaptureDevice.Position, torch: Bool) {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            self.session.beginConfiguration()
+            self.session.sessionPreset = .high
+            for inp in self.session.inputs { self.session.removeInput(inp) }
+            let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position)
+                ?? AVCaptureDevice.default(for: .video)
+            self.activeDevice = device
+            if let device, let input = try? AVCaptureDeviceInput(device: device), self.session.canAddInput(input) {
+                self.session.addInput(input)
+            }
+            self.session.commitConfiguration()
+            if !self.session.isRunning { self.session.startRunning() }
+            self.setTorch(torch)
+        }
+    }
+
+    private func setTorch(_ on: Bool) {
+        guard let device = activeDevice, device.hasTorch else { return }
+        do {
+            try device.lockForConfiguration()
+            device.torchMode = on ? .on : .off
+            device.unlockForConfiguration()
+        } catch {}
+    }
+
+    deinit {
+        if session.isRunning {
+            let s = session
+            DispatchQueue.global(qos: .utility).async { s.stopRunning() }
+        }
+    }
+}
+
+private struct MatchCameraView: UIViewRepresentable {
+    let slot: MatchSlot
+
+    func makeUIView(context: Context) -> MatchCameraPreviewUIView {
+        MatchCameraPreviewUIView()
+    }
+
+    func updateUIView(_ uiView: MatchCameraPreviewUIView, context: Context) {
+        let p = slot.props ?? [:]
+        let pos: AVCaptureDevice.Position = p["facing"] == "front" ? .front : .back
+        let torch = p["torch"] == "1"
+        uiView.configure(position: pos, torch: torch)
+    }
+}
+
 private struct MatchMapPin: Decodable {
     let lat: Double
     let lng: Double
@@ -1621,6 +1996,8 @@ private struct InputNodeView: View {
     @State private var pickedPhoto: PhotosPickerItem?
     @FocusState private var focused: Bool
 
+    private static let isoFormatter = ISO8601DateFormatter()
+
     private func send(_ value: String) {
         if let tap = node.tap { ctx.onTap(tap.action, value) }
     }
@@ -1632,6 +2009,27 @@ private struct InputNodeView: View {
         case "send": return .send
         case "next": return .next
         default: return .done
+        }
+    }
+
+    private func contentType(_ raw: String?) -> UITextContentType? {
+        switch raw {
+        case "otp": return .oneTimeCode
+        case "email": return .emailAddress
+        case "password": return .password
+        case "name": return .name
+        case "url": return .URL
+        case "phone": return .telephoneNumber
+        default: return nil
+        }
+    }
+
+    private func autoCapType(_ raw: String?) -> TextInputAutocapitalization? {
+        switch raw {
+        case "none": return .never
+        case "words": return .words
+        case "sentences": return .sentences
+        default: return nil
         }
     }
 
@@ -1678,7 +2076,7 @@ private struct InputNodeView: View {
 
             case "date", "time", "datetime":
                 let comps: DatePickerComponents = kind == "time" ? .hourAndMinute : (kind == "datetime" ? [.date, .hourAndMinute] : .date)
-                let iso = ISO8601DateFormatter()
+                let iso = Self.isoFormatter
                 let val = Binding<Date>(
                     get: { iso.date(from: input.value ?? "") ?? Date() },
                     set: { send(iso.string(from: $0)) }
@@ -1712,13 +2110,19 @@ private struct InputNodeView: View {
                     picker.pickerStyle(.inline)
                 default:
                     if let lbl = input.label, !lbl.renderedString.isEmpty {
-                        HStack {
+                        HStack(alignment: .center, spacing: 8) {
                             Text(lbl.renderedString)
+                                .lineLimit(1)
                             Spacer(minLength: 8)
-                            picker.labelsHidden().pickerStyle(.menu)
+                            picker
+                                .labelsHidden()
+                                .pickerStyle(.menu)
+                                .fixedSize(horizontal: true, vertical: true)
                         }
                     } else {
-                        picker.pickerStyle(.menu)
+                        picker
+                            .pickerStyle(.menu)
+                            .fixedSize(horizontal: true, vertical: true)
                     }
                 }
 
@@ -1771,6 +2175,9 @@ private struct InputNodeView: View {
                 )
                 .lineLimit(kind == "multiline" ? 3...8 : 1...1)
                 .keyboardType(keyboardType(kind))
+                .textContentType(contentType(input.contentType))
+                .autocorrectionDisabled(input.autoCorrect == false)
+                .textInputAutocapitalization(autoCapType(input.autoCap))
                 .font(.system(size: CGFloat(input.size ?? 16), weight: .regular))
                 .foregroundStyle(MatchStyle.color(input.color) ?? .primary)
                 .padding(12)
@@ -1779,6 +2186,14 @@ private struct InputNodeView: View {
                 .submitLabel(submitLbl(input.submitLabel))
                 .onSubmit { send(draft) }
                 .onChange(of: draft) { _, new in if input.live == true && new != (input.value ?? "") { send(new) } }
+                .toolbar {
+                    if input.keyboardDone == true {
+                        ToolbarItemGroup(placement: .keyboard) {
+                            Spacer()
+                            Button("Done") { focused = false; send(draft) }
+                        }
+                    }
+                }
             }
         }
         .disabled(disabled)
@@ -1870,7 +2285,10 @@ private struct ImageNodeView: View {
                     .rotationEffect(.degrees(image.rot ?? 0))
                     .blur(radius: CGFloat(image.blur ?? 0))
             } else if let sym = image.sfSymbol ?? MatchStyle.sfSymbol(image.icon) {
-                let icon = Image(systemName: sym)
+                let rawIcon = image.variableValue != nil
+                    ? Image(systemName: sym, variableValue: image.variableValue!)
+                    : Image(systemName: sym)
+                let icon = rawIcon
                     .font(.system(size: CGFloat(image.size ?? 18), weight: image.weight == nil ? .semibold : MatchStyle.fontWeight(image.weight)))
                     .foregroundStyle(MatchStyle.color(image.color) ?? MatchTheme.toneColor(nodeTone) ?? .primary)
                     .rotationEffect(.degrees(image.rot ?? 0))
@@ -1889,18 +2307,25 @@ private struct ImageNodeView: View {
                 .frame(width: sz, height: sz)
             }
         }
-        .overlay {
-            if image.ring == true {
-                Circle().strokeBorder(Color(.systemBackground), lineWidth: 2)
+        let decorated = Group {
+            if image.ring == true || image.dot == true {
+                view
+                    .overlay {
+                        if image.ring == true {
+                            Circle().strokeBorder(Color(.systemBackground), lineWidth: 2)
+                        }
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        if image.dot == true {
+                            Circle().fill(Color.green).frame(width: max(8, sz * 0.24), height: max(8, sz * 0.24))
+                                .overlay(Circle().strokeBorder(Color(.systemBackground), lineWidth: 1.5))
+                        }
+                    }
+            } else {
+                view
             }
         }
-        .overlay(alignment: .bottomTrailing) {
-            if image.dot == true {
-                Circle().fill(Color.green).frame(width: max(8, sz * 0.24), height: max(8, sz * 0.24))
-                    .overlay(Circle().strokeBorder(Color(.systemBackground), lineWidth: 1.5))
-            }
-        }
-        if let tap { Button { ctx.tap(tap) } label: { view }.buttonStyle(.plain) } else { view }
+        if let tap { Button { ctx.tap(tap) } label: { decorated }.buttonStyle(.plain) } else { decorated }
     }
 }
 
@@ -1943,62 +2368,81 @@ private struct ListNodeView: View {
                 }
             }
         } else if list.dir == "h" {
-            let sortedCenters = itemCenters.keys.sorted().compactMap { itemCenters[$0] }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: gap) {
+            let needsLegacySnap: Bool = {
+                guard list.snap == "c" else { return false }
+                if #available(iOS 26.0, *) { return false }
+                return true
+            }()
+            let sortedCenters = needsLegacySnap ? itemCenters.keys.sorted().compactMap { itemCenters[$0] } : []
+            let hScroll = ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: gap) {
                     ForEach(matchIndexed(kids)) { item in
                         let idx = item.offset
                         let ch = item.node
-                        let itemView = Group {
+                        let itemBase = Group {
                             if list.itemWidth == "p" {
-                                MatchNodeView(node: ch, ctx: ctx).containerRelativeFrame(.horizontal)
+                                MatchNodeView(node: ch, ctx: ctx).equatable().containerRelativeFrame(.horizontal)
                             } else {
-                                MatchNodeView(node: ch, ctx: ctx)
+                                MatchNodeView(node: ch, ctx: ctx).equatable()
                             }
                         }
-                        .background {
-                            GeometryReader { g in
-                                Color.clear.preference(key: MatchItemCentersKey.self, value: [idx: g.frame(in: .named("matchHScroll")).midX])
+                        let itemMeasured = Group {
+                            if needsLegacySnap {
+                                itemBase.background {
+                                    GeometryReader { g in
+                                        Color.clear.preference(key: MatchItemCentersKey.self, value: [idx: g.frame(in: .named("matchHScroll")).midX])
+                                    }
+                                }
+                            } else {
+                                itemBase
                             }
                         }
                         if list.effect == "c" {
-                            itemView.scrollTransition { content, phase in
+                            itemMeasured.scrollTransition { content, phase in
                                 content
                                     .scaleEffect(phase.isIdentity ? 1.0 : 0.92)
                                     .opacity(phase.isIdentity ? 1.0 : 0.72)
                             }
                             .id(idx)
                         } else {
-                            itemView.id(idx)
+                            itemMeasured.id(idx)
                         }
                     }
                 }
                 .scrollTargetLayout()
             }
-            .coordinateSpace(name: "matchHScroll")
-            .onPreferenceChange(MatchItemCentersKey.self) { itemCenters = $0 }
-            .matchScrollTargetBehavior(list.snap, centers: sortedCenters)
-            .contentMargins(.horizontal, CGFloat(list.peek ?? 0), for: .scrollContent)
-            .matchScrollPosition(id: $scrollPos, snap: list.snap)
-            .scrollClipDisabled()
-            .fixedSize(horizontal: false, vertical: true)
-            .onAppear {
-                scrollPos = list.index
-                hasAppeared = true
-            }
-            .onChange(of: list.index) { _, new in
-                if scrollPos != new {
-                    withAnimation(.snappy(duration: 0.22)) { scrollPos = new }
+            let hScrollSnapped = Group {
+                if needsLegacySnap {
+                    hScroll
+                        .coordinateSpace(name: "matchHScroll")
+                        .onPreferenceChange(MatchItemCentersKey.self) { itemCenters = $0 }
+                } else {
+                    hScroll
                 }
             }
-            .onChange(of: scrollPos) { _, new in
-                guard hasAppeared, let new, let action = list.indexAction else { return }
-                if list.index != nil && new != list.index {
-                    ctx.onTap(action, String(new))
-                } else if list.index == nil && new != 0 {
-                    ctx.onTap(action, String(new))
+            hScrollSnapped
+                .matchScrollTargetBehavior(list.snap, centers: sortedCenters)
+                .contentMargins(.horizontal, CGFloat(list.peek ?? 0), for: .scrollContent)
+                .matchScrollPosition(id: $scrollPos, snap: list.snap)
+                .scrollClipDisabled()
+                .fixedSize(horizontal: false, vertical: true)
+                .onAppear {
+                    scrollPos = list.index
+                    hasAppeared = true
                 }
-            }
+                .onChange(of: list.index) { _, new in
+                    if scrollPos != new {
+                        withAnimation(.snappy(duration: 0.22)) { scrollPos = new }
+                    }
+                }
+                .onChange(of: scrollPos) { _, new in
+                    guard hasAppeared, let new, let action = list.indexAction else { return }
+                    if list.index != nil && new != list.index {
+                        ctx.onTap(action, String(new))
+                    } else if list.index == nil && new != 0 {
+                        ctx.onTap(action, String(new))
+                    }
+                }
         } else if let style = list.style, style == "inset" || style == "grouped" || (style == "plain" && list.sticky != true) {
             // P7: Real SwiftUI List with Sections, swipeActions, onDelete, onMove
             let listView = List {
@@ -2009,6 +2453,7 @@ private struct ListNodeView: View {
                         Section {
                             ForEach(matchIndexed(rows)) { rowItem in
                                 MatchNodeView(node: rowItem.node, ctx: ctx)
+                                    .listRowSeparator(list.hideSeparator == true ? .hidden : .automatic)
                             }
                             .onDelete { offsets in
                                 if let da = list.deleteAction, let first = offsets.first { ctx.onTap(da, String(first)) }
@@ -2023,6 +2468,7 @@ private struct ListNodeView: View {
                         }
                     } else {
                         MatchNodeView(node: ch, ctx: ctx)
+                            .listRowSeparator(list.hideSeparator == true ? .hidden : .automatic)
                     }
                 }
                 .onDelete { offsets in
@@ -2049,6 +2495,7 @@ private struct ListNodeView: View {
                         }
                     } else {
                         MatchNodeView(node: ch, ctx: ctx)
+                            .listRowSeparator(list.hideSeparator == true ? .hidden : .automatic)
                     }
                 }
             }

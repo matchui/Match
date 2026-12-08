@@ -483,6 +483,8 @@ private enum MatchJSCDecoder {
         var fontFamily: String?; var italic: Bool?; var tracking: Double?; var leading: Double?
         var casing: String?; var background: String?; var radius: Double?
         var underline: Bool?; var strike: Bool?; var contentTransition: String?
+        var minScale: Double?; var selectable: Bool?; var markdown: Bool?
+        var timer: Double?; var timerStyle: String?; var gradient: String?
 
         for i in 0..<count {
             let keyRef = JSPropertyNameArrayGetNameAtIndex(names, i)!
@@ -508,6 +510,12 @@ private enum MatchJSCDecoder {
             case k("ul"): underline = jsBool(ctx, pv)
             case k("st"): strike = jsBool(ctx, pv)
             case k("ct"): contentTransition = jsString(ctx, pv)
+            case k("ms"): minScale = jsDouble(ctx, pv)
+            case k("sel"): selectable = jsBool(ctx, pv)
+            case k("md"): markdown = jsBool(ctx, pv)
+            case k("tm"): timer = jsDouble(ctx, pv)
+            case k("ts"): timerStyle = jsString(ctx, pv)
+            case k("gr"): gradient = jsString(ctx, pv)
             case k("spans"):
                 if JSValueIsArray(ctx, pv), let arr = JSValueToObject(ctx, pv, nil) {
                     let n = arrayLength(ctx, arr)
@@ -526,7 +534,9 @@ private enum MatchJSCDecoder {
             align: align, maxLines: maxLines, size: size, weight: weight, mono: mono,
             fontFamily: fontFamily, italic: italic, tracking: tracking, leading: leading,
             casing: casing, background: background, radius: radius, underline: underline,
-            strike: strike, contentTransition: contentTransition
+            strike: strike, contentTransition: contentTransition,
+            minScale: minScale, selectable: selectable, markdown: markdown,
+            timer: timer, timerStyle: timerStyle, gradient: gradient
         )
     }
 
@@ -822,6 +832,7 @@ private enum MatchJSCDecoder {
         defer { JSPropertyNameArrayRelease(names) }
         var id = ""; var title: MatchText?; var bg: String?; var bleed: Bool?
         var detents: [MatchSheetDetent]?; var cover: Bool?
+        var dismissDisabled: Bool?; var cornerRadius: Double?
         var body: [MatchNode] = []; var foot: [MatchNode] = []; var dismiss = ""
         for i in 0..<JSPropertyNameArrayGetCount(names) {
             let keyRef = JSPropertyNameArrayGetNameAtIndex(names, i)!
@@ -832,6 +843,8 @@ private enum MatchJSCDecoder {
             case k("bg"): bg = jsString(ctx, pv)
             case k("bleed"): bleed = jsBool(ctx, pv)
             case k("cv"): cover = jsBool(ctx, pv)
+            case k("dd"): dismissDisabled = jsBool(ctx, pv)
+            case k("cr"): cornerRadius = jsDouble(ctx, pv)
             case k("body"): body = decodeNodeArray(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
             case k("foot"): foot = decodeNodeArray(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
             case k("dismiss"): dismiss = jsString(ctx, pv) ?? ""
@@ -851,7 +864,7 @@ private enum MatchJSCDecoder {
             default: break
             }
         }
-        return MatchSheet(id: id, title: title, bg: bg, bleed: bleed, detents: detents, cover: cover, body: body, foot: foot, dismiss: dismiss)
+        return MatchSheet(id: id, title: title, bg: bg, bleed: bleed, detents: detents, cover: cover, dismissDisabled: dismissDisabled, cornerRadius: cornerRadius, body: body, foot: foot, dismiss: dismiss)
     }
 
     static func decodeTabs(_ ctx: JSContextRef, _ val: JSValueRef) -> [MatchTabItem]? {
@@ -895,7 +908,7 @@ private enum MatchJSCDecoder {
             let names = JSObjectCopyPropertyNames(ctx, obj)
             defer { JSPropertyNameArrayRelease(names) }
             var id = ""; var title: MatchText?; var titleMode: String?; var toolbar: MatchToolbar?
-            var bg: String?; var bleed: Bool?; var backAction: String?
+            var bg: String?; var bleed: Bool?; var backAction: String?; var zoomId: String?
             var body: [MatchNode] = []; var foot: [MatchNode]?
             for j in 0..<JSPropertyNameArrayGetCount(names) {
                 let keyRef = JSPropertyNameArrayGetNameAtIndex(names, j)!
@@ -908,12 +921,13 @@ private enum MatchJSCDecoder {
                 case k("bg"): bg = jsString(ctx, pv)
                 case k("bleed"): bleed = jsBool(ctx, pv)
                 case k("back"): backAction = jsString(ctx, pv)
+                case k("zm"): zoomId = jsString(ctx, pv)
                 case k("body"): body = decodeNodeArray(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
                 case k("foot"): foot = decodeNodeArray(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
                 default: break
                 }
             }
-            out.append(MatchPage(id: id, title: title, titleMode: titleMode, toolbar: toolbar, bg: bg, bleed: bleed, backAction: backAction, body: body, foot: foot))
+            out.append(MatchPage(id: id, title: title, titleMode: titleMode, toolbar: toolbar, bg: bg, bleed: bleed, backAction: backAction, zoomId: zoomId, body: body, foot: foot))
         }
         return out
     }
@@ -1057,30 +1071,33 @@ private enum MatchJSCDecoder {
         var tapAction: String?; var tapArg: String?
         var flex: Int?; var opacity: Double?; var rotate: Double?; var scale: Double?; var clip: Bool?
         var z: Double?; var layer: String?; var aspect: Double?; var maxW: Double?; var backdropBlur: Double?
-        var pad: Double?; var padX: Double?; var padY: Double?
+        var pad: Double?; var padEdges: [Double]?; var padX: Double?; var padY: Double?
         var w: Double?; var h: Double?; var minW: Double?; var minH: Double?; var maxH: Double?
         var fill: Bool?; var offsetX: Double?; var offsetY: Double?
-        var surface: String?; var bg: String?; var radius: Double?
+        var surface: String?; var bg: String?; var radius: Double?; var radiusCorners: [Double]?
         var border: String?; var borderWidth: Double?; var dashed: Bool?
         var shadow: MatchShadow?; var blur: Double?; var hidden: Bool?; var disabled: Bool?
         var a11yLabel: String?; var a11yHint: String?; var a11yHeading: Bool?; var a11yHidden: Bool?
         var transition: String?; var anim: String?; var matchId: String?
         var on: MatchEvents?; var contextMenu: [MatchButton]?; var swipeActions: MatchSwipeActions?
         var priority: Double?; var fixedSize: MatchFixedSize?; var ignoresSafeArea: String?; var place: String?
-        var scrollEffect: String?; var popover: [MatchNode]?; var redacted: Bool?
+        var scrollEffect: String?; var popover: [MatchNode]?; var actionSheet: MatchDialog?; var redacted: Bool?
         var sensory: String?; var badge: String?; var tint: String?
+        var hitTest: Bool?; var blend: String?; var mask: String?; var loop: String?; var zoomId: String?
         var hasAnyMod = false
 
         // Kind-specific fields (shared local slots, zero heap allocation)
         var children: [MatchNode]?
         var dir: String?; var gap: Double?; var align: String?; var bleed: Bool?
-        var isSection: Bool?; var sectionHeader: MatchText?; var sectionFooter: MatchText?
+        var isSection: Bool?; var disclosure: Bool?; var sectionHeader: MatchText?; var sectionFooter: MatchText?
         var fit: String?; var valign: String?; var justify: String?
         // text
         var textKey: String?; var strVal: String?; var spans: [MatchText]?; var style: String?
         var color: String?; var maxLines: Int?; var size: Double?; var weight: String?; var mono: Bool?
         var fontFamily: String?; var italic: Bool?; var tracking: Double?; var leading: Double?
         var casing: String?; var underline: Bool?; var strikeOrSticky: Bool?; var contentTransition: String?
+        var minScale: Double?; var selectable: Bool?; var markdown: Bool?
+        var timer: Double?; var timerStyle: String?; var gradient: String?
         // button / input / toggle / image / list / chart / slot
         var label: MatchText?; var icon: String?; var trailingIcon: String?
         var lit: Bool?; var busy: Bool?; var compact: Bool?; var href: String?
@@ -1088,13 +1105,14 @@ private enum MatchJSCDecoder {
         var btnItems: [MatchButton]?; var choiceItems: [MatchChoiceItem]?
         var placeholder: MatchText?; var kindStr: String?; var live: Bool?; var focus: Bool?
         var minVal: Double?; var maxVal: Double?; var stepVal: Double?; var pickStyle: String?; var submitLabel: String?
+        var autoCorrect: Bool?; var autoCap: String?; var keyboardDone: Bool?
         var toggleOn: Bool?
         var url: String?; var initials: String?; var hue: Int?; var ratio: Double?; var rot: Double?
-        var colors: [String]?; var mode: String?; var effect: String?; var ring: Bool?; var dot: Bool?
+        var colors: [String]?; var mode: String?; var effect: String?; var variableValue: Double?; var ring: Bool?; var dot: Bool?
         var imgBlur: Int?; var vec: String?
         var cols: [Int]?; var minItemW: Double?; var snap: String?; var peek: Double?; var itemWidth: String?
         var index: Int?; var indexAction: String?; var anchor: String?; var scrollTo: String?
-        var deleteAction: String?; var moveAction: String?
+        var deleteAction: String?; var moveAction: String?; var hideSeparator: Bool?
         var numVal: Double?; var points: [Double]?; var series: [MatchChartSeries]?
         var xLabels: [String]?; var yLabels: [String]?; var sweep: Double?; var grid: Int?
         var domain: MatchChartDomain?; var axis: String?; var area: Bool?; var selectAction: String?
@@ -1129,7 +1147,9 @@ private enum MatchJSCDecoder {
             case k("ar"): aspect = jsDouble(ctx, pv); hasAnyMod = true
             case k("mw"): maxW = jsDouble(ctx, pv); hasAnyMod = true
             case k("bb"): backdropBlur = jsDouble(ctx, pv); hasAnyMod = true
-            case k("pad"): pad = jsDouble(ctx, pv); hasAnyMod = true
+            case k("pad"):
+                if let arr = decodeDoubleArray(ctx, pv), arr.count == 4 { padEdges = arr; hasAnyMod = true }
+                else { pad = jsDouble(ctx, pv); hasAnyMod = true }
             case k("px"): padX = jsDouble(ctx, pv); hasAnyMod = true
             case k("py"): padY = jsDouble(ctx, pv); hasAnyMod = true
             case k("w"): w = jsDouble(ctx, pv); hasAnyMod = true
@@ -1145,7 +1165,9 @@ private enum MatchJSCDecoder {
                 surface = s
                 if !isImage { hasAnyMod = true }
             case k("bg"): bg = jsString(ctx, pv); hasAnyMod = true
-            case k("r"): radius = jsDouble(ctx, pv); hasAnyMod = true
+            case k("r"):
+                if let arr = decodeDoubleArray(ctx, pv), arr.count == 4 { radiusCorners = arr; hasAnyMod = true }
+                else { radius = jsDouble(ctx, pv); hasAnyMod = true }
             case k("bd"): border = jsString(ctx, pv); hasAnyMod = true
             case k("bw"): borderWidth = jsDouble(ctx, pv); hasAnyMod = true
             case k("dash"): dashed = jsBool(ctx, pv); hasAnyMod = true
@@ -1169,16 +1191,23 @@ private enum MatchJSCDecoder {
             case k("pl"): place = jsString(ctx, pv); hasAnyMod = true
             case k("se"): scrollEffect = jsString(ctx, pv); hasAnyMod = true
             case k("pop"): popover = decodeNodeArray(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes); hasAnyMod = true
+            case k("as"): actionSheet = decodeDialog(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes); hasAnyMod = true
             case k("red"): redacted = jsBool(ctx, pv); hasAnyMod = true
             case k("sen"): sensory = jsString(ctx, pv); hasAnyMod = true
             case k("bdg"): badge = jsString(ctx, pv); hasAnyMod = true
             case k("tnt"): tint = jsString(ctx, pv); hasAnyMod = true
+            case k("ht"): hitTest = jsBool(ctx, pv); hasAnyMod = true
+            case k("bm"): blend = jsString(ctx, pv); hasAnyMod = true
+            case k("mk"): mask = jsString(ctx, pv); hasAnyMod = true
+            case k("lp"): loop = jsString(ctx, pv); hasAnyMod = true
+            case k("zm"): zoomId = jsString(ctx, pv); hasAnyMod = true
             // Kind-specific keys
             case k("dir"): dir = jsString(ctx, pv)
             case k("gap"): gap = jsDouble(ctx, pv)
             case k("align"): align = jsString(ctx, pv)
             case k("bleed"): bleed = jsBool(ctx, pv)
             case k("sec"): isSection = jsBool(ctx, pv)
+            case k("disc"): disclosure = jsBool(ctx, pv)
             case k("hd"): sectionHeader = decodeText(ctx, pv)
             case k("ft"): sectionFooter = decodeText(ctx, pv)
             case k("fit"): fit = jsString(ctx, pv)
@@ -1202,6 +1231,16 @@ private enum MatchJSCDecoder {
             case k("ul"): underline = jsBool(ctx, pv)
             case k("st"): strikeOrSticky = jsBool(ctx, pv)
             case k("ct"): contentTransition = jsString(ctx, pv)
+            case k("ms"): if isText { minScale = jsDouble(ctx, pv) }
+            case k("sel"): selectable = jsBool(ctx, pv)
+            case k("tm"): timer = jsDouble(ctx, pv)
+            case k("ts"): timerStyle = jsString(ctx, pv)
+            case k("gr"): gradient = jsString(ctx, pv)
+            case k("ac"): autoCorrect = jsBool(ctx, pv)
+            case k("cap"): autoCap = jsString(ctx, pv)
+            case k("kd"): keyboardDone = jsBool(ctx, pv)
+            case k("vv"): variableValue = jsDouble(ctx, pv)
+            case k("hsep"): hideSeparator = jsBool(ctx, pv)
             case k("spans"):
                 if isText, JSValueIsArray(ctx, pv), let arr = JSValueToObject(ctx, pv, nil) {
                     let n = arrayLength(ctx, arr)
@@ -1242,7 +1281,9 @@ private enum MatchJSCDecoder {
             case k("rat"): ratio = jsDouble(ctx, pv)
             case k("rot"): rot = jsDouble(ctx, pv)
             case k("cls"): colors = decodeStringArray(ctx, pv)
-            case k("md"): mode = jsString(ctx, pv)
+            case k("md"):
+                if isText { markdown = jsBool(ctx, pv) }
+                else { mode = jsString(ctx, pv) }
             case k("fx"): effect = jsString(ctx, pv)
             case k("ring"): ring = jsBool(ctx, pv)
             case k("dot"): dot = jsBool(ctx, pv)
@@ -1282,16 +1323,16 @@ private enum MatchJSCDecoder {
             tap: tapAction.map { MatchTap(action: $0, arg: tapArg ?? "") },
             flex: flex, opacity: opacity, rotate: rotate, scale: scale, clip: clip,
             z: z, layer: layer, aspect: aspect, maxW: maxW, backdropBlur: backdropBlur,
-            pad: pad, padX: padX, padY: padY, w: w, h: h, minW: minW, minH: minH, maxH: maxH,
+            pad: pad, padEdges: padEdges, padX: padX, padY: padY, w: w, h: h, minW: minW, minH: minH, maxH: maxH,
             fill: fill, offsetX: offsetX, offsetY: offsetY,
-            surface: isImage ? nil : surface, bg: bg, radius: radius,
+            surface: isImage ? nil : surface, bg: bg, radius: radius, radiusCorners: radiusCorners,
             border: border, borderWidth: borderWidth, dashed: dashed, shadow: shadow, blur: blur,
             hidden: hidden, disabled: disabled, a11yLabel: a11yLabel, a11yHint: a11yHint,
             a11yHeading: a11yHeading, a11yHidden: a11yHidden, transition: transition, anim: anim,
             matchId: matchId, on: on, contextMenu: contextMenu, swipeActions: swipeActions,
             priority: priority, fixedSize: fixedSize, ignoresSafeArea: ignoresSafeArea, place: place,
-            scrollEffect: scrollEffect, popover: popover, redacted: redacted, sensory: sensory,
-            badge: badge, tint: tint
+            scrollEffect: scrollEffect, popover: popover, actionSheet: actionSheet, redacted: redacted, sensory: sensory,
+            badge: badge, tint: tint, hitTest: hitTest, blend: blend, mask: mask, loop: loop, zoomId: zoomId
         ) : nil
 
         let kind: MatchNode.Kind
@@ -1302,14 +1343,16 @@ private enum MatchJSCDecoder {
                 align: align, maxLines: maxLines, size: size, weight: weight, mono: mono,
                 fontFamily: fontFamily, italic: italic, tracking: tracking, leading: leading,
                 casing: casing, background: bg, radius: radius, underline: underline,
-                strike: strikeOrSticky, contentTransition: contentTransition
+                strike: strikeOrSticky, contentTransition: contentTransition,
+                minScale: minScale, selectable: selectable, markdown: markdown,
+                timer: timer, timerStyle: timerStyle, gradient: gradient
             ))
         case "stack":
             kind = .stack(MatchStack(
                 dir: dir, gap: gap, align: align, pad: pad, padX: padX, padY: padY,
                 surface: surface, bg: bg, radius: radius, w: w, h: h, border: border,
                 borderWidth: borderWidth, dashed: dashed, bleed: bleed, fill: fill,
-                offsetX: offsetX, offsetY: offsetY, isSection: isSection,
+                offsetX: offsetX, offsetY: offsetY, isSection: isSection, disclosure: disclosure,
                 sectionHeader: sectionHeader, sectionFooter: sectionFooter, children: children
             ))
         case "row":
@@ -1330,14 +1373,14 @@ private enum MatchJSCDecoder {
             kind = .image(MatchImage(
                 url: url, icon: icon, sfSymbol: surface, initials: initials, hue: hue, fit: fit,
                 fill: fill, ratio: ratio, w: w, h: h, size: size, radius: radius, rot: rot,
-                color: color, colors: colors, mode: mode, effect: effect, ring: ring, dot: dot,
+                color: color, colors: colors, mode: mode, effect: effect, variableValue: variableValue, ring: ring, dot: dot,
                 blur: imgBlur, weight: weight, vec: vec
             ))
         case "list":
             kind = .list(MatchList(
                 dir: dir, cols: cols, minItemW: minItemW, gap: gap, snap: snap, peek: peek,
                 itemWidth: itemWidth, index: index, indexAction: indexAction, style: style,
-                sticky: strikeOrSticky, effect: effect, anchor: anchor, scrollTo: scrollTo,
+                sticky: strikeOrSticky, hideSeparator: hideSeparator, effect: effect, anchor: anchor, scrollTo: scrollTo,
                 deleteAction: deleteAction, moveAction: moveAction, children: children
             ))
         case "input":
@@ -1345,6 +1388,7 @@ private enum MatchJSCDecoder {
                 label: label, placeholder: placeholder, value: strVal, kind: kindStr,
                 off: disabled, live: live, focus: focus, min: minVal, max: maxVal, step: stepVal,
                 items: choiceItems, pickStyle: pickStyle, submitLabel: submitLabel,
+                contentType: contentTransition, autoCorrect: autoCorrect, autoCap: autoCap, keyboardDone: keyboardDone,
                 bg: bg, color: color, radius: radius.map { Int($0) }, size: size.map { Int($0) }
             ))
         case "toggle":
