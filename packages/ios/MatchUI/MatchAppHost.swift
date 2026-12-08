@@ -9,7 +9,9 @@ import CoreText
 public final class MatchAppModel: ObservableObject {
     @Published public private(set) var screen: MatchScreen?
     @Published public private(set) var errorMessage: String?
+    @Published public private(set) var debugErrors: [String] = []
     private let bundleName: String
+    private let initialFactsJson: String
     private var runtime: MatchJSXRuntime?
     private var clockTask: Task<Void, Never>?
     private var clockAt = Date()
@@ -19,15 +21,43 @@ public final class MatchAppModel: ObservableObject {
 
     public init(bundleName: String, initialFactsJson: String = "{}") {
         self.bundleName = bundleName
+        self.initialFactsJson = initialFactsJson
         Self.registerBundleFontsOnce()
+        boot(restoreSaved: true)
+    }
+
+    public func recordError(_ message: String) {
+        if debugErrors.first == message { return }
+        debugErrors.insert(message, at: 0)
+        if debugErrors.count > 20 { debugErrors.removeLast() }
+    }
+
+    public func clearDebugErrors() {
+        debugErrors.removeAll()
+        errorMessage = nil
+    }
+
+    public func resetAndReboot() {
+        UserDefaults.standard.removeObject(forKey: stateStorageKey)
+        debugErrors.removeAll()
+        errorMessage = nil
+        boot(restoreSaved: false)
+    }
+
+    private func boot(restoreSaved: Bool) {
         guard let url = Bundle.main.url(forResource: bundleName, withExtension: "js"),
               let script = try? String(contentsOf: url, encoding: .utf8) else {
-            errorMessage = "Missing bundle \(bundleName).js"
+            let msg = "Missing bundle \(bundleName).js"
+            errorMessage = msg
+            recordError(msg)
             return
         }
         do {
             let rt = try MatchJSXRuntime(script: script)
-            if let saved = UserDefaults.standard.string(forKey: "match.state.\(bundleName)"), !saved.isEmpty {
+            rt.onRuntimeError = { [weak self] msg in
+                Task { @MainActor in self?.recordError(msg) }
+            }
+            if restoreSaved, let saved = UserDefaults.standard.string(forKey: stateStorageKey), !saved.isEmpty {
                 _ = rt.restore(stateJson: saved)
             }
             if initialFactsJson != "{}" {
@@ -36,7 +66,9 @@ public final class MatchAppModel: ObservableObject {
             self.runtime = rt
             publishScreen()
         } catch {
-            self.errorMessage = error.localizedDescription
+            let msg = error.localizedDescription
+            errorMessage = msg
+            recordError(msg)
         }
     }
 
@@ -287,6 +319,7 @@ public struct MatchAppHost: View {
     @State private var scrollBucket = -1
     @State private var navPaths: [String: [String]] = [:]
     @State private var searchText = ""
+    @State private var showDebugLogBox = false
     private let slot: (MatchSlot) -> AnyView
     private let background: (() -> AnyView)?
     private let backgroundScrollable: Bool
@@ -711,5 +744,103 @@ public struct MatchAppHost: View {
                     sheetContent(sh, ctx: ctx)
                 }
             }
+            .overlay(alignment: .top) {
+                #if DEBUG
+                if let latest = model.debugErrors.first {
+                    MatchDebugErrorBanner(
+                        count: model.debugErrors.count,
+                        latest: latest,
+                        onOpen: { showDebugLogBox = true },
+                        onDismiss: { model.clearDebugErrors() }
+                    )
+                }
+                #endif
+            }
+            .sheet(isPresented: $showDebugLogBox) {
+                #if DEBUG
+                MatchDebugLogBoxSheet(
+                    errors: model.debugErrors,
+                    onClear: { model.clearDebugErrors(); showDebugLogBox = false },
+                    onReset: { model.resetAndReboot(); showDebugLogBox = false }
+                )
+                #endif
+            }
     }
 }
+
+#if DEBUG
+private struct MatchDebugErrorBanner: View {
+    let count: Int
+    let latest: String
+    let onOpen: () -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.yellow)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Runtime Error (\(count))")
+                    .font(.caption.bold())
+                    .foregroundStyle(.white)
+                Text(latest.split(separator: "\n").first.map(String.init) ?? latest)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.white.opacity(0.92))
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 4)
+            Button { onDismiss() } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .foregroundStyle(.white.opacity(0.8))
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(Color(red: 0.82, green: 0.12, blue: 0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .shadow(color: .black.opacity(0.45), radius: 12, y: 6)
+        .padding(.horizontal, 12)
+        .padding(.top, 6)
+        .onTapGesture { onOpen() }
+    }
+}
+
+private struct MatchDebugLogBoxSheet: View {
+    let errors: [String]
+    let onClear: () -> Void
+    let onReset: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(Array(errors.enumerated()), id: \.offset) { idx, err in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("#\(errors.count - idx)")
+                                .font(.caption.bold().monospaced())
+                                .foregroundStyle(.red)
+                            Spacer()
+                            Button("Copy") { UIPasteboard.general.string = err }
+                                .font(.caption.bold())
+                        }
+                        Text(err)
+                            .font(.caption.monospaced())
+                            .textSelection(.enabled)
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+            .navigationTitle("Match Runtime Errors")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Reset State", role: .destructive) { onReset() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Clear") { onClear() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+#endif

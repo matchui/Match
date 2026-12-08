@@ -5,24 +5,47 @@ import JavaScriptCore
 public final class MatchJSXRuntime {
     private let ctx: JSContext
     private let session: JSValue
+    public var onRuntimeError: ((String) -> Void)?
+    public private(set) var lastJsError: String?
+    public private(set) var lastDecodeError: String?
 
     public init(script: String) throws {
         guard let vm = JSVirtualMachine(), let ctx = JSContext(virtualMachine: vm) else {
             throw NSError(domain: "MatchKit", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to create JSContext"])
         }
         self.ctx = ctx
-        var jsErr: String?
-        ctx.exceptionHandler = { _, ex in jsErr = ex?.toString() }
+        var bootErr: String?
+        ctx.exceptionHandler = { _, ex in bootErr = Self.formatException(ex) }
         ctx.evaluateScript(script)
-        if let jsErr {
-            throw NSError(domain: "MatchKit", code: 2, userInfo: [NSLocalizedDescriptionKey: jsErr])
+        if let bootErr {
+            throw NSError(domain: "MatchKit", code: 2, userInfo: [NSLocalizedDescriptionKey: bootErr])
         }
         guard let bundle = ctx.objectForKeyedSubscript("__MATCH_BUNDLE__"), !bundle.isUndefined,
               let sess = bundle.invokeMethod("createSession", withArguments: []), !sess.isUndefined else {
             throw NSError(domain: "MatchKit", code: 3, userInfo: [NSLocalizedDescriptionKey: "Missing __MATCH_BUNDLE__.createSession"])
         }
         self.session = sess
+        ctx.exceptionHandler = { [weak self] _, ex in
+            let msg = Self.formatException(ex)
+            self?.lastJsError = msg
+            NSLog("[MatchJS] %@", msg)
+            self?.onRuntimeError?(msg)
+        }
         _ = session.invokeMethod("update", withArguments: ["{}"])
+    }
+
+    private static func formatException(_ ex: JSValue?) -> String {
+        guard let ex else { return "Unknown JS exception" }
+        let msg = ex.toString() ?? "JS exception"
+        let line = ex.objectForKeyedSubscript("line")?.toString()
+        let stack = ex.objectForKeyedSubscript("stack")?.toString()
+        var parts = [msg]
+        if let line, line != "undefined" { parts.append("line \(line)") }
+        if let stack, stack != "undefined", !stack.isEmpty {
+            let trimmed = stack.split(separator: "\n").prefix(4).joined(separator: "\n")
+            parts.append(trimmed)
+        }
+        return parts.joined(separator: "\n")
     }
 
     public func update(factsJson: String) {
@@ -60,12 +83,12 @@ public final class MatchJSXRuntime {
         return ok
     }
 
-    public private(set) var lastDecodeError: String?
-
     public func screen(part: String = "") -> MatchScreen? {
         guard let json = session.invokeMethod("screenJson", withArguments: [part])?.toString(),
               let data = json.data(using: .utf8) else {
-            lastDecodeError = "Empty screenJson"
+            let msg = "Empty screenJson"
+            lastDecodeError = msg
+            onRuntimeError?(msg)
             return nil
         }
         do {
@@ -73,7 +96,10 @@ public final class MatchJSXRuntime {
             lastDecodeError = nil
             return decoded
         } catch {
-            lastDecodeError = "Decode error: \(error)"
+            let msg = "Decode error: \(error)"
+            lastDecodeError = msg
+            NSLog("[MatchWire] %@", msg)
+            onRuntimeError?(msg)
             return nil
         }
     }
