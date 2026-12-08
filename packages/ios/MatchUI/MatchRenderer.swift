@@ -1,6 +1,7 @@
 import SwiftUI
 import Charts
 import PhotosUI
+import MapKit
 
 // Pure SwiftUI renderer for Match UI's orthogonal primitives (P0–P10).
 
@@ -854,7 +855,7 @@ public struct MatchNodeView: View {
 
     private var handlesOwnSurface: Bool {
         switch node.kind {
-        case .stack, .row, .button: return true
+        case .stack, .row, .button, .chart: return true
         default: return false
         }
     }
@@ -872,7 +873,12 @@ public struct MatchNodeView: View {
             case .image(let img): ImageNodeView(image: img, nodeTone: node.tone, tap: node.tap, ctx: ctx)
             case .list(let l): ListNodeView(list: l, ctx: ctx)
             case .chart(let c): ChartNodeView(chart: c, nodeTone: node.tone, ctx: ctx)
-            case .slot(let s): ctx.slot(s)
+            case .slot(let s):
+                if s.name == "__map__" {
+                    MatchMapView(slot: s)
+                } else {
+                    ctx.slot(s)
+                }
             case .unknown: EmptyView()
             }
         })
@@ -1223,6 +1229,16 @@ private struct ButtonNodeView: View {
             let item = shr.url ?? shr.text ?? ""
             ShareLink(item: item) { styledBase }
                 .disabled(button.off ?? false)
+        } else if let hm = button.holdMs, hm > 0, let tap {
+            MatchHoldButton(
+                durationMs: hm,
+                fillColor: MatchStyle.color(button.holdColor) ?? Color(red: 0.90, green: 0.36, blue: 0.25),
+                radius: CGFloat(node.radius ?? 14),
+                onComplete: { ctx.tap(tap) }
+            ) {
+                styledBase
+            }
+            .disabled(button.off ?? false)
         } else {
             Button {
                 if let tap { ctx.tap(tap) }
@@ -1230,6 +1246,116 @@ private struct ButtonNodeView: View {
                 .buttonStyle(.plain)
                 .disabled(button.off ?? false)
         }
+    }
+}
+
+private struct MatchHoldButton<Label: View>: View {
+    let durationMs: Double
+    let fillColor: Color
+    let radius: CGFloat
+    let onComplete: () -> Void
+    @ViewBuilder let label: () -> Label
+    @State private var progress: CGFloat = 0
+    @State private var holding = false
+    @State private var holdTask: Task<Void, Never>?
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: radius >= 999 ? 999 : radius, style: .continuous)
+        label()
+            .background(alignment: .leading) {
+                GeometryReader { geo in
+                    fillColor
+                        .frame(width: geo.size.width * progress)
+                }
+                .clipShape(shape)
+            }
+            .contentShape(shape)
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in
+                        guard !holding else { return }
+                        holding = true
+                        withAnimation(.linear(duration: durationMs / 1000.0)) { progress = 1 }
+                        holdTask?.cancel()
+                        holdTask = Task {
+                            try? await Task.sleep(nanoseconds: UInt64(durationMs * 1_000_000))
+                            guard !Task.isCancelled else { return }
+                            await MainActor.run {
+                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                onComplete()
+                                holding = false
+                                progress = 0
+                            }
+                        }
+                    }
+                    .onEnded { _ in
+                        holdTask?.cancel()
+                        holdTask = nil
+                        holding = false
+                        withAnimation(.easeOut(duration: 0.18)) { progress = 0 }
+                    }
+            )
+    }
+}
+
+private struct MatchMapPin: Decodable {
+    let lat: Double
+    let lng: Double
+    let label: String?
+    let icon: String?
+    let color: String?
+}
+
+private struct MatchMapView: View {
+    let slot: MatchSlot
+
+    var body: some View {
+        let p = slot.props ?? [:]
+        let lat = Double(p["lat"] ?? "") ?? 37.3346
+        let lng = Double(p["lng"] ?? "") ?? -122.009
+        let span = Double(p["span"] ?? "") ?? 0.03
+        let isDark = p["dark"] == "1"
+        let isStatic = p["static"] == "1"
+        let routeColor = MatchStyle.color(p["rc"]) ?? Color(red: 0.78, green: 0.96, blue: 0.32)
+        let pins: [MatchMapPin] = {
+            guard let raw = p["pins"]?.data(using: .utf8) else { return [] }
+            return (try? JSONDecoder().decode([MatchMapPin].self, from: raw)) ?? []
+        }()
+        let routeCoords: [CLLocationCoordinate2D] = {
+            guard let raw = p["route"]?.data(using: .utf8),
+                  let pts = try? JSONDecoder().decode([[Double]].self, from: raw) else { return [] }
+            return pts.compactMap { $0.count >= 2 ? CLLocationCoordinate2D(latitude: $0[0], longitude: $0[1]) : nil }
+        }()
+        let region = MKCoordinateRegion(
+            center: CLLocationCoordinate2D(latitude: lat, longitude: lng),
+            span: MKCoordinateSpan(latitudeDelta: span, longitudeDelta: span)
+        )
+
+        Map(initialPosition: .region(region), interactionModes: isStatic ? [] : .all) {
+            if routeCoords.count >= 2 {
+                MapPolyline(coordinates: routeCoords)
+                    .stroke(routeColor, style: StrokeStyle(lineWidth: 5, lineCap: .round, lineJoin: .round))
+            }
+            ForEach(Array(pins.enumerated()), id: \.offset) { _, pin in
+                let coord = CLLocationCoordinate2D(latitude: pin.lat, longitude: pin.lng)
+                let col = MatchStyle.color(pin.color) ?? .red
+                if let icon = pin.icon {
+                    Annotation(pin.label ?? "", coordinate: coord) {
+                        ZStack {
+                            Circle().fill(col).frame(width: 28, height: 28)
+                            Image(systemName: MatchStyle.sfSymbol(icon) ?? icon)
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(.white)
+                        }
+                        .shadow(radius: 3)
+                    }
+                } else {
+                    Marker(pin.label ?? "", coordinate: coord).tint(col)
+                }
+            }
+        }
+        .mapStyle(.standard(elevation: .flat))
+        .environment(\.colorScheme, isDark ? .dark : .light)
     }
 }
 
@@ -1686,16 +1812,21 @@ private struct ChartNodeView: View {
             }
             .frame(height: h)
         } else if kind == "ring" {
-            // P0: Progress ring with optional centered children
+            // P0 + open-arc gauge (`sweep`) with optional centered children
             let v = min(max(chart.value ?? 0, 0), 1)
             let sz = CGFloat(chart.size ?? 72)
             let sw = CGFloat(chart.strokeWidth ?? 7)
+            let sweep = min(max(chart.sweep ?? 1.0, 0.1), 1.0)
+            let startDeg = sweep < 0.99 ? (90.0 + (1.0 - sweep) * 180.0) : -90.0
             ZStack {
-                Circle().stroke(track, lineWidth: sw)
                 Circle()
-                    .trim(from: 0, to: v)
+                    .trim(from: 0, to: sweep)
+                    .stroke(track, style: StrokeStyle(lineWidth: sw, lineCap: .round))
+                    .rotationEffect(.degrees(startDeg))
+                Circle()
+                    .trim(from: 0, to: v * sweep)
                     .stroke(accent, style: StrokeStyle(lineWidth: sw, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
+                    .rotationEffect(.degrees(startDeg))
                 if let kids = chart.children, !kids.isEmpty {
                     VStack(spacing: 2) { MatchChildren(kids, ctx: ctx) }
                 }

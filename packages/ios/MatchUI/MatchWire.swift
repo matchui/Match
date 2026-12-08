@@ -127,12 +127,14 @@ public struct MatchButton: Codable, Equatable, Sendable {
     public let compact: Bool?
     public let href: String?
     public let share: MatchShareSpec?
+    public let holdMs: Double?
+    public let holdColor: String?
     public let children: [MatchNode]?
 
     public var tap: MatchTap? { action.map { MatchTap(action: $0, arg: arg ?? "") } }
 
     enum CodingKeys: String, CodingKey {
-        case action = "a", arg = "x", label, icon = "i", trailingIcon = "ti", style = "s", lit, off, busy, fill, surface = "sf", tone, bg, color, border = "bd", radius = "r", w, h, pad, padX = "px", padY = "py", items, compact, href, share = "shr", children = "c"
+        case action = "a", arg = "x", label, icon = "i", trailingIcon = "ti", style = "s", lit, off, busy, fill, surface = "sf", tone, bg, color, border = "bd", radius = "r", w, h, pad, padX = "px", padY = "py", items, compact, href, share = "shr", holdMs = "hm", holdColor = "hc", children = "c"
     }
 }
 
@@ -258,6 +260,7 @@ public struct MatchChart: Codable, Equatable, Sendable {
     public let h: Double?
     public let size: Double?
     public let strokeWidth: Double?
+    public let sweep: Double?
     public let color: String?
     public let bg: String?
     public let grid: Int?
@@ -269,7 +272,7 @@ public struct MatchChart: Codable, Equatable, Sendable {
     public let children: [MatchNode]?
 
     enum CodingKeys: String, CodingKey {
-        case kind, value = "v", points = "pts", series = "ser", xLabels = "xl", yLabels = "yl", h, size = "sz", strokeWidth = "bw", color, bg, grid, dot, domain = "dom", axis = "ax", area, selectAction = "sa", children = "c"
+        case kind, value = "v", points = "pts", series = "ser", xLabels = "xl", yLabels = "yl", h, size = "sz", strokeWidth = "bw", sweep = "swp", color, bg, grid, dot, domain = "dom", axis = "ax", area, selectAction = "sa", children = "c"
     }
 }
 

@@ -1195,6 +1195,8 @@ function renderIntrinsic(
       if (props.menuStyle) base.ms = props.menuStyle;
       if (props.href) base.href = props.href;
       if (props.share) base.shr = props.share;
+      if (props.holdMs !== undefined) base.hm = props.holdMs;
+      if (props.holdColor) base.hc = props.holdColor;
       if (props.items) {
         const items: MatchNodeWire[] = [];
         flattenChildren(props.items, ctx, items);
@@ -1588,10 +1590,28 @@ function renderIntrinsic(
       base.v = props.value ?? 0;
       if (props.size !== undefined) base.sz = props.size;
       if (props.strokeWidth !== undefined) base.bw = props.strokeWidth;
+      if (props.sweep !== undefined) base.swp = props.sweep;
+      if (props.color) base.color = props.color;
       if (props.track) base.bg = props.track;
       const c: MatchNodeWire[] = [];
       if (props.children !== undefined) flattenChildren(props.children, ctx, c);
       base.c = c;
+      return base;
+    }
+    case 'map': {
+      base.t = 'slot';
+      base.slot = '__map__';
+      const p: Record<string, string> = {
+        lat: String(props.lat ?? 37.3346),
+        lng: String(props.lng ?? -122.009),
+        span: String(props.span ?? 0.03),
+      };
+      if (props.dark) p.dark = '1';
+      if (props.interactive === false) p.static = '1';
+      if (props.routeColor) p.rc = props.routeColor;
+      if (Array.isArray(props.pins) && props.pins.length) p.pins = JSON.stringify(props.pins);
+      if (Array.isArray(props.route) && props.route.length) p.route = JSON.stringify(props.route);
+      base.p = p;
       return base;
     }
 

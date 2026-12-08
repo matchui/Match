@@ -596,6 +596,8 @@ export const Button = 'button' as unknown as Primitive<VisualProps & {
   items?: Child;
   href?: string;
   share?: { text?: string; url?: string };
+  holdMs?: number;
+  holdColor?: string;
   weight?: number;
   flex?: number;
   maxW?: number;
@@ -759,10 +761,11 @@ export const Slot = 'slot' as unknown as Primitive<{
   weight?: number;
 }>;
 
-export const Bar = 'bar' as unknown as Primitive<{
+export const Bar = 'bar' as unknown as Primitive<VisualProps & {
   id?: string;
   value: number;
   h?: number;
+  color?: string;
   tone?: Tone;
   weight?: number;
 }>;
@@ -777,14 +780,36 @@ export const Stars = 'stars' as unknown as Primitive<{
   onRate?: (stars: string) => void;
 }>;
 
-export const Ring = 'ring' as unknown as Primitive<{
+export const Ring = 'ring' as unknown as Primitive<VisualProps & {
   id?: string;
   value: number;
   size?: number;
   strokeWidth?: number;
+  sweep?: number;
+  color?: string;
   track?: string;
   tone?: Tone;
   children?: Child;
+}>;
+
+export interface MapPinSpec {
+  lat: number;
+  lng: number;
+  label?: string;
+  icon?: string;
+  color?: string;
+}
+
+export const Map = 'map' as unknown as Primitive<VisualProps & {
+  id?: string;
+  lat: number;
+  lng: number;
+  span?: number;
+  dark?: boolean;
+  pins?: MapPinSpec[];
+  route?: Array<[number, number]>;
+  routeColor?: string;
+  interactive?: boolean;
 }>;
 
 export const Slider = 'slider' as unknown as Primitive<{

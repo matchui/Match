@@ -269,16 +269,19 @@ function renderChartSvg(n) {
     const sz = n.sz || 88
     const bw = n.bw || 8
     const pct = Math.max(0, Math.min(1, n.v ?? 0))
+    const sweep = Math.max(0.1, Math.min(1, n.swp ?? 1))
     const r = (sz - bw) / 2
     const circ = 2 * Math.PI * r
+    const rot = sweep < 0.99 ? (90 + (1 - sweep) * 180) : -90
     const wrap = addTone(el('div', 'm-ring'), n.tone)
     wrap.style.cssText = `position:relative;width:${sz}px;height:${sz}px;display:grid;place-items:center;flex:0 0 auto`
     const accent = n.color || 'var(--m-accent, var(--m-green))'
     const track = n.bg || 'var(--m-line)'
-    wrap.innerHTML = `<svg width="${sz}" height="${sz}" viewBox="0 0 ${sz} ${sz}" style="position:absolute;inset:0;transform:rotate(-90deg)">
-      <circle cx="${sz / 2}" cy="${sz / 2}" r="${r}" fill="none" stroke="${track}" stroke-width="${bw}"/>
+    wrap.innerHTML = `<svg width="${sz}" height="${sz}" viewBox="0 0 ${sz} ${sz}" style="position:absolute;inset:0;transform:rotate(${rot}deg)">
+      <circle cx="${sz / 2}" cy="${sz / 2}" r="${r}" fill="none" stroke="${track}" stroke-width="${bw}" stroke-linecap="round"
+        stroke-dasharray="${circ * sweep} ${circ}"/>
       <circle cx="${sz / 2}" cy="${sz / 2}" r="${r}" fill="none" stroke="${accent}" stroke-width="${bw}" stroke-linecap="round"
-        stroke-dasharray="${circ}" stroke-dashoffset="${circ * (1 - pct)}"/>
+        stroke-dasharray="${circ * sweep * pct} ${circ}"/>
     </svg>`
     return wrap
   }
@@ -694,7 +697,7 @@ export function renderMatchScreen(
         out.style.backdropFilter = `blur(${n.bb}px) saturate(160%)`
         out.style.webkitBackdropFilter = `blur(${n.bb}px) saturate(160%)`
       }
-      if (!['stack', 'row', 'button'].includes(n.t)) {
+      if (!['stack', 'row', 'button', 'chart'].includes(n.t)) {
         if (n.sf || n.bg || n.bd || n.r !== undefined || n.pad !== undefined || n.px !== undefined || n.py !== undefined || n.sh || n.bl) {
           applyContainerStyle(out, n)
         } else {
@@ -1247,6 +1250,43 @@ export function renderMatchScreen(
       }
 
       case 'slot': {
+        if (n.slot === '__map__') {
+          const p = n.p || {}
+          const dark = p.dark === '1'
+          const rc = p.rc || '#C7F552'
+          const wrap = el('div', 'm-map')
+          wrap.style.cssText = `position:relative;width:100%;height:100%;min-height:140px;overflow:hidden;background:${dark ? '#17212B' : '#E7EEDB'};border-radius:inherit`
+          let pins = []
+          let route = []
+          try { if (p.pins) pins = JSON.parse(p.pins) } catch {}
+          try { if (p.route) route = JSON.parse(p.route) } catch {}
+          const roadCol = dark ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.88)'
+          const waterCol = dark ? '#112A3E' : '#BDE1F5'
+          const parkCol = dark ? '#183024' : '#D2E9C6'
+          let routeSvg = ''
+          if (route.length >= 2) {
+            const lats = route.map((pt) => pt[0]), lngs = route.map((pt) => pt[1])
+            const minLat = Math.min(...lats), maxLat = Math.max(...lats)
+            const minLng = Math.min(...lngs), maxLng = Math.max(...lngs)
+            const dLat = Math.max(maxLat - minLat, 0.004), dLng = Math.max(maxLng - minLng, 0.004)
+            const pts = route.map(([la, ln]) => `${(24 + ((ln - minLng) / dLng) * 252).toFixed(1)},${(146 - ((la - minLat) / dLat) * 112).toFixed(1)}`).join(' ')
+            routeSvg = `<polyline points="${pts}" fill="none" stroke="${rc}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>`
+          }
+          let pinSvg = ''
+          pins.forEach((pin, i) => {
+            const px = 70 + i * 75
+            const py = 72 + (i % 2 ? -18 : 14)
+            pinSvg += `<circle cx="${px}" cy="${py}" r="10" fill="${pin.color || '#FF3B30'}" stroke="#fff" stroke-width="2"/>`
+          })
+          wrap.innerHTML = `<svg viewBox="0 0 300 180" preserveAspectRatio="xMidYMid slice" style="width:100%;height:100%;display:block">
+            <rect width="300" height="180" fill="${dark ? '#17212B' : '#EAEFE2'}"/>
+            <rect x="0" y="18" width="90" height="65" rx="14" fill="${parkCol}"/>
+            <rect x="210" y="96" width="90" height="84" rx="14" fill="${waterCol}"/>
+            <path d="M0 55 H300 M0 120 H300 M85 0 V180 M195 0 V180 M40 0 L240 180" stroke="${roadCol}" stroke-width="4" fill="none"/>
+            ${routeSvg}${pinSvg}
+          </svg>`
+          return wrap
+        }
         const e = renderSlot(n, ctx)
         if (Array.isArray(n.box) && n.box.length >= 2) {
           if (n.box[0] > 0) e.style.width = n.box[0] + 'px'
