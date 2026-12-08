@@ -808,7 +808,7 @@ function renderIntrinsic(
         idPrefix ? `${idPrefix}dg` : undefined,
       )!;
     }
-    base.on = on;
+    base.ev = on;
   }
   if (props.contextMenu) {
     const cm: MatchNodeWire[] = [];

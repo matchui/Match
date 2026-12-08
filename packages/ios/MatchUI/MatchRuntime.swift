@@ -60,10 +60,22 @@ public final class MatchJSXRuntime {
         return ok
     }
 
+    public private(set) var lastDecodeError: String?
+
     public func screen(part: String = "") -> MatchScreen? {
         guard let json = session.invokeMethod("screenJson", withArguments: [part])?.toString(),
-              let data = json.data(using: .utf8) else { return nil }
-        return try? JSONDecoder().decode(MatchScreen.self, from: data)
+              let data = json.data(using: .utf8) else {
+            lastDecodeError = "Empty screenJson"
+            return nil
+        }
+        do {
+            let decoded = try JSONDecoder().decode(MatchScreen.self, from: data)
+            lastDecodeError = nil
+            return decoded
+        } catch {
+            lastDecodeError = "Decode error: \(error)"
+            return nil
+        }
     }
 
     public func drainCommandsJson() -> String {

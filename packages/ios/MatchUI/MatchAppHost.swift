@@ -54,6 +54,11 @@ public final class MatchAppModel: ObservableObject {
     private func publishScreen() {
         guard let runtime else { return }
         let next = runtime.screen()
+        if let err = runtime.lastDecodeError {
+            self.errorMessage = err
+            return
+        }
+        self.errorMessage = nil
         // W5: Opt-in screen animation so timers/scroll ticks don't jank unrelated layout.
         if next?.anim == true {
             withAnimation(.snappy(duration: 0.22)) {

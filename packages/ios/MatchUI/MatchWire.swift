@@ -509,7 +509,7 @@ public struct MatchNode: Codable, Equatable, Sendable {
         case surface = "sf", bg, radius = "r", border = "bd", borderWidth = "bw", dashed = "dash", shadow = "sh", blur = "bl", hidden = "hid", disabled = "off"
         case a11yLabel = "al", a11yHint = "ah", a11yHeading = "ahd", a11yHidden = "ahl"
         case transition = "tr", anim = "an", matchId = "mg"
-        case on, contextMenu = "cm", swipeActions = "sw"
+        case on = "ev", contextMenu = "cm", swipeActions = "sw"
         case priority = "pri", fixedSize = "fix", ignoresSafeArea = "ed", place = "pl"
         case scrollEffect = "se", popover = "pop", redacted = "red", sensory = "sen", badge = "bdg", tint = "tnt"
     }
@@ -560,7 +560,7 @@ public struct MatchNode: Codable, Equatable, Sendable {
         transition = try c.decodeIfPresent(String.self, forKey: .transition)
         anim = try c.decodeIfPresent(String.self, forKey: .anim)
         matchId = try c.decodeIfPresent(String.self, forKey: .matchId)
-        on = try c.decodeIfPresent(MatchEvents.self, forKey: .on)
+        on = try? c.decodeIfPresent(MatchEvents.self, forKey: .on)
         contextMenu = try c.decodeIfPresent([MatchButton].self, forKey: .contextMenu)
         swipeActions = try c.decodeIfPresent(MatchSwipeActions.self, forKey: .swipeActions)
         priority = try c.decodeIfPresent(Double.self, forKey: .priority)

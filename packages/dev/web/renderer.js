@@ -722,10 +722,10 @@ export function renderMatchScreen(
         out.style.opacity = '0.45'
         out.style.userSelect = 'none'
       }
-      if (n.on) {
-        if (n.on.dt) out.addEventListener('dblclick', (ev) => { ev.stopPropagation(); ctx.onTap(n.on.dt, '') })
-        if (n.on.lp) out.addEventListener('contextmenu', (ev) => { ev.preventDefault(); ev.stopPropagation(); ctx.onTap(n.on.lp, '') })
-        if (n.on.ap) measures.push(() => ctx.onTap(n.on.ap, ''))
+      if (n.ev) {
+        if (n.ev.dt) out.addEventListener('dblclick', (ev) => { ev.stopPropagation(); ctx.onTap(n.ev.dt, '') })
+        if (n.ev.lp) out.addEventListener('contextmenu', (ev) => { ev.preventDefault(); ev.stopPropagation(); ctx.onTap(n.ev.lp, '') })
+        if (n.ev.ap) measures.push(() => ctx.onTap(n.ev.ap, ''))
       }
       if (Array.isArray(n.cm) && n.cm.length) {
         out.addEventListener('contextmenu', (ev) => {
