@@ -28,6 +28,7 @@ Match/
     ├── ADOPTION.md            # How apps structure their codebase and adopt Match
     ├── ARCHITECTURE.md        # Wire contract, benchmarks, native slots
     ├── JSX.md                 # Authoring screens, OTA pipeline, packed i18n strings
+    ├── DEV_SERVER.md          # Live reload on devices, feedback inbox, OTA + patch tier
     └── LOOM.md                # Hooks, typed catalog keys, closure taps, decoders
 ```
 
@@ -41,6 +42,7 @@ node match/bin/match.mjs jsx             # compile JSX screens -> bundles + mani
 node match/bin/match.mjs codegen         # emit Swift/Kotlin schema types
 node match/bin/match.mjs dev fast --all  # headless render + layout/i18n/icon audit
 node match/bin/match.mjs dev web         # live preview studio
+node scripts/match-live-reload.mjs       # live reload on real devices + feedback inbox (docs/DEV_SERVER.md)
 ```
 
 ## Testing Match Standalone

@@ -1,0 +1,113 @@
+# Dev server: live reload, feedback, OTA and patches
+
+Match ships four pieces that let a real app change its screens without
+being rebuilt:
+
+| Piece | Where | What it does |
+|---|---|---|
+| **Dev server** | `packages/dev/dev-server.mjs` | Watches your screen sources, rebuilds and validates the bundles, and pushes each change to DEBUG builds. It is also a feedback inbox. |
+| **MatchDevLiveReload** | iOS `packages/ios/MatchUI/MatchPatchStore.swift`, Android `packages/android/.../match/MatchPatchStore.kt` | The DEBUG-only client. It runs the dev server's bundles in place of the installed ones. |
+| **MatchBundleStore** | iOS `packages/ios/MatchUI/MatchBundleStore.swift`, Android `.../match/MatchBundleStore.kt` | OTA: compiled-in bundles for a cold start, refreshed from your server's manifest. Each refresh is checked by its SHA-256 and a validator before it is used. |
+| **MatchPatchStore** | same files as MatchDevLiveReload | A hotfix tier on top of OTA. It applies patches delivered by the feedback SDK, is validated the same way, expires after 14 days, and is dropped once OTA ships the same bytes. |
+| **AppDevFeedback** | iOS `packages/ios/AppDevFeedback/`, Android `.../app/appdev/feedback/` | Shake-to-feedback. A screenshot you can mark up, text or a voice note, replies, and patch delivery. |
+
+The app resolves a screen's source in this order: live reload (DEBUG only), then a patch, then OTA, then the compiled-in bundle.
+
+## 1. Start the dev server
+
+Each app keeps a small script that tells the server its paths:
+
+```js
+// scripts/match-live-reload.mjs
+import { startDevServer } from '../match/packages/dev/dev-server.mjs';
+startDevServer({
+  root,                                       // app repo
+  bundlesDir: 'Shared/match-bundles',
+  buildCmd: ['node', 'match/packages/jsx/build.mjs'],
+  watch: ['match-screens/screens', 'match-screens/shared', 'match/packages/jsx/runtime'],
+  validate: () => validateMatchBundles(root), // any finding = the change is not pushed
+  port: 4590, canvasPort: 4580,
+  scheme: 'myapp',                            // prints the deep links
+  title: 'MyApp',
+});
+```
+
+`node scripts/match-live-reload.mjs` prints the LAN URL, the feedback board URL, and the
+`myapp://dev-live-reload?url=…` / `?off=1` deep links. Endpoints:
+
+- `/events` (SSE, used by iOS)
+- `/manifest` (polled by Android)
+- `/bundle/:id`
+
+Run it in the background for the whole session (an agent: `run_in_background`); it
+rebuilds within about a second of each save.
+
+## 2. Live reload on a device
+
+The phone and the Mac must be on the same network. Debug builds only.
+
+- **iOS**:
+  - At launch:
+    ```swift
+    MatchDevLiveReload.shared.allowed = true
+    MatchDevLiveReload.shared.scheme = "myapp"
+    MatchDevLiveReload.shared.startIfEnabled()
+    ```
+  - Route `onOpenURL` to `handleDeepLink(_:)`, then open the printed deep link on the phone.
+  - Set `onServerChange` to follow the dev server with feedback too (section 3).
+  - Set `AppDevFeedback.reportTransform = { MatchDevLiveReload.shared.attachContext(to: $0) }` so each report names the screen, the part and the facts on screen.
+- **Android**:
+  - At launch:
+    ```kotlin
+    match.MatchDevLiveReload.allowed = BuildConfig.DEBUG
+    match.MatchDevLiveReload.startIfEnabled(activity)
+    ```
+  - Turn it on with `configure(context, enabled = true, url = "http://<mac-ip>:4590")` from a debug menu.
+  - On an emulator, run `adb reverse tcp:4590 tcp:4590` and use `http://127.0.0.1:4590`.
+
+Each save then shows on the phone within about a second, with no rebuild or reinstall.
+A bundle that fails `validate` is never pushed. The server log says why, and the phone keeps the last good bundle.
+
+## 3. Monitor feedback while you iterate
+
+A device whose feedback server is the dev server sends its shake reports to your Mac:
+
+- iOS: `AppDevFeedback.server = devServerURL`, done for you by `onServerChange`.
+- Android: `AppDevFeedback.start(app, key, server = devServerURL)`.
+
+Each report lands in `.match-dev/feedback/<id>/`:
+
+- `report.json`
+- `annotation.md`: a hand-off written for an agent, with the screen, the part, the facts, the text and paths
+- `screenshot.jpg`
+- `voice.m4a`
+
+To watch for reports:
+
+- **In the terminal**: every report prints a block starting with
+  `[feedback] NEW <id> (<screen>:<part>): <text>`, followed by its Markdown, screenshot and voice paths. An
+  agent running the server in the background watches its output for `[feedback] NEW`. For example, wait on it with
+  a Monitor or an until-loop over `grep -c "\[feedback\] NEW"` of the output file. Then it reads
+  `annotation.md` and the screenshot, edits the screen, and the fix live-reloads onto the phone that sent the report.
+- **In a browser**: `http://<mac-ip>:4590/feedback` is the board. It updates live and shows each shot,
+  voice note and Markdown, with a link to the screen in Match Canvas.
+- **From a script**:
+  - `GET /feedback/api/list` lists every report, newest first, as JSON.
+  - `POST /feedback/api/<id>/resolve` toggles a report resolved once it is fixed.
+
+The loop: shake, describe or mark up, let the agent edit the screen, the phone reloads, check it, resolve.
+
+## 4. OTA and patches in release builds
+
+- `MatchBundleStore.shared.configure(baseURL:validator:onBundleUpdated:)` (Android: `MatchBundleStore(cacheDir, …)`)
+  refreshes bundles from `<baseURL>/<manifestPath>` (default `api/match-bundles/manifest`, served by `@matchui/server`).
+  - A bundle whose SHA-256 or validator check fails is never used.
+  - A bundle that throws at runtime is quarantined, and the screen falls back to the compiled-in copy.
+- Set `MatchPatchStore.validator` (usually the same smoke-boot as OTA).
+  - Wire `AppDevFeedback.onPatch` to `MatchPatchStore.apply` and `onPatchRevert` to `clear`.
+  - Pass `onBundleUpdated` to `MatchPatchStore.clearIfSuperseded` so a patch goes away once OTA ships it.
+
+## Vendoring
+
+Apps that copy these files instead of linking the package must keep the copies byte-identical to Match.
+Add a lint that compares them (`cmp`), so a fix lands in Match first and is copied back, never edited only in the app.

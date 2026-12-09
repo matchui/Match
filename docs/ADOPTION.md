@@ -155,3 +155,13 @@ node match/bin/match.mjs dev fast --all --matrix
 node match/bin/match.mjs dump --all --check
 node match/bin/match.mjs dump --all --write
 ```
+
+---
+
+## 7. Live Reload, Feedback and OTA on Real Devices
+
+Run the dev server (`startDevServer` from `packages/dev/dev-server.mjs`, wrapped by a small app script) in the
+background while you work. DEBUG builds reload each saved screen within a second, and shake-to-feedback reports
+land in `.match-dev/feedback/` and print `[feedback] NEW …` in its output, which is the signal to watch. Release
+builds get the same screens over the air through `MatchBundleStore`, with `MatchPatchStore` as a hotfix tier.
+Setup, the endpoints and the feedback loop: [DEV_SERVER.md](DEV_SERVER.md).

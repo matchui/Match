@@ -1,0 +1,255 @@
+package match
+
+import android.content.Context
+import android.os.Build
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * The patch tier for Match JSX hotfixes (delivered, for example, in an AppDevFeedback reply).
+ *
+ * Sits in front of [MatchBundleStore]'s OTA cache and compiled-in assets,
+ * keeping patches completely out of `match-bundles/` so OTA SHA bookkeeping
+ * stays intact. A patch is all-or-nothing, one at a time, and expires on app
+ * update, OTA supersede (matching SHA-256), runtime fault, or after 14 days.
+ *
+ * The app sets [validator] (smoke-boot a bundle in its runtime) once at launch.
+ */
+object MatchPatchStore {
+    /** Checks a bundle before it is used: `(code, expectedScreenId) -> ok`. Unset, nothing validates. */
+    @Volatile var validator: (code: String, expectedId: String) -> Boolean = { _, _ -> false }
+    @Volatile var supportedSchemaVersion: Int = 1
+
+    private const val PREFS = "match.patch"
+    private const val KEY_ID = "id"
+    private const val KEY_SCREENS = "screens"
+    private const val KEY_BUILD = "build"
+    private const val KEY_AT = "at"
+    private const val MAX_AGE_MS = 14L * 86_400_000L
+    private fun shaKey(id: String) = "sha.$id"
+
+    val changed = MutableStateFlow(0)
+
+    private fun dir(context: Context) = File(context.applicationContext.filesDir, "match-patch")
+    private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    private fun safeId(id: String): String? {
+        val safe = id.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
+        return safe.takeIf { it.isNotEmpty() }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun appBuildCode(context: Context): Long {
+        val info = context.applicationContext.packageManager.getPackageInfo(context.applicationContext.packageName, 0)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode else info.versionCode.toLong()
+    }
+
+    private fun isLive(context: Context): Boolean {
+        val p = prefs(context)
+        if (p.getString(KEY_ID, null) == null) return false
+        val build = appBuildCode(context)
+        val fresh = System.currentTimeMillis() - p.getLong(KEY_AT, 0L) < MAX_AGE_MS
+        if (p.getLong(KEY_BUILD, -1L) != build || !fresh) {
+            clear(context)
+            return false
+        }
+        return true
+    }
+
+    fun source(context: Context, id: String): String? {
+        MatchDevLiveReload.source(id)?.let { return it }
+        if (!isLive(context)) return null
+        val screens = prefs(context).getStringSet(KEY_SCREENS, emptySet()) ?: emptySet()
+        if (id !in screens) return null
+        val safe = safeId(id) ?: return null
+        return runCatching {
+            File(dir(context), "$safe.js").takeIf { it.exists() }?.readText()?.takeIf { it.isNotEmpty() }
+        }.getOrNull()
+    }
+
+    /** Installs a patch: [manifest] is a match-bundles manifest (JSON), [bundles] the screens' code by id. */
+    fun apply(context: Context, patchId: String, manifest: String, bundles: Map<String, ByteArray>): Boolean {
+        if (bundles.isEmpty()) return false
+        val manifestBundles = runCatching { JSONObject(manifest).getJSONArray("bundles") }.getOrNull() ?: return false
+        val shas = HashMap<String, String>()
+        for (i in 0 until manifestBundles.length()) {
+            val item = manifestBundles.optJSONObject(i) ?: return false
+            if (item.optInt("minSchema", 1) > supportedSchemaVersion) return false
+            val id = item.optString("id", "")
+            val sha = item.optString("sha256", "")
+            if (id.isNotEmpty() && sha.isNotEmpty()) shas[id] = sha
+        }
+
+        val codes = LinkedHashMap<String, String>()
+        for ((id, bytes) in bundles) {
+            if (safeId(id) != id) return false
+            val code = bytes.toString(Charsets.UTF_8)
+            if (!validator(code, id)) return false
+            codes[id] = code
+        }
+
+        val app = context.applicationContext
+        val tmp = File(app.filesDir, "match-patch.tmp")
+        val target = dir(app)
+        val written = runCatching {
+            tmp.deleteRecursively()
+            tmp.mkdirs()
+            codes.forEach { (id, code) -> File(tmp, "$id.js").writeText(code, Charsets.UTF_8) }
+            target.deleteRecursively()
+            if (!tmp.renameTo(target)) {
+                tmp.copyRecursively(target, overwrite = true)
+                tmp.deleteRecursively()
+            }
+            true
+        }.getOrDefault(false)
+        if (!written) {
+            tmp.deleteRecursively()
+            return false
+        }
+
+        val editor = prefs(app).edit().clear()
+            .putString(KEY_ID, patchId)
+            .putStringSet(KEY_SCREENS, codes.keys.toSet())
+            .putLong(KEY_BUILD, appBuildCode(app))
+            .putLong(KEY_AT, System.currentTimeMillis())
+        for (id in codes.keys) {
+            shas[id]?.let { editor.putString(shaKey(id), it) }
+        }
+        editor.apply()
+        changed.value++
+        return true
+    }
+
+    /** Drops the active patch once the normal OTA channel ships the same bundle. */
+    fun clearIfSuperseded(context: Context, screenId: String, sha256: String) {
+        if (!isLive(context)) return
+        if (prefs(context).getString(shaKey(screenId), null) == sha256) {
+            clear(context)
+        }
+    }
+
+    /** Safe to call more than once (e.g. if the patch already auto-expired before revert). */
+    fun clear(context: Context) {
+        val p = prefs(context)
+        val hadPatch = p.getString(KEY_ID, null) != null
+        dir(context).deleteRecursively()
+        p.edit().clear().apply()
+        if (hadPatch) {
+            changed.value++
+        }
+    }
+}
+
+/**
+ * The dev live-reload client for `packages/dev/dev-server.mjs` (polls /manifest).
+ * Inert until the app sets [allowed] = true, which it does in debug builds only.
+ */
+object MatchDevLiveReload {
+    /** Set to true in debug builds only. */
+    @Volatile var allowed = false
+
+    private const val PREFS = "match.dev.liveReload"
+    private const val KEY_ENABLED = "enabled"
+    private const val KEY_URL = "url"
+    private const val DEFAULT_URL = "http://127.0.0.1:4590"
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val bundles = ConcurrentHashMap<String, String>()
+    private val shas = ConcurrentHashMap<String, String>()
+    private var job: Job? = null
+
+    val connected = MutableStateFlow(false)
+    val rev = MutableStateFlow(0)
+
+    fun isEnabled(context: Context): Boolean =
+        allowed && prefs(context).getBoolean(KEY_ENABLED, false)
+
+    fun serverUrl(context: Context): String =
+        prefs(context).getString(KEY_URL, DEFAULT_URL) ?: DEFAULT_URL
+
+    fun source(id: String): String? = if (allowed) bundles[id] else null
+
+    fun configure(context: Context, enabled: Boolean, url: String = serverUrl(context)) {
+        if (!allowed) return
+        val clean = url.trim().trimEnd('/')
+        prefs(context).edit().putBoolean(KEY_ENABLED, enabled).putString(KEY_URL, clean).apply()
+        if (enabled) start(context) else stop()
+    }
+
+    fun startIfEnabled(context: Context) {
+        if (isEnabled(context)) start(context)
+    }
+
+    fun stop() {
+        job?.cancel(); job = null
+        connected.value = false
+        val had = bundles.isNotEmpty()
+        bundles.clear(); shas.clear()
+        if (had) MatchPatchStore.changed.value++
+    }
+
+    private fun start(context: Context) {
+        if (!allowed) return
+        job?.cancel()
+        val base = serverUrl(context).trim().trimEnd('/')
+        job = scope.launch {
+            while (isActive) {
+                pollOnce(base)
+                delay(1200L)
+            }
+        }
+    }
+
+    private fun pollOnce(base: String) {
+        val manifestText = httpGet("$base/manifest")
+        if (manifestText == null) {
+            connected.value = false
+            return
+        }
+        connected.value = true
+        val root = runCatching { JSONObject(manifestText) }.getOrNull() ?: return
+        rev.value = root.optInt("rev", rev.value)
+        val screens = root.optJSONObject("screens") ?: return
+        var anyUpdated = false
+        val keys = screens.keys()
+        while (keys.hasNext()) {
+            val id = keys.next()
+            val sha = screens.optString(id, "")
+            if (shas[id] == sha && bundles.containsKey(id)) continue
+            val code = httpGet("$base/bundle/$id") ?: continue
+            if (MatchPatchStore.validator(code, id)) {
+                bundles[id] = code
+                shas[id] = sha
+                anyUpdated = true
+            }
+        }
+        if (anyUpdated) MatchPatchStore.changed.value++
+    }
+
+    private fun httpGet(urlStr: String): String? = runCatching {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 2000
+            readTimeout = 4000
+        }
+        try {
+            if (conn.responseCode != 200) return null
+            conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
+        } finally {
+            conn.disconnect()
+        }
+    }.getOrNull()
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+}
