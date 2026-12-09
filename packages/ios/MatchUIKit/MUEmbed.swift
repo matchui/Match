@@ -220,7 +220,7 @@ public extension UIView {
     }
 
     public override var intrinsicContentSize: CGSize {
-        CGSize(width: UIView.noIntrinsicMetric, height: bounds.width > 0 ? height(forWidth: bounds.width) : UIView.noIntrinsicMetric)
+        CGSize(width: UIView.noIntrinsicMetric, height: bounds.width > 0 ? fittingHeight(forWidth: bounds.width) : UIView.noIntrinsicMetric)
     }
 
     public override func layoutSubviews() {
