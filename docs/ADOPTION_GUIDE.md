@@ -10,6 +10,7 @@ Match is **not** a mini-browser or a replacement for OS navigation chrome. Its s
 |---|---|---|
 | **Native Shell (SwiftUI / Jetpack Compose)** | `TabView` / `NavigationBar`, `NavigationStack`, system toolbars, Liquid Glass chrome, OS sheets/alerts presentation, maps, camera/AR, sensors, haptics, auth/keychain. | **Never fake a bottom tab bar or navigation bar in JSX.** On iOS 26, native `TabView` automatically provides the real floating Liquid Glass capsule, lens refraction, rubber-banding, and system haptics. |
 | **Match JSX (12 Orthogonal Primitives)** | Screen body content inside each tab/route, cards, forms, lists, charts (`bar`/`ring`/`line`/`area`), toggles, interactive state, confirmation `Sheet`/`Dialog` payloads, OTA copy & layout updates. | Keep screens decoupled from OS chrome; emit declarative commands (`open_detail`, `send_transfer`) for navigation or I/O. |
+| **Confirmation of a destructive choice** | A system alert: declare `<Dialog>` in the screen's `dialog` prop and the host presents `UIAlertController` / `.alert` with the cancel and destructive roles. | Never an inline confirm card that appears in the layout, and never a second custom popup. |
 | **Native Slots (`<Slot />`)** | Specialized embedded widgets inside a Match screen (mini-map, camera preview, live waveform) where Match still owns the surrounding layout. On iOS write them in UIKit (section 4). | Do not push 60–120 Hz gesture/render loops over JSON. |
 
 ---
