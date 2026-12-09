@@ -131,6 +131,8 @@ Once a DEBUG build is on the phone, screen changes need no more builds:
 
 Match is the source of truth. An app that vendors Match files (iOS `Packages/MatchUIKit`, the feedback SDK, Android `match/*.kt`) keeps them byte-identical, and its lint compares them. Fix a renderer, the dev server or an SDK in `match/` first, copy it back, then commit and push Match (`git push origin HEAD:main` inside `match/`) before committing the app's pointer.
 
+**After the app's Match pointer moves, rebuild the generated types before linting.** They are built, not committed, so a pulled submodule leaves `MatchSchema.swift` stale and `repo-rules` reports hundreds of `match-bundle-wire-schema` "is not a MatchIcon" errors that are not real. Run `node match/packages/codegen/build.mjs`, then lint again. Cloud builds generate fresh and are not affected.
+
 **Check an engine fix on the Mac native lane before any device build.** It costs seconds; a device build and install costs minutes and a person's time.
 - Run `shot <screen> --ios` (or `verify`) on the screen you fixed, and on the heaviest screens that use what you touched, such as slot-heavy detail pages for a slot change.
 - Read the newest PNG in `.match-dev/out/ios/`: each run writes a new file name, so an old file looks like a failed fix.
