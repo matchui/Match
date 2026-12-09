@@ -1,0 +1,63 @@
+# Native UX with Match
+
+How an app stays native while its screens are Match JSX. `packages/dev/native-ux.mjs` checks the
+rules marked **(lint)**; run it from the app's own lint gate with the app's host names.
+
+## Who owns what
+
+| Thing | Owner | How |
+|---|---|---|
+| Tab bar, navigation bar, toolbars, search field, pull to refresh | The OS, through the shell | `<Screen title toolbar tabs search onRefresh>`; never a JSX row that looks like one **(lint: fake-chrome)** |
+| Confirming a destructive or irreversible choice | System alert | `<Screen dialog={<Dialog …>}>`; the host presents a native alert **(lint: inline-confirm)** |
+| A short choice or prompt that interrupts | The app's one popup shell | JSX content (`PopupHeader`, rows, capsule buttons) inside it **(lint: custom-popup-shell)** |
+| A longer task or a list to browse | System sheet with detents | `<Sheet>` in JSX, or the shell's own sheet |
+| Screen content: cards, forms, lists, stats, charts | Match JSX | One screen per folder |
+| A live native widget inside a screen (map, camera, waveform) | A slot | `<Slot name>`; new slot views are `UIView`s |
+| Sensors, files, purchases, navigation between screens | The app | A command from JSX; the app answers with facts |
+
+## Confirmation
+
+- A destructive action (delete, discard, remove, sign out, leave) is confirmed by a **system alert**:
+  a title that names the action as a question, one line saying what is lost, Cancel plus the
+  destructive button. Never an inline card that appears in the layout, never a second custom popup.
+- In JSX: keep a boolean in state and render `<Dialog>` from it in the screen's `dialog` prop. Cancel
+  has `style="cancel"`, the destructive button `tone="red"`; hosts map these to the alert's roles.
+  `dismiss` names the action for a tap outside.
+- In host code: the system alert or confirmation dialog, with the destructive role on the button
+  **(lint: destructive-role)**.
+- An action that can be undone needs no confirmation: do it and offer Undo.
+
+## Popup card
+
+One shell per app, anchored to the bottom edge, drawn by the host; the content is JSX.
+
+- Top to bottom: `PopupHeader` (icon tile, 22 pt title, one or two lines of context, all centred);
+  facts or fields in rounded rows (`surface="soft"`, radius 22); at most two full-width capsule
+  buttons, the main one first (`style="glass-prominent"`).
+- The close button is always the top-right round glass button (`PopupHeader close`). When closing
+  loses something it is red (`danger`) and opens the confirming alert; otherwise it just closes.
+- No third text button under the capsules and no scrolling: content that does not fit is a sheet.
+
+## Glass
+
+- Ask for glass by name: `surface="glass"` or `"glass-tint"`. Never imitate it with a translucent
+  fill and a blur **(lint: fake-glass)**.
+- One layer. A Match screen draws its own surfaces, so host code adds no glass, material or card
+  background around the view that hosts it **(lint: host-glass-wrapper)**.
+- Glass is for things that float over content (map controls, bars, popups), not for cards in a list.
+
+## Controls
+
+- Menus, pickers, toggles, date pickers and text fields are the system's: use the JSX primitive, not
+  a drawn imitation. Options that fit on screen are `Tabs`/`Choice`; options that do not are a `Menu`.
+- Touch targets are at least 44 pt. Icon-only buttons carry a label for the screen reader.
+- Feedback for a finished action is a toast or the changed screen, not an alert.
+
+## Running the lint
+
+```sh
+node packages/dev/native-ux.mjs --root <app> --swift <ios source dir> \
+  --hosts MatchHostView,MUFragment --glass glassEffect --baseline <file> [--update]
+```
+
+From code: `checkNativeUX({ root, swift, hosts, glass, popupShell: { name, allow }, baseline })`.

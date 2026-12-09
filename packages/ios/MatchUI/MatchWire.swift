@@ -44,6 +44,12 @@ public struct MatchText: Codable, Equatable, Hashable, Sendable {
     public let timer: Double?
     public let timerStyle: String?
     public let gradient: String?
+    /// A number the app formats in its own units and locale: `[kind, value, decimals, unit]`.
+    public let num: [Double]?
+    /// Values for the placeholders of `key`'s template.
+    public let args: [MatchTextArg]?
+    /// Template to use when the app has no string for `key`.
+    public let fallback: String?
 
     public init(
         key: String? = nil,
@@ -72,7 +78,10 @@ public struct MatchText: Codable, Equatable, Hashable, Sendable {
         markdown: Bool? = nil,
         timer: Double? = nil,
         timerStyle: String? = nil,
-        gradient: String? = nil
+        gradient: String? = nil,
+        num: [Double]? = nil,
+        args: [MatchTextArg]? = nil,
+        fallback: String? = nil
     ) {
         self.key = key; self.literal = literal; self.spans = spans; self.style = style
         self.tone = tone; self.color = color; self.align = align; self.maxLines = maxLines
@@ -82,15 +91,24 @@ public struct MatchText: Codable, Equatable, Hashable, Sendable {
         self.strike = strike; self.contentTransition = contentTransition
         self.minScale = minScale; self.selectable = selectable; self.markdown = markdown
         self.timer = timer; self.timerStyle = timerStyle; self.gradient = gradient
+        self.num = num; self.args = args; self.fallback = fallback
     }
 
     enum CodingKeys: String, CodingKey {
         case key = "k", literal = "v", spans, style = "s", tone, color, align, maxLines = "ml", size = "sz", weight = "wt", mono, fontFamily = "ff", italic = "it", tracking = "tk", leading = "ld", casing = "cs", background = "bg", radius = "r", underline = "ul", strike = "st", contentTransition = "ct", minScale = "ms", selectable = "sel", markdown = "md", timer = "tm", timerStyle = "ts", gradient = "gr"
+        case num = "n", args, fallback = "d"
     }
 
+    /// The app's words for a text that names a catalog key or a number instead of carrying a literal
+    /// (its language, plural rules and units). Set once at launch, on the main thread; nil shows the key.
+    public nonisolated(unsafe) static var resolver: ((MatchText) -> String)?
+
     public var renderedString: String {
+        if num != nil, let r = MatchText.resolver { return r(self) }
         if let spans, !spans.isEmpty { return spans.map(\.renderedString).joined() }
-        return literal ?? key ?? ""
+        if let literal { return literal }
+        if key != nil, let r = MatchText.resolver { return r(self) }
+        return key ?? ""
     }
 
     /// True when this text can render as a plain SwiftUI `Text` without constructing `AttributedString`.
@@ -101,6 +119,38 @@ public struct MatchText: Codable, Equatable, Hashable, Sendable {
         tracking == nil &&
         underline != true &&
         strike != true
+    }
+}
+
+/// One placeholder value of a catalog template: a number, literal words, another key, a count, or a nested text.
+public indirect enum MatchTextArg: Codable, Equatable, Hashable, Sendable {
+    case num([Double])
+    case literal(String)
+    case key(String)
+    case int(Int)
+    case text(MatchText)
+
+    private enum Keys: String, CodingKey { case n, v, k, i, text }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        if let v = try c.decodeIfPresent([Double].self, forKey: .n) { self = .num(v) }
+        else if let v = try c.decodeIfPresent(String.self, forKey: .v) { self = .literal(v) }
+        else if let v = try c.decodeIfPresent(String.self, forKey: .k) { self = .key(v) }
+        else if let v = try c.decodeIfPresent(Double.self, forKey: .i) { self = .int(Int(v)) }
+        else if let v = try c.decodeIfPresent(MatchText.self, forKey: .text) { self = .text(v) }
+        else { throw DecodingError.dataCorrupted(.init(codingPath: c.codingPath, debugDescription: "empty text arg")) }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        switch self {
+        case .num(let v): try c.encode(v, forKey: .n)
+        case .literal(let v): try c.encode(v, forKey: .v)
+        case .key(let v): try c.encode(v, forKey: .k)
+        case .int(let v): try c.encode(v, forKey: .i)
+        case .text(let v): try c.encode(v, forKey: .text)
+        }
     }
 }
 
@@ -225,6 +275,8 @@ public struct MatchButton: Codable, Equatable, Sendable {
     public let padY: Double?
     public let items: [MatchButton]?
     public let compact: Bool?
+    /// How a button with `items` draws its label ("fill", "chip", "link", "circle").
+    public let menuStyle: String?
     public let href: String?
     public let share: MatchShareSpec?
     public let holdMs: Double?
@@ -242,8 +294,11 @@ public struct MatchButton: Codable, Equatable, Sendable {
         items: [MatchButton]? = nil, compact: Bool? = nil, href: String? = nil,
         share: MatchShareSpec? = nil, holdMs: Double? = nil, holdColor: String? = nil,
         holdLabel: MatchText? = nil, children: [MatchNode]? = nil
+    ,
+        menuStyle: String? = nil
     ) {
         self.action = action; self.arg = arg; self.label = label
+        self.menuStyle = menuStyle
         self.icon = icon; self.trailingIcon = trailingIcon; self.style = style
         self.lit = lit; self.off = off; self.busy = busy; self.fill = fill
         self.surface = surface; self.tone = tone; self.bg = bg; self.color = color
@@ -257,7 +312,7 @@ public struct MatchButton: Codable, Equatable, Sendable {
     public var tap: MatchTap? { action.map { MatchTap(action: $0, arg: arg ?? "") } }
 
     enum CodingKeys: String, CodingKey {
-        case action = "a", arg = "x", label, icon = "i", trailingIcon = "ti", style = "s", lit, off, busy, fill, surface = "sf", tone, bg, color, border = "bd", radius = "r", w, h, pad, padX = "px", padY = "py", items, compact, href, share = "shr", holdMs = "hm", holdColor = "hc", holdLabel = "hl", children = "c"
+        case action = "a", arg = "x", label, icon = "i", trailingIcon = "ti", style = "s", lit, off, busy, fill, surface = "sf", tone, bg, color, border = "bd", radius = "r", w, h, pad, padX = "px", padY = "py", items, compact, menuStyle = "ms", href, share = "shr", holdMs = "hm", holdColor = "hc", holdLabel = "hl", children = "c"
     }
 }
 

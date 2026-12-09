@@ -546,6 +546,7 @@ export const Num = 'num' as unknown as Primitive<VisualProps & {
   size?: number;
   fontWeight?: TextWeight;
   numericTransition?: boolean;
+  maxLines?: number;
   weight?: number;
 }>;
 
@@ -979,6 +980,57 @@ export function SplitMetrics(props: {
     pad: props.pad ?? 12,
     fill: true,
     children: jsx('row', { gap: 12, valign: 'center', children: interleaved }),
+  });
+}
+
+/**
+ * The top of a popup card: icon tile, title and context centred, and the close button in the
+ * top-right corner, where every popup closes. `close.danger` makes it red: closing loses
+ * something, and its action should open a confirming `<Dialog>` (docs/NATIVE_UX.md).
+ */
+export function PopupHeader(props: {
+  id?: string;
+  icon: string;
+  tone?: Tone;
+  title: TextProp;
+  body?: TextProp;
+  close?: { action: string; label: TextProp; danger?: boolean; off?: boolean };
+}) {
+  const text = (t: TextProp, extra: Record<string, unknown>) =>
+    typeof t === 'string' ? jsx('text', { v: t, ...extra }) : jsx('text', { text: t, ...extra });
+  return jsx('stack', {
+    id: props.id,
+    dir: 'z',
+    align: 'top-end',
+    fill: true,
+    children: [
+      jsx('col', {
+        gap: 8,
+        align: 'center',
+        fill: true,
+        padX: 8,
+        padY: 4,
+        children: [
+          jsx('tile', { icon: props.icon, tone: props.tone }),
+          text(props.title, { style: 'title', size: 22, align: 'center' }),
+          props.body ? text(props.body, { style: 'body', tone: 'dim', align: 'center' }) : null,
+        ],
+      }),
+      props.close
+        ? jsx('button', {
+            action: props.close.action,
+            style: 'icon',
+            icon: 'x',
+            surface: 'glass',
+            tone: props.close.danger ? 'red' : undefined,
+            radius: 999,
+            w: 44,
+            h: 44,
+            off: props.close.off,
+            label: props.close.label,
+          })
+        : null,
+    ],
   });
 }
 
