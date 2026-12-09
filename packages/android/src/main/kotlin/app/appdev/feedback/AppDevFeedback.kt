@@ -168,7 +168,12 @@ object AppDevFeedback {
 
     @Volatile private var app: Application? = null
     @Volatile private var key: String? = null
-    @Volatile private var server: String = DEFAULT_SERVER
+    /** Where reports go. A debug build may point it at a local dev server (MatchDevLiveReload.onServerChange). */
+    @JvmStatic @Volatile var server: String = DEFAULT_SERVER
+        set(value) { field = value.trim().trimEnd('/') }
+
+    /** Rewrites each report's JSON just before it is queued, e.g. to attach the Match screen on show. Off the main thread. */
+    @JvmStatic @Volatile var reportTransform: (JSONObject) -> JSONObject = { it }
     private var current: WeakReference<Activity>? = null
     private var isResumed = false
     private var showing = false
@@ -369,7 +374,8 @@ object AppDevFeedback {
                 f.delete()
                 bytes?.takeIf { FeedbackWire.isM4a(it) }?.let { Base64.encodeToString(it, Base64.NO_WRAP) }
             }
-            val body = FeedbackWire.feedbackBody(token(ctx), note, jpeg, marked, who, at, device, audio, voiceSeconds).toString()
+            val raw = FeedbackWire.feedbackBody(token(ctx), note, jpeg, marked, who, at, device, audio, voiceSeconds)
+            val body = (try { reportTransform(raw) } catch (e: RuntimeException) { Log.w(TAG, "reportTransform threw ${e.javaClass.simpleName}"); raw }).toString()
             val box = FeedbackWire.Outbox(outboxDir(ctx))
             val file = try { box.put(body, at) } catch (e: IOException) { null }
             val outcome = post(ctx, body, at)

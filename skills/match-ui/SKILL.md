@@ -78,7 +78,8 @@ Once a DEBUG build is on the phone, screen changes need no more builds:
   - A bundle that fails validation is never pushed. The log says why, and the phone keeps the last good bundle.
 - **Connect the phone.**
   - iOS: open the printed `<scheme>://dev-live-reload?url=…` deep link on the phone (`?off=1` turns it off).
-  - Android emulator: `adb reverse tcp:4590 tcp:4590`. On a device, use the debug menu's live-reload URL.
+  - Android: `adb shell am start -a android.intent.action.VIEW -d "<scheme>://dev-live-reload?url=http://<mac-ip>:4590"`. On an emulator, run `adb reverse tcp:4590 tcp:4590` first and use `url=http://127.0.0.1:4590`.
+  - While live reload is on, shake reports go to the dev server on both platforms, with the screen on show attached.
 - **Invite feedback.** Tell the person once the phone is live: shake to send feedback on what they see. It reaches you, not a ticket queue.
 - **Monitor feedback.**
   - Shake reports from that phone land in `.match-dev/feedback/<id>/`: `annotation.md` (screen, part, facts, text), `screenshot.jpg` and `voice.m4a`.

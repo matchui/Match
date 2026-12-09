@@ -172,6 +172,37 @@ object MatchDevLiveReload {
     val connected = MutableStateFlow(false)
     val rev = MutableStateFlow(0)
 
+    /**
+     * Called with the dev server's base URL when live reload starts and null when it stops, so the app
+     * can point AppDevFeedback.server at the dev server's feedback inbox while it is on.
+     */
+    @Volatile var onServerChange: ((String?) -> Unit)? = null
+
+    /** Where a screen's source lives in the app repo, for the feedback hand-off. */
+    @Volatile var sourceFile: (String) -> String = { "match-screens/screens/$it/index.tsx" }
+
+    @Volatile private var activeContext: JSONObject? = null
+
+    /** The screen on show, recorded by the host each time it renders one (debug builds only). */
+    fun recordActiveScreen(id: String, part: String, factsJson: String, screenJsonLength: Int) {
+        if (!allowed) return
+        activeContext = JSONObject()
+            .put("screenId", id)
+            .put("part", part)
+            .put("sourceFile", sourceFile(id))
+            .put("factsJSON", factsJson.take(4000))
+            .put("screenJSONLength", screenJsonLength)
+            .put("liveReloadRev", rev.value)
+            .put("recordedAt", System.currentTimeMillis())
+    }
+
+    /** Adds `matchContext` (the screen on show) to a feedback report; use as AppDevFeedback.reportTransform. */
+    fun attachContext(report: JSONObject): JSONObject {
+        val ctx = activeContext
+        if (allowed && ctx != null) report.put("matchContext", ctx)
+        return report
+    }
+
     fun isEnabled(context: Context): Boolean =
         allowed && prefs(context).getBoolean(KEY_ENABLED, false)
 
@@ -191,9 +222,26 @@ object MatchDevLiveReload {
         if (isEnabled(context)) start(context)
     }
 
+    /** The app's URL scheme; `<scheme>://dev-live-reload?url=…` turns live reload on, `?off=1` off. */
+    @Volatile var scheme: String = ""
+
+    /** Handles the dev server's deep link (printed when it starts). True when the link was one. */
+    fun handleDeepLink(context: Context, uri: android.net.Uri?): Boolean {
+        if (uri == null || !allowed || scheme.isEmpty() || uri.scheme != scheme || uri.host != "dev-live-reload") return false
+        if (uri.getQueryParameter("off") == "1") {
+            configure(context, enabled = false)
+            return true
+        }
+        val url = uri.getQueryParameter("url")?.takeIf { it.isNotBlank() } ?: return false
+        configure(context, enabled = true, url = url)
+        return true
+    }
+
     fun stop() {
+        val wasRunning = job != null
         job?.cancel(); job = null
         connected.value = false
+        if (wasRunning) onServerChange?.invoke(null)
         val had = bundles.isNotEmpty()
         bundles.clear(); shas.clear()
         if (had) MatchPatchStore.changed.value++
@@ -203,6 +251,7 @@ object MatchDevLiveReload {
         if (!allowed) return
         job?.cancel()
         val base = serverUrl(context).trim().trimEnd('/')
+        onServerChange?.invoke(base)
         job = scope.launch {
             while (isActive) {
                 pollOnce(base)

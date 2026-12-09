@@ -57,13 +57,18 @@ The phone and the Mac must be on the same network. Debug builds only.
   - Set `onServerChange` to follow the dev server with feedback too (section 3).
   - Set `AppDevFeedback.reportTransform = { MatchDevLiveReload.shared.attachContext(to: $0) }` so each report names the screen, the part and the facts on screen.
 - **Android**:
-  - At launch:
+  - At launch (debug builds):
     ```kotlin
     match.MatchDevLiveReload.allowed = BuildConfig.DEBUG
-    match.MatchDevLiveReload.startIfEnabled(activity)
+    match.MatchDevLiveReload.scheme = "myapp"
+    match.MatchDevLiveReload.onServerChange = { AppDevFeedback.server = it ?: productionFeedbackServer }
+    AppDevFeedback.reportTransform = { match.MatchDevLiveReload.attachContext(it) }
     ```
-  - Turn it on with `configure(context, enabled = true, url = "http://<mac-ip>:4590")` from a debug menu.
-  - On an emulator, run `adb reverse tcp:4590 tcp:4590` and use `http://127.0.0.1:4590`.
+  - In the activity's `onCreate` and `onNewIntent`, call `MatchDevLiveReload.handleDeepLink(this, intent.data)`. If it returns false, call `startIfEnabled(this)`.
+  - Add a debug-only intent filter for `myapp://dev-live-reload`, and allow cleartext HTTP in the debug network security config so a device can reach `http://<mac-ip>:4590`.
+  - Have the Match host call `recordActiveScreen(id, part, factsJson, screenJson.length)` each time it renders.
+  - Open the link with `adb shell am start -a android.intent.action.VIEW -d "myapp://dev-live-reload?url=http://<mac-ip>:4590"`, or tap it on the device.
+  - On an emulator, run `adb reverse tcp:4590 tcp:4590` and use `url=http://127.0.0.1:4590`.
 
 Each save then shows on the phone within about a second, with no rebuild or reinstall.
 A bundle that fails `validate` is never pushed. The server log says why, and the phone keeps the last good bundle.
@@ -73,7 +78,7 @@ A bundle that fails `validate` is never pushed. The server log says why, and the
 A device whose feedback server is the dev server sends its shake reports to your Mac:
 
 - iOS: `AppDevFeedback.server = devServerURL`, done for you by `onServerChange`.
-- Android: `AppDevFeedback.start(app, key, server = devServerURL)`.
+- Android: `AppDevFeedback.server = devServerURL`, done for you by `onServerChange`.
 
 Each report lands in `.match-dev/feedback/<id>/`:
 
