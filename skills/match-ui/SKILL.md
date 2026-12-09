@@ -1,0 +1,98 @@
+---
+name: match-ui
+description: Write, test and iterate on a Match screen (a Match JSX bundle drawn natively by the iOS UIKit/SwiftUI and Android Compose renderers), check iOS/Android/web parity, and drive real devices with live reload and shake feedback. Use when adding or changing a Match screen, moving a twin iOS/Android feature to Match, previewing a screen on the real renderers, checking parity, or iterating on a phone without rebuilding.
+---
+
+# Match screens: write, test, iterate fast
+
+A Match screen is a JSX bundle that turns facts into a screen tree (the wire). Each platform has one generic renderer that draws it:
+- **iOS**: the MatchUIKit engine.
+- **Android**: the Compose `MatchRenderer`.
+- **Web**: `packages/dev/web/renderer.js`, used by the fast loop and Match Canvas.
+
+The app only feeds facts in and performs the commands that come out (share, clipboard, network, OS pickers).
+
+**Read the app's notes first:** `docs/MATCH_APP.md` in the adopting app. It lists where the screens, fixtures, core rules and hosts live, the app's build and lane rules, and its lints. Paths below come from `match.config.json`.
+
+## The loop: seconds, with zero native compiles until the batch is done
+
+| Stage | Command (from the app root) |
+|---|---|
+| Scaffold screens | `node match/packages/dev/match-dev.mjs batch-new <id…> [--spec f.json]` |
+| Render and audit, no native build | `node match/packages/dev/match-dev.mjs fast <ids\|--all> [--matrix --platform both]` |
+| Vectors now vs the golden | `node match/packages/dev/match-dev.mjs dump <screen> [--case x] [--check]` (exit 3 means they differ) |
+| Bless goldens (deliberate) | `node match/packages/dev/jsx-dump.mjs <ids\|--all> --write` |
+| Native PNGs, one screen | `node match/packages/dev/match-dev.mjs shot <screen> [--case a,b --locale th --dark --big --width 320 --ios\|--android]` |
+| Native parity, whole batch | `node match/packages/dev/match-dev.mjs verify <ids\|--all>` (gated on `fast`) |
+| Contact sheets before hand-back | `node match/packages/dev/match-dev.mjs review <screen>` |
+| Icon tables in sync | `node match/packages/dev/match-dev.mjs check-icons` |
+
+What each stage does:
+- **`fast`** checks layout, i18n, icons and overflow:
+  - text: `⟦missing⟧` keys, a raw `%@` or `%d`
+  - missing icons
+  - horizontal overflow
+
+  It writes `.match-dev/out/fast/index.html`. Every new screen gets `--matrix`, which renders en, de (long), th (non-Latin), `--dark`, `--big` and `--width 320`.
+- **`verify` / `shot`** use resident native hosts, not a simulator:
+  - The iOS lane compiles the app's real MatchUIKit engine (`Packages/MatchUIKit`) and its SwiftUI bridge into a hidden Mac Catalyst app. It uses the iPad idiom, avatars draw their initials and slots draw their name.
+  - The Android lane runs the real `MatchRenderer` on Compose Desktop (JVM Skia). System fonts stand in for the app's, so wrap points can differ slightly.
+  - Declarations lifted from app files are listed in `extracted()` in `match-dev.mjs`. If a lane stops compiling after an app refactor, fix that list.
+- **`review`**: run it only when a screen's rendered output changed. A refactor whose vectors stay byte-identical needs no render; the vectors prove it. Read every sheet and fix what's wrong.
+- **Match Canvas** ([`matchui/MatchCanvas`](https://github.com/matchui/MatchCanvas), sibling checkout):
+  - `node src/server.mjs --project <app> --port 4190` shows every screen and case on web, iOS and Android side by side.
+  - `npm run check` fails on render errors.
+  - Use it for a whole-app parity pass.
+
+**Builds: none until the whole batch is done.** In the loop use only `dump --check`, the core's unit tests, the lints and `fast`. At the end, do one native build per platform, and only when the batch changed something only that build checks: Swift or Kotlin, build config, a new screen id, the schema or generated types.
+
+## Live reload and feedback on a real device (no rebuild)
+
+Once a DEBUG build is on the phone, screen changes need no more builds:
+
+- **Start the dev server.** Run the app's wrapper around `startDevServer` (`packages/dev/dev-server.mjs`; OnlyTrails: `node scripts/match-live-reload.mjs`) in the background and keep it running.
+  - On every save it rebuilds, validates and pushes the change to the phone within about a second.
+  - A bundle that fails validation is never pushed. The log says why, and the phone keeps the last good bundle.
+- **Connect the phone.**
+  - iOS: open the printed `<scheme>://dev-live-reload?url=…` deep link on the phone (`?off=1` turns it off).
+  - Android emulator: `adb reverse tcp:4590 tcp:4590`. On a device, use the debug menu's live-reload URL.
+- **Monitor feedback.**
+  - Shake reports from that phone land in `.match-dev/feedback/<id>/`: `annotation.md` (screen, part, facts, text), `screenshot.jpg` and `voice.m4a`.
+  - The server prints `[feedback] NEW <id> (<screen>:<part>): <text>`. Watch its output for that line with a Monitor or an until-loop over `grep -c "\[feedback\] NEW" <output file>`.
+  - For each report: read `annotation.md` and the screenshot, fix the screen (it live-reloads onto the phone that sent it), then `POST /feedback/api/<id>/resolve`.
+  - The board at `http://<mac-ip>:4590/feedback` shows the same reports live.
+- Setup, endpoints, OTA and the patch tier: `match/docs/DEV_SERVER.md`.
+
+## Adding a screen
+
+1. Run `batch-new <id>`. It writes the screen (`<screens>/<id>/index.tsx`), its schema stub and `<fixtures>/<id>.json`.
+   - **Text** is catalog keys (`k=` / `keyText`). The person's own data is `lit`. Every key must ship on both platforms (`"platforms": ["android","ios"]`).
+   - **Units** come from `match-jsx/format` (`Num` wires), never a literal "m" or "km".
+   - **Fixtures**: one case `{name, part, facts, taps}` per state a person can be in: empty, normal, error, edge values.
+   - **Guards**: a tap handler returns `false` to refuse a tap (fixtures mark it `"refused"`). Controls that share one action are told apart by `arg`.
+2. Iterate with `fast` (then `shot`) until all three renderers look right.
+3. Codegen and goldens, deliberately: `node match/packages/codegen/regen.mjs`, then `jsx-dump <id> --write`.
+4. Host:
+   - The host only feeds facts and performs commands. Delete the old twin views.
+   - Give the host a scroll container whenever its content can outgrow the container, as in a medium-detent sheet.
+
+## Layout rules all three renderers share
+
+- **`<Row fit="stack">`** stacks its children vertically when their one-line widths plus the gaps exceed the row's width. A flexible child counts as at most a quarter of the width. Don't hand-tune a breakpoint.
+- **`fill`** inside a row takes a share of the *leftover* width (Compose `weight(1f)`, web `flex-grow`), never all of it.
+- **`<Row fit="wrap">` never takes a `<Spacer/>`**: the native flow layout wraps at the spacer.
+- Don't repeat a sentence in an adjacent sibling, such as a caption that restates the row above it. The vector lint flags it as `dup-text`.
+- **Canvas renders a screen in its own frame, not in the app's container.** Bugs in the host are invisible to Canvas, so check them on the device:
+  - padding the host ignores
+  - a sheet that can't scroll
+  - a detent too short for the content
+
+## Changing Match itself
+
+Match is the source of truth. An app that vendors Match files (iOS `Packages/MatchUIKit`, the feedback SDK, Android `match/*.kt`) keeps them byte-identical, and its lint compares them. Fix a renderer, the dev server or an SDK in `match/` first, copy it back, then commit and push Match (`git push origin HEAD:main` inside `match/`) before committing the app's pointer.
+
+## Tests (few, essential)
+
+- The golden vectors are the screen test. Don't add per-node asserts.
+- Unit-test only hard logic that fails silently, such as formatting, money or privacy rules. Put it in the core.
+- Before shipping, once: the core's tests, `node match/packages/codegen/build.mjs check`, the app's lints, and native compiles only for the platforms whose code changed.

@@ -24,12 +24,13 @@ Match/
 │   └── match-js/              # QuickJS-ng C + Rust FFI engine (32 MB / 256 KB / 250 ms guards)
 ├── templates/
 │   └── app/                   # Starter match.config.json for adopting apps
-└── docs/
-    ├── ADOPTION.md            # How apps structure their codebase and adopt Match
-    ├── ARCHITECTURE.md        # Wire contract, benchmarks, native slots
-    ├── JSX.md                 # Authoring screens, OTA pipeline, packed i18n strings
-    ├── DEV_SERVER.md          # Live reload on devices, feedback inbox, OTA + patch tier
-    └── LOOM.md                # Hooks, typed catalog keys, closure taps, decoders
+├── docs/
+│   ├── ADOPTION.md            # How apps structure their codebase and adopt Match
+│   ├── ARCHITECTURE.md        # Wire contract, benchmarks, native slots
+│   ├── JSX.md                 # Authoring screens, OTA pipeline, packed i18n strings
+│   ├── DEV_SERVER.md          # Live reload on devices, feedback inbox, OTA + patch tier
+│   └── LOOM.md                # Hooks, typed catalog keys, closure taps, decoders
+└── skills/match-ui/           # Agent skill: the screen loop, parity, live reload + feedback
 ```
 
 ## Quick Start (Adopting App)
@@ -49,4 +50,14 @@ node scripts/match-live-reload.mjs       # live reload on real devices + feedbac
 
 ```sh
 cargo test --manifest-path crates/match-js/Cargo.toml
+```
+
+## Agent Skill
+
+`skills/match-ui/SKILL.md` teaches a coding agent the Match loop: scaffold, `fast` audit, native parity, goldens,
+and live reload with shake feedback on a real device. Link it into the app and keep app specifics in the app's
+`docs/MATCH_APP.md`:
+
+```sh
+ln -s ../../match/skills/match-ui .claude/skills/match-ui
 ```
