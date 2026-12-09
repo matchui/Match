@@ -14,6 +14,29 @@ The app only feeds facts in and performs the commands that come out (share, clip
 
 **Read the app's notes first:** `docs/MATCH_APP.md` in the adopting app. It lists where the screens, fixtures, core rules and hosts live, the app's build and lane rules, and its lints. Paths below come from `match.config.json`.
 
+## The fastest path: no native builds, a human in the loop
+
+A native app build takes minutes. A Match screen needs none of them while you build it. Work in this order:
+
+1. **Write the view in JSX, against fixtures.**
+   - A Match view is a JSX bundle plus fixture cases. Write the cases first, one per state a person can be in, then the screen.
+   - `fast` renders every case in about 0.2 s per screen, and `dump --check` proves the vectors.
+   - There is no app, simulator or emulator in this loop.
+2. **Look at it in Match Canvas.** [`matchui/MatchCanvas`](https://github.com/matchui/MatchCanvas) is the workspace for the whole loop.
+   - Start it once with `node src/server.mjs --project <app> --port 4190` in the sibling checkout. Open `http://localhost:4190` for yourself, and give the person the link.
+   - It shows every screen and every fixture case on web, iOS and Android side by side, and in every variant: languages, dark, large text, narrow.
+   - It redraws on save, and its error audit flags any case that fails to render.
+   - The native panes come from resident render hosts that compile only the renderer (seconds), never the app.
+   - A whole-app parity pass is one page, not 60 builds.
+3. **Preview on the person's phone with live reload.**
+   - Once one DEBUG build is installed, every save reaches the phone in about a second with no rebuild or reinstall (see "Live reload and feedback" below).
+   - This is the best way to feel a screen with real data, real fonts and real gestures. Use it instead of reinstalling.
+4. **Ask the person for feedback from the phone, and act on it directly.**
+   - While they preview, say so explicitly: *"Shake the phone on anything that looks wrong: mark it on the screenshot, type or say what you want, and it comes straight to me."*
+   - Shake reports reach you through the dev server, with the screen, the part, the facts on screen, their markup and their voice. No copying screenshots into chat.
+   - Watch for them while you work, fix each one, and the fix reloads on their phone for the next look.
+5. **Build natively once, at the end,** and only for what only a build checks: Swift or Kotlin, build config, a new screen id, the schema or generated types.
+
 ## The loop: seconds, with zero native compiles until the batch is done
 
 | Stage | Command (from the app root) |
@@ -56,6 +79,7 @@ Once a DEBUG build is on the phone, screen changes need no more builds:
 - **Connect the phone.**
   - iOS: open the printed `<scheme>://dev-live-reload?url=…` deep link on the phone (`?off=1` turns it off).
   - Android emulator: `adb reverse tcp:4590 tcp:4590`. On a device, use the debug menu's live-reload URL.
+- **Invite feedback.** Tell the person once the phone is live: shake to send feedback on what they see. It reaches you, not a ticket queue.
 - **Monitor feedback.**
   - Shake reports from that phone land in `.match-dev/feedback/<id>/`: `annotation.md` (screen, part, facts, text), `screenshot.jpg` and `voice.m4a`.
   - The server prints `[feedback] NEW <id> (<screen>:<part>): <text>`. Watch its output for that line with a Monitor or an until-loop over `grep -c "\[feedback\] NEW" <output file>`.

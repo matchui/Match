@@ -97,6 +97,12 @@ To watch for reports:
 
 The loop: shake, describe or mark up, let the agent edit the screen, the phone reloads, check it, resolve.
 
+With a coding agent at the keyboard, this is the main way a person reviews UI. The person previews on their own
+phone and shakes on anything wrong, and the report (screenshot, markup, voice, the screen and facts it shows) goes
+straight to the agent, which fixes it and live-reloads the fix. The `match-ui` skill tells agents to offer this.
+Pair it with Match Canvas (`matchui/MatchCanvas`): every screen and case on web, iOS and Android side by side,
+redrawn on save, so most layout work never needs a native build or even the phone.
+
 ## 4. OTA and patches in release builds
 
 - `MatchBundleStore.shared.configure(baseURL:validator:onBundleUpdated:)` (Android: `MatchBundleStore(cacheDir, …)`)
