@@ -31,6 +31,12 @@ object MatchPatchStore {
     @Volatile var validator: (code: String, expectedId: String) -> Boolean = { _, _ -> false }
     @Volatile var supportedSchemaVersion: Int = 1
 
+    /**
+     * The stamp (MatchBundleStore.builtStamp) of the copy the app would show without a patch: its OTA cache, else
+     * the one compiled in. A patch older than that is behind the app and is dropped. Unset, nothing is compared.
+     */
+    @Volatile var shippedStamp: (id: String) -> Long = { 0L }
+
     private const val PREFS = "match.patch"
     private const val KEY_ID = "id"
     private const val KEY_SCREENS = "screens"
@@ -73,9 +79,15 @@ object MatchPatchStore {
         val screens = prefs(context).getStringSet(KEY_SCREENS, emptySet()) ?: emptySet()
         if (id !in screens) return null
         val safe = safeId(id) ?: return null
-        return runCatching {
+        val text = runCatching {
             File(dir(context), "$safe.js").takeIf { it.exists() }?.readText()?.takeIf { it.isNotEmpty() }
-        }.getOrNull()
+        }.getOrNull() ?: return null
+        // the app now ships (or OTA brought) a build of this screen made after the patch was
+        if (shippedStamp(id) > MatchBundleStore.builtStamp(text)) {
+            clear(context)
+            return null
+        }
+        return text
     }
 
     /** Installs a patch: [manifest] is a match-bundles manifest (JSON), [bundles] the screens' code by id. */

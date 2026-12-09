@@ -36,7 +36,9 @@ public final class MatchJSXRuntime {
         if let bootErr {
             throw NSError(domain: "MatchKit", code: 2, userInfo: [NSLocalizedDescriptionKey: bootErr])
         }
-        guard let bundle = ctx.objectForKeyedSubscript("__MATCH_BUNDLE__"), !bundle.isUndefined,
+        // build.mjs sets globalThis.__matchBundle; older hosts' bundles set __MATCH_BUNDLE__
+        let named = ctx.objectForKeyedSubscript("__MATCH_BUNDLE__")
+        guard let bundle = (named == nil || named!.isUndefined) ? ctx.objectForKeyedSubscript("__matchBundle") : named, !bundle.isUndefined,
               let sess = bundle.invokeMethod("createSession", withArguments: []), !sess.isUndefined,
               let ctxRef = ctx.jsGlobalContextRef,
               let sessObj = JSValueToObject(ctxRef, sess.jsValueRef, nil) else {

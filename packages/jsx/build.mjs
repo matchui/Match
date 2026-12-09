@@ -258,6 +258,8 @@ function sha256(buf) {
 }
 
 function readSchemaVersion() {
+  // A new app has no schema yet (it is written from a native core's tables, when there is one): version 1.
+  if (!SCHEMA_PATH || !fs.existsSync(SCHEMA_PATH)) return 1;
   const raw = fs.readFileSync(SCHEMA_PATH, 'utf8');
   return JSON.parse(raw).version ?? 1;
 }

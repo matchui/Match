@@ -22,6 +22,7 @@ public final class MUAppModel {
     private var lastLiveVersion: String?
     private var clockAt = Date()
     private var isActive = true
+    private var patchObserver: NSObjectProtocol?
 
     private var stateStorageKey: String { "match.state.\(bundleName)" }
     private var stateHashKey: String { "match.state.hash.\(bundleName)" }
@@ -33,6 +34,10 @@ public final class MUAppModel {
         self.liveReloadURL = liveReloadURL
         Self.registerBundleFontsOnce()
         boot(restoreSaved: true)
+        // a fix sent in a feedback reply or a push (MatchPatchStore) goes in, or goes away, at once
+        patchObserver = NotificationCenter.default.addObserver(forName: MatchPatchStore.changedNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.boot(restoreSaved: false) }
+        }
         #if DEBUG
         startLiveReloadIfNeeded()
         #endif
@@ -59,9 +64,14 @@ public final class MUAppModel {
     private func boot(restoreSaved: Bool, scriptOverride: String? = nil) {
         let script: String
         let fromCache: Bool
+        var fromPatch = false
         if let scriptOverride {
             script = scriptOverride
             fromCache = false
+        } else if let patched = MatchPatchStore.shared.source(for: bundleName) {
+            script = patched
+            fromCache = false
+            fromPatch = true
         } else if let resolved = MatchBundleStore.shared.resolveSource(for: bundleName) {
             script = resolved.script
             fromCache = resolved.fromCache
@@ -94,6 +104,11 @@ public final class MUAppModel {
             self.runtime = rt
             publishScreen()
         } catch {
+            if fromPatch {
+                MatchPatchStore.shared.clear()   // a patch that does not boot is dropped; the app's own screen comes back
+                boot(restoreSaved: restoreSaved, scriptOverride: nil)
+                return
+            }
             if fromCache {
                 MatchBundleStore.shared.quarantineCached(id: bundleName)
                 boot(restoreSaved: restoreSaved, scriptOverride: nil)

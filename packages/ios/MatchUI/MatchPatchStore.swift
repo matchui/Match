@@ -47,6 +47,13 @@ public final class MatchPatchStore {
               !text.isEmpty else {
             return nil
         }
+        // The app now ships (or OTA brought) a build of this screen made after the patch was: the patch is behind it.
+        // Patches are built from the same code with the same stamp, so an equal stamp keeps the patch.
+        let shipped = MatchBundleStore.shared.resolveSource(for: id).map { MatchBundleStore.builtStamp($0.script) } ?? 0
+        if shipped > MatchBundleStore.builtStamp(text) {
+            clear()
+            return nil
+        }
         return text
     }
 

@@ -14,6 +14,10 @@ dependencies {
 }
 
 kotlin {
+    // the engine (src/main: MatchWire, MatchRenderer, the stores, AppDevFeedback) is what apps compile in;
+    // this JVM project benchmarks it on Compose Desktop (src/bench), with the Android-only files left out
+    sourceSets["main"].kotlin.srcDir("src/bench/kotlin")
+    sourceSets["main"].kotlin.exclude("**/MatchPatchStore.kt", "**/AppDevFeedback.kt")
     compilerOptions {
         suppressWarnings.set(true)
     }

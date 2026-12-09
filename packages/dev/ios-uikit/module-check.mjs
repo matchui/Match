@@ -16,7 +16,7 @@ const sdk = sh('xcrun', ['--sdk', 'macosx', '--show-sdk-path']).stdout.trim()
 const flags = ['-target', 'arm64-apple-ios26.0-macabi', '-sdk', sdk, '-Fsystem', sdk + '/System/iOSSupport/System/Library/Frameworks', '-swift-version', '5']
 const sources = [
   ...fs.readdirSync(path.join(ios, 'MatchUIKit')).filter((f) => f.endsWith('.swift')).map((f) => path.join(ios, 'MatchUIKit', f)),
-  ...['MatchWire', 'MatchRuntime', 'MatchBundleStore', 'MatchIconMap'].map((n) => path.join(ios, 'MatchUI', n + '.swift')),
+  ...['MatchWire', 'MatchRuntime', 'MatchBundleStore', 'MatchPatchStore', 'MatchIconMap'].map((n) => path.join(ios, 'MatchUI', n + '.swift')),
 ]
 const fail = (what, r) => { console.error(what + '\n' + (r ? r.stdout + r.stderr : '')); process.exit(1) }
 let r = sh('xcrun', ['swiftc', '-O', '-wmo', '-parse-as-library', '-emit-module', '-emit-library', '-module-name', 'MatchUIKit', ...flags, ...sources, '-o', 'libMatchUIKit.dylib'])

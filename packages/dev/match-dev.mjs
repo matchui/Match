@@ -57,8 +57,10 @@ const matchBuild = path.resolve(here, '../codegen/build.mjs')
 const schemaPath = cfg.schema
 const genKt = path.join(work, 'gen')
 const genSwift = cfg.codegen.swift
-const srcMtime = Math.max(fs.statSync(schemaPath).mtimeMs, fs.statSync(matchBuild).mtimeMs)
-const needsGen = (p) => !fs.existsSync(p) || fs.statSync(p).mtimeMs < srcMtime
+// An app with no schema (no native core: every screen is JSX, drawn by Match's own renderers) generates nothing.
+const hasSchema = !!schemaPath && fs.existsSync(schemaPath)
+const srcMtime = hasSchema ? Math.max(fs.statSync(schemaPath).mtimeMs, fs.statSync(matchBuild).mtimeMs) : 0
+const needsGen = (p) => hasSchema && (!fs.existsSync(p) || fs.statSync(p).mtimeMs < srcMtime)
 if (needsGen(genSwift)) {
   spawnSync(process.execPath, [matchBuild], { cwd: root, stdio: 'ignore' })
 }
@@ -86,7 +88,10 @@ function hashFiles(files, extra = '') {
   for (const f of files) h.update(f).update(fs.readFileSync(f))
   return h.digest('hex').slice(0, 16)
 }
-export const locales = JSON.parse(fs.readFileSync(path.join(root, 'Shared/i18n/locales.json'), 'utf8')).locales
+const localesFile = cfg.i18n.locales && fs.existsSync(cfg.i18n.locales) ? cfg.i18n.locales : path.join(root, 'Shared/i18n/locales.json')
+export const locales = fs.existsSync(localesFile)
+  ? JSON.parse(fs.readFileSync(localesFile, 'utf8')).locales
+  : [{ code: 'en', lproj: 'en', intl: 'en', dir: 'ltr' }]
 
 // ── core ────────────────────────────────────────────────────────────────
 
@@ -117,7 +122,10 @@ export function dumpCheck(screen, { cases = [], fixture } = {}) {
 
 /** Verify tools/match-dev/web/icons.js covers 100% of rust/nav-core/src/ui.rs::ICON_GLYPHS. */
 export function checkIcons() {
-  const ui = fs.readFileSync(path.join(root, 'rust/nav-core/src/ui.rs'), 'utf8')
+  // only an app with a Rust core has an icon table of its own to compare
+  const uiPath = path.join(root, 'rust/nav-core/src/ui.rs')
+  if (!fs.existsSync(uiPath)) return { ok: true, total: 0, covered: 0, missing: [] }
+  const ui = fs.readFileSync(uiPath, 'utf8')
   const m = ui.match(/ICON_GLYPHS[\s\S]*?\[([\s\S]*?)\];/)
   const uiIcons = new Set([...(m ? m[1] : '').matchAll(/\("([a-z0-9-]+)",/g)].map((x) => x[1]))
   const js = fs.readFileSync(path.join(here, 'web/icons.js'), 'utf8')
@@ -472,8 +480,43 @@ function java() {
   throw new Error('no JDK 17 found (brew install openjdk@17)')
 }
 
+/** An app that draws its screens with Match's own Compose renderer (no app renderer of its own, as onlyTrails has):
+ *  the Android lane compiles packages/android's MatchWire + MatchRenderer with the generic host in dev/android-generic. */
+const genericAndroid = !fs.existsSync(path.join(root, 'android/app/src/main/java/com/onlytrails/ui/match/MatchRenderer.kt'))
+const genericAndroidDir = path.join(here, 'android-generic')
+
+function gradlew() {
+  for (const c of [path.join(root, 'android/gradlew'), path.join(root, 'gradlew')]) if (fs.existsSync(c)) return c
+  throw new Error('no gradlew in android/ or the app root: the Android lane runs Gradle through the app\'s wrapper')
+}
+
+function buildGenericAndroid() {
+  const t = Date.now()
+  const engine = path.resolve(here, '../android/src/main/kotlin/match')
+  const real = ['MatchWire.kt', 'MatchRenderer.kt'].map((f) => path.join(engine, f))
+  fs.rmSync(androidSrc, { recursive: true, force: true })
+  fs.mkdirSync(androidSrc, { recursive: true })
+  real.forEach((f) => fs.copyFileSync(f, path.join(androidSrc, path.basename(f))))
+  const own = fs.readdirSync(path.join(genericAndroidDir, 'src/main/kotlin')).map((f) => path.join(genericAndroidDir, 'src/main/kotlin', f))
+  const key = hashFiles([...real, ...own, path.join(genericAndroidDir, 'build.gradle.kts')], 'generic')
+  const stamp = path.join(cache, 'android/build.key')
+  const bin = path.join(genericAndroidDir, 'build/install/match-dev-android-generic/bin/match-dev-android-generic')
+  if (fs.existsSync(bin) && fs.existsSync(stamp) && fs.readFileSync(stamp, 'utf8') === key) return { built: false, ms: 0, key, bin }
+  const r = run(gradlew(), ['-q', '-p', genericAndroidDir, 'installDist', '-PrealSrc=' + androidSrc, '--console=plain'],
+    { env: { ...process.env, JAVA_HOME: java() }, allowFail: true })
+  if (r.status !== 0) {
+    const out = r.stderr + r.stdout
+    const errs = out.split('\n').filter((l) => l.startsWith('e: '))
+    throw new Error('Android renderer does not compile:\n' + (errs.length ? errs.join('\n') : out.slice(-4000)))
+  }
+  fs.mkdirSync(path.dirname(stamp), { recursive: true })
+  fs.writeFileSync(stamp, key)
+  return { built: true, ms: Date.now() - t, key, bin }
+}
+
 /** Compile the Compose renderer alone (Gradle, only when a source changed). */
 export function buildAndroid() {
+  if (genericAndroid) return buildGenericAndroid()
   const t = Date.now()
   const real = androidSources()
   fs.rmSync(androidSrc, { recursive: true, force: true })
@@ -524,7 +567,7 @@ export function ensureAndroid() {
   if (pid && alive(pid) && runningKey === b.key) return { ...b, started: false }
   if (pid && alive(pid)) process.kill(pid)
   fs.rmSync(path.join(work, 'android.pid'), { force: true })
-  const bin = path.join(androidDir, 'build/install/match-dev-android/bin/match-dev-android')
+  const bin = b.bin ?? path.join(androidDir, 'build/install/match-dev-android/bin/match-dev-android')
   const child = spawn(bin, ['--dir', work, '--repo', root], {
     detached: true, stdio: ['ignore', fs.openSync(path.join(work, 'android.log'), 'a'), fs.openSync(path.join(work, 'android.log'), 'a')],
     env: { ...process.env, JAVA_HOME: java(), JAVA_OPTS: '-Djava.awt.headless=true -Xmx1g' },
