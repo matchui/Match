@@ -345,6 +345,22 @@ final class MUSlotContent: MUBoxContent {
     private var placeholder: UILabel?
 
     override var view: UIView? { custom ?? placeholder }
+
+    /// In a row, a slot view with a width of its own (an avatar, a button) hugs it, as on web and Android;
+    /// anywhere else, and for a view with none (a map, a chart), the slot fills.
+    private var hugWidth: CGFloat? {
+        guard host.env.inRow, let w = (custom as? MUSlotHugging)?.idealSlotWidth, w > 0 else { return nil }
+        return w
+    }
+
+    override var greedyW: Bool { (box?.first ?? 0) > 0 ? false : hugWidth == nil }
+
+    override func measure(_ p: MUProposal) -> CGSize {
+        guard !((box?.first ?? 0) > 0), let hw = hugWidth else { return super.measure(p) }
+        let bh = box.flatMap { $0.count > 1 && $0[1] > 0 ? CGFloat($0[1]) : nil }
+        return CGSize(width: min(hw, p.w ?? hw), height: bh ?? p.h ?? defaultHeight)
+    }
+
     /// A slot view that states a height gets exactly that (zero included: an app may draw nothing for a slot).
     override var defaultHeight: CGFloat {
         guard let h = custom?.intrinsicContentSize.height, h != UIView.noIntrinsicMetric else { return 44 }
@@ -368,6 +384,12 @@ final class MUSlotContent: MUBoxContent {
             l.text = s.label?.renderedString ?? s.name
         } else { placeholder?.removeFromSuperview(); placeholder = nil }
     }
+}
+
+/// A slot view with a natural width adopts this so a row can hug it. Computed once per content change,
+/// never during layout.
+@MainActor public protocol MUSlotHugging: AnyObject {
+    var idealSlotWidth: CGFloat? { get }
 }
 
 /// A slot view that wants later slot values (state, value, props) adopts this.

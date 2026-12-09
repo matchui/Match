@@ -101,6 +101,7 @@ export type InputKind =
   | 'url'
   | 'phone'
   | 'slider'
+  | 'slide'
   | 'stepper'
   | 'date'
   | 'time'

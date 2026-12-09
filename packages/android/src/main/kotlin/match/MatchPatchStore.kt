@@ -181,12 +181,13 @@ object MatchDevLiveReload {
     /** Where a screen's source lives in the app repo, for the feedback hand-off. */
     @Volatile var sourceFile: (String) -> String = { "match-screens/screens/$it/index.tsx" }
 
-    @Volatile private var activeContext: JSONObject? = null
+    /** Screens on display, oldest first; a report is about the most recent one still shown. */
+    private val shown = ArrayList<Pair<String, JSONObject>>()
 
     /** The screen on show, recorded by the host each time it renders one (debug builds only). */
     fun recordActiveScreen(id: String, part: String, factsJson: String, screenJsonLength: Int) {
         if (!allowed) return
-        activeContext = JSONObject()
+        val ctx = JSONObject()
             .put("screenId", id)
             .put("part", part)
             .put("sourceFile", sourceFile(id))
@@ -194,11 +195,23 @@ object MatchDevLiveReload {
             .put("screenJSONLength", screenJsonLength)
             .put("liveReloadRev", rev.value)
             .put("recordedAt", System.currentTimeMillis())
+        val key = "$id|$part"
+        synchronized(shown) {
+            shown.removeAll { it.first == key }
+            shown.add(key to ctx)
+            while (shown.size > 16) shown.removeAt(0)
+        }
+    }
+
+    /** The host left the screen (its composition ended): reports fall back to what is still shown. */
+    fun forgetActiveScreen(id: String, part: String) {
+        val key = "$id|$part"
+        synchronized(shown) { shown.removeAll { it.first == key } }
     }
 
     /** Adds `matchContext` (the screen on show) to a feedback report; use as AppDevFeedback.reportTransform. */
     fun attachContext(report: JSONObject): JSONObject {
-        val ctx = activeContext
+        val ctx = synchronized(shown) { shown.lastOrNull()?.second }
         if (allowed && ctx != null) report.put("matchContext", ctx)
         return report
     }

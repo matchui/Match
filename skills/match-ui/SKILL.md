@@ -57,6 +57,9 @@ What each stage does:
   - horizontal overflow
 
   It writes `.match-dev/out/fast/index.html`. Every new screen gets `--matrix`, which renders en, de (long), th (non-Latin), `--dark`, `--big` and `--width 320`.
+  - With `--matrix` each PNG is named `<screen>-<case>-<variant>.png`. The bare `<screen>-<case>.png` is left over from an earlier plain run, so it can show the old design.
+  - Before chasing a FAIL, render the committed screen the same way (copy the file aside, `git show HEAD:<file>` over it, `fast`, copy it back). A failure that is there too was not caused by your change.
+  - Edit a screen file in its own style. Running a formatter over a file that never followed it turns a ten-line change into a whole-file diff.
 - **`verify` / `shot`** use resident native hosts, not a simulator:
   - The iOS lane compiles the app's real MatchUIKit engine (`Packages/MatchUIKit`) and its SwiftUI bridge into a hidden Mac Catalyst app. It uses the iPad idiom, avatars draw their initials and slots draw their name.
   - The Android lane runs the real `MatchRenderer` on Compose Desktop (JVM Skia). System fonts stand in for the app's, so wrap points can differ slightly.
@@ -83,7 +86,7 @@ Once a DEBUG build is on the phone, screen changes need no more builds:
 - **Invite feedback.** Tell the person once the phone is live: shake to send feedback on what they see. It reaches you, not a ticket queue.
 - **Monitor feedback.**
   - Shake reports from that phone land in `.match-dev/feedback/<id>/`: `annotation.md` (screen, part, facts, text), `screenshot.jpg` and `voice.m4a`.
-  - The server prints `[feedback] NEW <id> (<screen>:<part>): <text>`. Watch its output for that line with a Monitor or an until-loop over `grep -c "\[feedback\] NEW" <output file>`.
+  - The server prints `[feedback] NEW <id> (<screen>:<part>): <text>`, then, for a voice note, `[feedback] TRANSCRIPT <id>: <what they said>` once `packages/dev/stt.mjs` has transcribed it on the Mac. Watch for both with a Monitor (`grep -E --line-buffered "\[feedback\]|rror"` on the server log). The transcript is usually the whole request: the typed text is often empty.
   - For each report: read `annotation.md` and the screenshot, fix the screen (it live-reloads onto the phone that sent it), then `POST /feedback/api/<id>/resolve`.
   - The board at `http://<mac-ip>:4590/feedback` shows the same reports live.
 - Setup, endpoints, OTA and the patch tier: `match/docs/DEV_SERVER.md`.
@@ -106,7 +109,10 @@ Once a DEBUG build is on the phone, screen changes need no more builds:
 - **`<Row fit="stack">`** stacks its children vertically when their one-line widths plus the gaps exceed the row's width. A flexible child counts as at most a quarter of the width. Don't hand-tune a breakpoint.
 - **`fill`** inside a row takes a share of the *leftover* width (Compose `weight(1f)`, web `flex-grow`), never all of it.
 - **`<Row fit="wrap">` never takes a `<Spacer/>`**: the native flow layout wraps at the spacer.
+- **A Box places its children by its own `align`.** A child's `align` only aligns that child's content, so a badge in a corner is `<Box align="top-end">` around it (nudge it with `offsetX`/`offsetY`). Likewise a column taller than its content centres it on iOS: fill the column (a transparent box for the rest) rather than relying on `align="top"`.
 - Don't repeat a sentence in an adjacent sibling, such as a caption that restates the row above it. The vector lint flags it as `dup-text`.
+- **Every page of a screen needs its own way back.** A host that draws a native title bar often hides the screen's first row (the title it replaces). On a subpage that row is the back button. Mark it so the host keeps it, or move it into the bar.
+- **Text sizes come from `style`, not from a component.** A Button has no font size, so a link that should read at a heading's size is a tappable `Row` holding an `Icon` and a `Text` in that style.
 - **Canvas renders a screen in its own frame, not in the app's container.** Bugs in the host are invisible to Canvas, so check them on the device:
   - padding the host ignores
   - a sheet that can't scroll
@@ -115,6 +121,14 @@ Once a DEBUG build is on the phone, screen changes need no more builds:
 ## Changing Match itself
 
 Match is the source of truth. An app that vendors Match files (iOS `Packages/MatchUIKit`, the feedback SDK, Android `match/*.kt`) keeps them byte-identical, and its lint compares them. Fix a renderer, the dev server or an SDK in `match/` first, copy it back, then commit and push Match (`git push origin HEAD:main` inside `match/`) before committing the app's pointer.
+
+**Check an engine fix on the Mac native lane before any device build.** It costs seconds; a device build and install costs minutes and a person's time.
+- Run `shot <screen> --ios` (or `verify`) on the screen you fixed, and on the heaviest screens that use what you touched, such as slot-heavy detail pages for a slot change.
+- Read the newest PNG in `.match-dev/out/ios/`: each run writes a new file name, so an old file looks like a failed fix.
+- If a change seems not to take, run `match-dev stop` and render again.
+- A render that hangs or takes seconds per screen is a layout loop. Stop and fix it before building.
+- The lane draws slots as plain text, not the app's charts, maps or rails. A change in how slots are measured therefore can't be proved there. Keep such measurement out of layout passes: measure once per content change, with a bounded proposal (the screen's width, never unbounded), and only where the new rule is needed. Then check the slot-heavy pages on the device.
+- Web is the reference renderer: after an engine fix, make `packages/dev/web` draw the same, so Canvas and `fast` keep matching the natives.
 
 ## Tests (few, essential)
 

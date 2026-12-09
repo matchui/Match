@@ -1515,6 +1515,16 @@ function renderIntrinsic(
       if (a) base.a = a;
       return base;
     }
+    case 'slideconfirm': {
+      base.t = 'input';
+      base.kind = 'slide';
+      base.v = props.arg ?? '1';
+      base.ph = renderTextProp(props.label, 'body');
+      if (props.disabled) base.off = true;
+      const a = registerTap(ctx, props.onConfirm, props.action, base.id);
+      if (a) base.a = a;
+      return base;
+    }
     case 'picker': {
       base.t = 'input';
       base.kind = 'pick';

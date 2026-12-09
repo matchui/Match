@@ -350,10 +350,12 @@ class MURowContent: MUContent {
 
 final class MUFlowContent: MUContent {
     private var gap: CGFloat = 4
+    private var justify: String?
 
     override func configure(_ node: MatchNode) {
         guard case .row(let r) = node.kind else { return }
         gap = max(4, CGFloat(r.gap ?? 0))
+        justify = r.justify
         host.setKids(r.children ?? [], env: childEnv())
     }
 
@@ -373,13 +375,26 @@ final class MUFlowContent: MUContent {
     }
 
     override func layout(_ rect: CGRect, inner: CGRect) {
-        var x = inner.minX, y = rect.minY, rowH: CGFloat = 0
+        // Break into lines first, then place each line at the start, centre or end (`justify`), as web and Compose do.
+        var lines: [[(MUNodeView, CGSize)]] = [[]]
+        var x: CGFloat = 0
         for k in kids {
             let s = k.measure(MUProposal(nil))
-            if x > inner.minX && x + s.width > inner.maxX + 0.5 { x = inner.minX; y += rowH + gap; rowH = 0 }
-            k.place(CGRect(origin: CGPoint(x: x, y: y), size: s))
+            if x > 0 && inner.minX + x + s.width > inner.maxX + 0.5 { lines.append([]); x = 0 }
+            lines[lines.count - 1].append((k, s))
             x += s.width + gap
-            rowH = max(rowH, s.height)
+        }
+        let share: CGFloat = justify == "center" ? 0.5 : (justify == "end" ? 1 : 0)
+        var y = rect.minY
+        for line in lines where !line.isEmpty {
+            let lineW = line.reduce(0) { $0 + $1.1.width } + gap * CGFloat(line.count - 1)
+            var lx = inner.minX + max(0, inner.width - lineW) * share
+            let rowH = line.map { $0.1.height }.max() ?? 0
+            for (k, s) in line {
+                k.place(CGRect(origin: CGPoint(x: lx, y: y), size: s))
+                lx += s.width + gap
+            }
+            y += rowH + gap
         }
     }
 }
@@ -867,7 +882,9 @@ final class MUButtonContent: MURowContent {
         if node.padY == nil && node.pad == nil { d.padV = look.padV }
         d.radius = look.radius
         if node.border == nil || node.border == "none", let o = look.outline { d.outline = MU.color(o) }
-        d.minW = look.minWidth; d.minH = look.minHeight
+        // An explicit size wins over the style's minimum, as on web and Android.
+        d.minW = node.w.map { min(look.minWidth, CGFloat($0)) } ?? look.minWidth
+        d.minH = node.h.map { min(look.minHeight, CGFloat($0)) } ?? look.minHeight
         defaults = d
         busy = b.busy == true
         spinner?.removeFromSuperview(); spinner = nil
@@ -974,6 +991,8 @@ final class MUButtonContent: MURowContent {
         let pair = MU.theme.fills[b.tone ?? node.tone ?? ""]
         d.interactive = true
         if glass { d.surface = node.surface ?? "glass" }
+        // Prominent glass is tinted with its tone, like the system's prominent glass, so its white label reads.
+        if style == "glass-prominent" && node.surface == nil { d.glassTint = pair?.fill ?? toneCol }
         if node.bg == nil && !glass {
             if style == "primary" && b.tone == "red" { d.bg = "#FF453A" } else {
                 switch style {

@@ -327,6 +327,15 @@ import UIKit
             if let (c, l) = stops(body) {
                 out = Backdrop(kind: .radial, colors: c, locations: l, center: center)
             } else if let c = color(String(body)) { out = Backdrop(kind: .color(c)) }
+        } else if spec.hasPrefix("vertical:") || spec.hasPrefix("horizontal:") {
+            // vertical:a,b,… runs top to bottom, horizontal:a,b,… leading to trailing (Compose's verticalGradient).
+            let vertical = spec.hasPrefix("vertical:")
+            let body = spec[spec.index(after: spec.firstIndex(of: ":")!)...]
+            if let (c, l) = stops(body) {
+                out = Backdrop(kind: .linear, colors: c, locations: l,
+                               start: vertical ? CGPoint(x: 0.5, y: 0) : CGPoint(x: 0, y: 0.5),
+                               end: vertical ? CGPoint(x: 0.5, y: 1) : CGPoint(x: 1, y: 0.5))
+            } else if let c = color(String(body)) { out = Backdrop(kind: .color(c)) }
         } else if spec.hasPrefix("linear("), let close = spec.firstIndex(of: ")"), let colon = spec[close...].firstIndex(of: ":") {
             let deg = Double(spec[spec.index(spec.startIndex, offsetBy: 7)..<close]) ?? 180
             let rad = (deg - 90) * .pi / 180

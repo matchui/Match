@@ -18,6 +18,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { transcribe } from './stt.mjs';
 
 /**
  * @param {{
@@ -31,6 +32,7 @@ import { spawnSync } from 'node:child_process';
  *   canvasPort?: number,          // Match Canvas, linked from feedback; default 4580
  *   scheme?: string,              // the app's URL scheme, to print its deep links
  *   title?: string,               // the feedback board's title
+ *   transcribe?: boolean,         // voice notes to text via stt.mjs (default true)
  * }} opts
  */
 export function startDevServer(opts) {
@@ -72,6 +74,8 @@ export function startDevServer(opts) {
       mc.screenId ? `- **Match Canvas:** http://localhost:${canvasPort}/?screen=${encodeURIComponent(mc.screenId)}` : null,
       shotAbsPath ? `- **Marked Screenshot:** \`${shotAbsPath}\`` : null,
       item.voicePath ? `- **Voice Note:** \`${item.voicePath}\` (${item.voiceSeconds || '?'}s)` : null,
+      item.voiceTranscript ? `- **Voice Transcript:** ${item.voiceTranscript}` : null,
+      item.voiceTranscriptError ? `- **Voice Transcript:** not available (${item.voiceTranscriptError})` : null,
       item.device?.model ? `- **Device:** ${item.device.model} (${item.device.os || ''}${screenStr ? ` · ${screenStr}` : ''})` : null,
       mc.liveReloadRev ? `- **Live Reload Rev:** r${mc.liveReloadRev}` : null,
       '',
@@ -323,6 +327,20 @@ export function startDevServer(opts) {
         if (shotAbsPath) console.log(`           shot:     ${shotAbsPath}`);
         if (voiceAbsPath) console.log(`           voice:    ${voiceAbsPath} (${item.voiceSeconds || '?'}s)`);
         broadcast({ type: 'feedback', item });
+        if (voiceAbsPath && opts.transcribe !== false) {
+          // Speech to text on this Mac (stt.mjs); the report is rewritten with the transcript, or with why there is none.
+          transcribe(voiceAbsPath).then(
+            (r) => { item.voiceTranscript = r.text || '(no speech heard)'; },
+            (e) => { item.voiceTranscriptError = e.message; },
+          ).then(() => {
+            fs.writeFileSync(path.join(itemDir, 'report.json'), JSON.stringify(item, null, 2));
+            fs.writeFileSync(path.join(itemDir, 'annotation.md'), buildAgentMarkdown(item, shotAbsPath));
+            console.log(item.voiceTranscript
+              ? `[feedback] TRANSCRIPT ${id}: ${item.voiceTranscript}`
+              : `[feedback] TRANSCRIPT ${id} unavailable: ${item.voiceTranscriptError}`);
+            broadcast({ type: 'feedback', item });
+          });
+        }
         res.writeHead(201, { 'content-type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ id }));
       } catch (e) {

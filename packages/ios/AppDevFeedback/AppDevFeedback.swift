@@ -64,6 +64,7 @@ public enum AppDevFeedback {
         guard started, !presenting, conversationsNav?.presentingViewController == nil, let window = keyWindow(),
               let top = presenter(from: window.rootViewController) else { return }
         let shot = screenshot(of: window)           // before presenting anything
+        willShow()
         let device = deviceInfo(window: window, view: viewName(top))
         presenting = true
         let sheet = FeedbackViewController(image: shot, device: device, askContact: askContact, voice: voiceAvailable) { result in
@@ -87,6 +88,9 @@ public enum AppDevFeedback {
     public static var onPatchRevert: (@MainActor (String) -> Void)?
     public static var activePatch: String? { UserDefaults.standard.string(forKey: activePatchKey) }
     public static var reportTransform: @MainActor (Data) -> Data = { $0 }
+    /// Runs as the sheet opens, before it covers the app: whatever names the screen being reported
+    /// (Match's live reload) takes its snapshot here, since the screens below disappear once it is up.
+    public static var willShow: @MainActor () -> Void = {}
 
     // MARK: State
 

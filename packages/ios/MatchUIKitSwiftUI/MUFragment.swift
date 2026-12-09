@@ -95,7 +95,7 @@ public struct MUFragment: UIViewRepresentable {
 
 /// One slot's SwiftUI view inside the UIKit tree. A stopgap for existing SwiftUI slot views:
 /// a new slot view is a UIView (docs/ADOPTION_GUIDE.md, section 4).
-final class MUSwiftUISlotView: UIView, MUSlotUpdating {
+final class MUSwiftUISlotView: UIView, MUSlotUpdating, MUSlotHugging {
     private let hosting = UIHostingController(rootView: AnyView(EmptyView()))
     private weak var owner: MUFragment.Coordinator?
     private var slot: MatchSlot
@@ -121,6 +121,7 @@ final class MUSwiftUISlotView: UIView, MUSlotUpdating {
     func apply() {
         guard let owner else { return }
         hosting.rootView = owner.content(slot)
+        idealCache = nil
         checkHeight()
     }
 
@@ -130,6 +131,19 @@ final class MUSwiftUISlotView: UIView, MUSlotUpdating {
         let w = bounds.width > 0 ? bounds.width : (window?.bounds.width ?? 390)
         let h = hosting.sizeThatFits(in: CGSize(width: w, height: .greatestFiniteMagnitude)).height
         return CGSize(width: UIView.noIntrinsicMetric, height: h.isFinite && h < 5000 ? h.rounded(.up) : UIView.noIntrinsicMetric)
+    }
+
+    /// The SwiftUI view's own width (an 80 pt avatar) for a row to hug, or nil for a view that takes
+    /// what it is given. Asked of the engine only for a slot in a row, once per content change.
+    private var idealCache: CGFloat??
+
+    var idealSlotWidth: CGFloat? {
+        if let cached = idealCache { return cached }
+        let screen = window?.bounds.width ?? 390
+        let ideal = hosting.sizeThatFits(in: CGSize(width: screen, height: .greatestFiniteMagnitude)).width
+        let w: CGFloat? = ideal.isFinite && ideal > 0 && ideal < screen * 0.9 ? ideal.rounded(.up) : nil
+        idealCache = .some(w)
+        return w
     }
 
     override func layoutSubviews() {

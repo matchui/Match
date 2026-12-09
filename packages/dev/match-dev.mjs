@@ -288,6 +288,7 @@ export function ensureIos() {
   const runningKey = fs.existsSync(path.join(work, 'ios.key')) ? fs.readFileSync(path.join(work, 'ios.key'), 'utf8') : ''
   if (pid && alive(pid) && runningKey === b.key) return { ...b, started: false }
   if (pid && alive(pid)) process.kill(pid)
+  killStrayIosHosts()
   fs.rmSync(path.join(work, 'ios.pid'), { force: true })
   // Through LaunchServices (a Catalyst app run as a bare executable violates
   // its launch constraints). Retried: a relaunch right after a kill can fail.
@@ -390,6 +391,14 @@ export function stop() {
     if (pid && alive(pid)) process.kill(pid)
     fs.rmSync(path.join(work, name), { force: true })
   }
+  killStrayIosHosts()
+}
+
+/** Every iOS host serving this checkout, not just the one in ios.pid: hosts launch through
+ *  LaunchServices (`open -n`), so a retried or raced launch can leave a second one behind that
+ *  answers renders from an old build and hides every engine change made since. */
+function killStrayIosHosts() {
+  run('pkill', ['-f', `MatchDevHost.app/Contents/MacOS/MatchDevHost --dir ${work}$`], { allowFail: true })
 }
 
 // ── Android (Compose Desktop) ───────────────────────────────────────────

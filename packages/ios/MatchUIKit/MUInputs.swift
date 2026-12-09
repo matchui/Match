@@ -34,6 +34,10 @@ final class MUInputContent: MUContent, UITextFieldDelegate, UITextViewDelegate, 
             let s = UISlider()
             s.addAction(UIAction { [weak self, weak s] _ in if let s { self?.send(String(format: "%.2f", self?.stepped(Double(s.value)) ?? 0)) } }, for: .valueChanged)
             v = s
+        case "slide":
+            let s = MUSlideConfirm()
+            s.onConfirm = { [weak self] in self?.send(self?.input?.value ?? "1") }
+            v = s
         case "stepper":
             let s = UIStepper()
             s.addAction(UIAction { [weak self, weak s] _ in if let s { self?.send(String(Int(s.value.rounded()))) } }, for: .valueChanged)
@@ -150,6 +154,10 @@ final class MUInputContent: MUContent, UITextFieldDelegate, UITextViewDelegate, 
             s.maximumValue = Float(i.max ?? 100)
             if !s.isTracking { s.value = Float(Double(i.value ?? "") ?? (i.min ?? 0)) }
             s.isEnabled = enabled
+        case let s as MUSlideConfirm:
+            s.text = i.placeholder?.renderedString ?? i.label?.renderedString ?? ""
+            s.tint = tint ?? .systemRed
+            s.enabled = enabled
         case let s as UIStepper:
             s.minimumValue = i.min ?? 0
             s.maximumValue = i.max ?? 100
@@ -398,6 +406,7 @@ final class MUInputContent: MUContent, UITextFieldDelegate, UITextViewDelegate, 
         guard let c = control else { return .zero }
         switch c {
         case is UISlider: return CGSize(width: w ?? 200, height: max(c.intrinsicContentSize.height, 30))
+        case is MUSlideConfirm: return CGSize(width: w ?? 320, height: MUSlideConfirm.height)
         case let t as UITextView:
             let width = w ?? 240
             let lh = t.font?.lineHeight ?? 20
@@ -575,5 +584,109 @@ final class MUToggleContent: MUContent {
         let ls = MU.textSize(string, font: font, width: max(10, rect.width - ss.width - 8), lines: 0)
         label.frame = CGRect(x: rect.minX, y: MU.px(rect.midY - ls.height / 2), width: ls.width, height: ls.height)
         sw.frame = CGRect(x: rect.maxX - ss.width, y: MU.px(rect.midY - ss.height / 2), width: ss.width, height: ss.height)
+    }
+}
+
+// MARK: - Slide to confirm (`kind: "slide"`)
+
+/// A capsule the person drags a knob across to confirm something that must not happen by accident
+/// (stop a recording). Reaching the end sends "1" once; letting go short of it springs back.
+final class MUSlideConfirm: UIView {
+    static let height: CGFloat = 64
+    var onConfirm: (() -> Void)?
+    var text = "" { didSet { label.text = text } }
+    var tint: UIColor = .systemRed { didSet { rim.strokeColor = tint.withAlphaComponent(0.55).cgColor } }
+    var enabled = true { didSet { alpha = enabled ? 1 : 0.45; pan.isEnabled = enabled } }
+
+    private let track = UIView()
+    private let label = UILabel()
+    private let knob = UIView()
+    private let square = UIView()
+    private let rim = CAShapeLayer()
+    private lazy var pan = UIPanGestureRecognizer(target: self, action: #selector(dragged(_:)))
+    private var offset: CGFloat = 0
+    private var fired = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        track.backgroundColor = UIColor.label.withAlphaComponent(0.08)
+        addSubview(track)
+        label.font = .systemFont(ofSize: 20, weight: .regular)
+        label.textColor = .secondaryLabel
+        label.textAlignment = .center
+        addSubview(label)
+        knob.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.16, alpha: 1) : UIColor(white: 0.22, alpha: 1) }
+        knob.layer.shadowColor = UIColor.black.cgColor
+        knob.layer.shadowOpacity = 0.25
+        knob.layer.shadowRadius = 6
+        knob.layer.shadowOffset = CGSize(width: 0, height: 2)
+        rim.fillColor = nil
+        rim.lineWidth = 1.5
+        knob.layer.addSublayer(rim)
+        square.backgroundColor = .white
+        square.layer.cornerRadius = 4
+        square.layer.cornerCurve = .continuous
+        knob.addSubview(square)
+        addSubview(knob)
+        knob.addGestureRecognizer(pan)
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    private var knobD: CGFloat { bounds.height - 8 }
+    private var travel: CGFloat { max(0, bounds.width - knobD - 8) }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        track.frame = bounds
+        track.layer.cornerRadius = bounds.height / 2
+        track.layer.cornerCurve = .continuous
+        let d = knobD
+        knob.frame = CGRect(x: 4 + offset, y: 4, width: d, height: d)
+        knob.layer.cornerRadius = d / 2
+        rim.path = UIBezierPath(ovalIn: knob.bounds.insetBy(dx: 0.75, dy: 0.75)).cgPath
+        let s = d * 0.34
+        square.frame = CGRect(x: (d - s) / 2, y: (d - s) / 2, width: s, height: s)
+        let textX = 4 + d + 8
+        label.frame = CGRect(x: textX, y: 0, width: max(0, bounds.width - textX - bounds.height / 2), height: bounds.height)
+        label.alpha = travel > 0 ? max(0, 1 - offset / (travel * 0.6)) : 1
+        accessibilityLabel = text
+    }
+
+    override func accessibilityActivate() -> Bool { confirm(); return true }
+
+    private func confirm() {
+        guard enabled, !fired else { return }
+        fired = true
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        onConfirm?()
+        // The screen that follows replaces this control; if it stays, it resets for the next use.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.reset(animated: true) }
+    }
+
+    private func reset(animated: Bool) {
+        fired = false
+        offset = 0
+        let apply = { self.setNeedsLayout(); self.layoutIfNeeded() }
+        if animated { UIView.animate(withDuration: 0.45, delay: 0, usingSpringWithDamping: 0.7, initialSpringVelocity: 0, options: [.allowUserInteraction], animations: apply) } else { apply() }
+    }
+
+    @objc private func dragged(_ g: UIPanGestureRecognizer) {
+        guard !fired else { return }
+        switch g.state {
+        case .changed:
+            offset = min(max(0, g.translation(in: self).x), travel)
+            setNeedsLayout(); layoutIfNeeded()
+        case .ended, .cancelled, .failed:
+            if travel > 0, offset >= travel * 0.92, g.state == .ended {
+                offset = travel
+                setNeedsLayout(); layoutIfNeeded()
+                confirm()
+            } else {
+                reset(animated: true)
+            }
+        default: break
+        }
     }
 }

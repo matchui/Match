@@ -215,7 +215,15 @@ public final class MatchDevLiveReload {
         public let recordedAt: Int
     }
 
-    public private(set) var activeScreenContext: ScreenContext?
+    /// The screen a report is about: the most recently shown of the screens still on display.
+    public var activeScreenContext: ScreenContext? { shown.last }
+    /// The context taken as a feedback sheet opened: the sheet covers the app, so the screens
+    /// under it report themselves gone before the report is sent.
+    @ObservationIgnored private var frozen: ScreenContext?
+    public func freezeContext() { frozen = shown.last }
+    /// Screens on display, oldest first. A host kept alive off screen (another tab, a covered sheet)
+    /// forgets itself when it disappears, so it can't claim reports about the screen in front.
+    @ObservationIgnored private var shown: [ScreenContext] = []
 
     private init() {
         self.enabled = UserDefaults.standard.bool(forKey: Self.enabledKey)
@@ -225,19 +233,28 @@ public final class MatchDevLiveReload {
     private var on: Bool { allowed && enabled }
 
     /// The screen on display, attached to a feedback report.
+    /// A host calls this each time it renders while on screen (and again when it reappears).
     public func recordActiveScreen(id: String, part: String, factsJSON: String, screenJSON: String) {
         guard allowed else { return }
-        activeScreenContext = ScreenContext(
+        shown.removeAll { $0.screenId == id && $0.part == part }
+        shown.append(ScreenContext(
             screenId: id, part: part, sourceFile: sourceFile(id),
             factsJSON: String(factsJSON.prefix(4000)), screenJSONLength: screenJSON.utf8.count,
             liveReloadRev: rev, recordedAt: Int(Date().timeIntervalSince1970 * 1000)
-        )
+        ))
+        if shown.count > 16 { shown.removeFirst(shown.count - 16) }
+    }
+
+    /// A host calls this when it leaves the screen; the context falls back to what is still shown.
+    public func forgetActiveScreen(id: String, part: String) {
+        shown.removeAll { $0.screenId == id && $0.part == part }
     }
 
     /// Adds `"matchContext": {…}` to a feedback report's JSON (AppDevFeedback.reportTransform).
     public func attachContext(to reportJSON: Data) -> Data {
+        defer { frozen = nil }
         guard allowed,
-              let ctx = activeScreenContext,
+              let ctx = frozen ?? activeScreenContext,
               let ctxData = try? JSONEncoder().encode(ctx),
               let ctxStr = String(data: ctxData, encoding: .utf8),
               var raw = String(data: reportJSON, encoding: .utf8),

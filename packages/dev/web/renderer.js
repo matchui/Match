@@ -127,6 +127,13 @@ function applyBgSpec(e, bg) {
     e.style.background = stops.length > 1 ? `radial-gradient(ellipse 90% 55% at ${cx}% ${cy}%, ${stops.join(', ')})` : stops[0]
     return
   }
+  // vertical:a,b,… runs top to bottom, horizontal:a,b,… leading to trailing (as Compose's verticalGradient).
+  const axis = raw.match(/^(vertical|horizontal):(.*)$/)
+  if (axis) {
+    const stops = axis[2].split(',').map((s) => s.trim()).filter(Boolean)
+    e.style.background = stops.length > 1 ? `linear-gradient(${axis[1] === 'vertical' ? 180 : 90}deg, ${stops.join(', ')})` : stops[0]
+    return
+  }
   const lin = raw.match(/^linear\(([-0-9.]+)\):(.*)$/)
   if (lin) {
     const deg = parseFloat(lin[1]) || 180
@@ -948,7 +955,9 @@ export function renderMatchScreen(
         if (Array.isArray(n.items) && n.items.length) {
           const wrap = el('div', 'm-menu-wrap')
           const circle = n.ms === 'circle'
-          const trig = el('button', circle ? 'm-btn m-btn-icon m-glass' : 'm-menu-trigger')
+          const trig = el('button', circle ? 'm-btn m-btn-icon m-glass'
+            : 'm-menu-trigger' + (n.ms ? ` m-menu-${n.ms}` : '') + (n.compact ? ' m-menu-compact' : ''))
+          addTone(trig, n.tone)
           trig.type = 'button'
           if (circle) {
             trig.style.cssText = 'width:50px;height:50px;min-height:50px;border-radius:9999px'
@@ -1012,6 +1021,40 @@ export function renderMatchScreen(
       }
 
       case 'input': {
+        if (n.kind === 'slide') {
+          // Slide to confirm: drag the knob to the end; let go early and it springs back.
+          const wrap = el('div', 'm-slide')
+          if (n.tone) addTone(wrap, n.tone)
+          if (n.off) wrap.classList.add('m-off')
+          const label = el('span', 'm-slide-label', fmt.textOf(n.ph || n.label || ''))
+          const knob = el('div', 'm-slide-knob')
+          knob.append(el('span', 'm-slide-square'))
+          wrap.append(label, knob)
+          let startX = 0, x = 0, dragging = false
+          const travel = () => Math.max(0, wrap.clientWidth - knob.offsetWidth - 8)
+          const place = (animate) => {
+            knob.style.transition = animate ? 'transform .35s cubic-bezier(.3,1.4,.6,1)' : 'none'
+            knob.style.transform = `translateX(${x}px)`
+            label.style.opacity = String(Math.max(0, 1 - x / (travel() * 0.6 || 1)))
+          }
+          knob.addEventListener('pointerdown', (ev) => {
+            if (n.off) return
+            dragging = true; startX = ev.clientX - x; knob.setPointerCapture(ev.pointerId)
+          })
+          knob.addEventListener('pointermove', (ev) => {
+            if (!dragging) return
+            x = Math.min(Math.max(0, ev.clientX - startX), travel()); place(false)
+          })
+          const end = () => {
+            if (!dragging) return
+            dragging = false
+            if (x >= travel() * 0.92 && n.a) { x = travel(); place(false); ctx.onTap(n.a, n.v || '1') }
+            x = 0; place(true)
+          }
+          knob.addEventListener('pointerup', end)
+          knob.addEventListener('pointercancel', end)
+          return wrap
+        }
         if (n.kind === 'slider') {
           const inp = el('input', 'm-slider')
           inp.type = 'range'

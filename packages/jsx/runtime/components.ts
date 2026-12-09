@@ -863,6 +863,19 @@ export const Slider = 'slider' as unknown as Primitive<{
   onChange?: (val: string) => void;
 }>;
 
+/** A capsule the person drags a knob across to confirm (stop a recording): the action fires with "1"
+ *  once the knob reaches the end; let go early and it springs back. */
+export const SlideConfirm = 'slideconfirm' as unknown as Primitive<{
+  id?: string;
+  label: TextProp;
+  tone?: Tone;
+  disabled?: boolean;
+  action?: string;
+  /** What the action receives on confirm (default "1"). */
+  arg?: string;
+  onConfirm?: () => void;
+}>;
+
 export const Dot = 'dot' as unknown as Primitive<{
   id?: string;
   tone: Tone;
