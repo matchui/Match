@@ -187,6 +187,37 @@ struct MUChromeDefaults {
     private var tapTarget: MatchTap?
     private var highlights = false
 
+    /// A tappable stack or row without a label of its own is one button that reads its words, as SwiftUI's
+    /// `.accessibilityElement(children: .combine)` does; one holding a control or another tap stays open.
+    private var combinesWords: Bool {
+        tapTarget != nil && (node.a11yLabel ?? "").isEmpty && [.vstack, .zstack, .row, .flow].contains(kind)
+    }
+
+    override var isAccessibilityElement: Bool {
+        get { combinesWords ? !Self.holdsTap(self) : super.isAccessibilityElement }
+        set { super.isAccessibilityElement = newValue }
+    }
+
+    override var accessibilityLabel: String? {
+        get { combinesWords ? Self.words(in: self) : super.accessibilityLabel }
+        set { super.accessibilityLabel = newValue }
+    }
+
+    private static func holdsTap(_ view: UIView) -> Bool {
+        view.subviews.contains { s in s is UIControl || (s as? MUNodeView)?.tapTarget != nil || holdsTap(s) }
+    }
+
+    private static func words(in view: UIView) -> String? {
+        var out: [String] = []
+        func walk(_ v: UIView) {
+            for s in v.subviews where !s.isHidden && !s.accessibilityElementsHidden {
+                if let l = s as? UILabel { if let t = l.text, !t.isEmpty { out.append(t) } } else { walk(s) }
+            }
+        }
+        walk(view)
+        return out.isEmpty ? nil : out.joined(separator: ", ")
+    }
+
     private var sizeCache: [(MUProposal, CGSize)] = []
     private var needsPlace = true
     private var fresh = true
@@ -441,6 +472,8 @@ struct MUChromeDefaults {
         let interactive = n.hitTest != false && n.disabled != true
         if isUserInteractionEnabled != interactive { isUserInteractionEnabled = interactive }
 
+        // The node's id, so UI tests find what the screen names (`app.buttons["save"]`).
+        accessibilityIdentifier = n.id
         // Fast exit for the common node with no interaction or effect modifiers.
         tapTarget = content.handlesTap ? nil : n.tap
         highlights = false

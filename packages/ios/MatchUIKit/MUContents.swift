@@ -962,6 +962,7 @@ final class MUButtonContent: MURowContent {
             control.showsMenuAsPrimaryAction = false
         }
         control.accessibilityLabel = node.a11yLabel ?? b.label?.renderedString ?? MU.sfSymbol(b.icon)
+        control.accessibilityIdentifier = node.id
         host.bringSubviewToFront(control)
     }
 
@@ -974,6 +975,8 @@ final class MUButtonContent: MURowContent {
         let pair = MU.theme.fills[b.tone ?? node.tone ?? ""]
         d.interactive = true
         if glass { d.surface = node.surface ?? "glass" }
+        // Prominent glass is tinted with the button's tone (SwiftUI `.glassProminent`), which the words read on.
+        if style == "glass-prominent" && node.bg == nil && node.surface == nil { d.glassTint = pair?.fill ?? toneCol }
         if node.bg == nil && !glass {
             if style == "primary" && b.tone == "red" { d.bg = "#FF453A" } else {
                 switch style {
