@@ -1,8 +1,9 @@
 import SwiftUI
 import UIKit
 
-// The iOS lane of tools/match-dev: the app's real Match renderer
-// (OnlyTrails/MatchUI) and theme files compiled alone into a hidden Mac
+// The iOS lane of tools/match-dev: the app's real Match renderer (the UIKit
+// engine, Packages/MatchUIKit, behind OnlyTrails/MatchUI/MatchUIKitBridge's
+// MatchPartsView) and theme files compiled alone into a hidden Mac
 // Catalyst app, so a screen draws through SwiftUI + UIKit without building
 // the app or booting a simulator. It renders what tools/match-dev asks in
 // <dir>/req.json and writes <dir>/out/ios/<seq>-<name>.png plus
@@ -29,19 +30,31 @@ struct DevSlot: View {
         Text("slot: \(slot.name)")
             .font(.system(size: 12, design: .monospaced))
             .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, minHeight: 44)
+            .lineLimit(1)
+            .padding(.horizontal, 10)
+            .frame(minWidth: 44, minHeight: 44)
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4])).foregroundStyle(.secondary))
     }
 }
 
+/// As MatchHostView draws a screen by default: lead, peek, body and foot in one engine fragment.
 struct DevScreen: View {
     let screen: MatchScreen
+    let engine: MatchEngineScreen?
     let cockpit: Bool
     var body: some View {
         let ctx = MatchContext(onTap: { _, _ in }, slot: { (s: MatchSlot) in DevSlot(slot: s) })
         VStack(alignment: .leading, spacing: OTSpace.lg) {
-            MatchScreenView(screen: screen, context: ctx, spacing: OTSpace.lg)
-            if !screen.foot.isEmpty { MatchNodesView(nodes: screen.foot, context: ctx, spacing: 10) }
+            MatchPartsView(screen: engine, parts: [.lead, .peek, .body, .foot], context: ctx, spacing: OTSpace.lg)
+            if let sh = screen.sheet {
+                VStack(alignment: .leading, spacing: OTSpace.lg) {
+                    if let title = sh.title { Text(MatchFormat.string(title)).font(.system(size: 20, weight: .bold)) }
+                    MatchPartsView(screen: engine, parts: [.sheetBody], context: ctx, spacing: OTSpace.lg)
+                    if !sh.foot.isEmpty { MatchPartsView(screen: engine, parts: [.sheetFoot], context: ctx, spacing: 10) }
+                }
+                .padding(20)
+                .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 24))
+            }
             if let d = screen.dialog { DevAlert(dialog: d) }
         }
         .padding(16)
@@ -65,7 +78,9 @@ struct DevAlert: View {
             Text(b.label.map(MatchFormat.string) ?? "")
                 .font(.system(size: 17, weight: b.style == .cancel ? .semibold : .regular))
                 .foregroundStyle(b.tone == .red ? Color.red : Color.accentColor)
-                .frame(maxWidth: .infinity, minHeight: 44)
+                .lineLimit(1)
+            .padding(.horizontal, 10)
+            .frame(minWidth: 44, minHeight: 44)
         }
         VStack(spacing: 0) {
             VStack(spacing: 4) {
@@ -135,9 +150,13 @@ struct DevAlert: View {
         let style: UIUserInterfaceStyle = (r.dark ?? false) ? .dark : .light
         window.overrideUserInterfaceStyle = style
         var files: [String] = []
-        for item in r.items {
+        // The raw JSON of each item's screen, for the engine's own decoder.
+        let raw = ((try? JSONSerialization.jsonObject(with: (try? Data(contentsOf: dir.appendingPathComponent("req.json"))) ?? Data())) as? [String: Any])?["items"] as? [[String: Any]] ?? []
+        for (i, item) in r.items.enumerated() {
             let cockpit = r.colors == "cockpit"
-            let view = DevScreen(screen: item.screen, cockpit: cockpit)
+            let json = i < raw.count ? (try? JSONSerialization.data(withJSONObject: raw[i]["screen"] ?? [:])) : nil
+            let engine = json.flatMap { MatchEngineScreen.decode($0) }
+            let view = DevScreen(screen: item.screen, engine: engine, cockpit: cockpit)
                 .frame(width: width, alignment: .topLeading)
                 .background(cockpit ? OTDark.cardBG : OT.appBG)
                 .environment(\.dynamicTypeSize, (r.big ?? false) ? .accessibility2 : .large)
@@ -152,7 +171,10 @@ struct DevAlert: View {
             host.view.frame = CGRect(origin: .zero, size: CGSize(width: width, height: ceil(size.height)))
             window.rootViewController?.view.addSubview(host.view)
             host.view.setNeedsLayout(); host.view.layoutIfNeeded()
-            try? await Task.sleep(for: .milliseconds(40))
+            try? await Task.sleep(for: .milliseconds(120))
+            host.view.setNeedsLayout(); host.view.layoutIfNeeded()
+            let fitted = host.sizeThatFits(in: CGSize(width: width, height: 20000))
+            if abs(fitted.height - host.view.bounds.height) > 0.5 { host.view.frame.size.height = ceil(fitted.height); host.view.layoutIfNeeded(); try? await Task.sleep(for: .milliseconds(40)) }
             let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 2; fmt.opaque = true
             let bounds = host.view.bounds
             let img = UIGraphicsImageRenderer(size: bounds.size, format: fmt).image { _ in

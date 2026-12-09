@@ -12,6 +12,13 @@ const here = path.dirname(new URL(import.meta.url).pathname)
 const cfg = loadMatchConfig()
 const root = cfg.appRoot
 const webDir = path.join(here, 'web')
+// The project's icon table (schema iconGlyphs), as its native apps draw it (web/icons.js reads it).
+const iconGlyphs = (() => {
+  try {
+    const g = JSON.parse(fs.readFileSync(cfg.schema, 'utf8')).iconGlyphs || []
+    return Object.fromEntries(g.filter((x) => x.name && x.sf).map((x) => [x.name, x.sf]))
+  } catch { return {} }
+})()
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -70,6 +77,7 @@ const HARNESS_HTML = `<!doctype html>
   </style>
 </head>
 <body>
+  <script>globalThis.__MATCH_ICON_GLYPHS__ = ${JSON.stringify(iconGlyphs).replace(/</g, '\\u003c')}</script>
   <div id="render-root" class="match-root" data-theme="light" data-platform="ios" data-mode="parity"></div>
   <script type="module">
     import { renderMatchScreen, resetMatchScreenAnim } from '/renderer.js'

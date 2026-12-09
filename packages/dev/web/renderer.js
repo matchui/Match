@@ -40,7 +40,7 @@ export function createFormatter(catalog, locale = 'en') {
     if (kind === 0) return { v: '—', u: '', unit: 0 }
     if (kind === 4) return { v: tr('navigate.arrived'), u: '', unit: 0 }
     if (kind === 3) {
-      const formatted = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' })
+      const formatted = new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' })
         .format(new Date(value * 1000))
       return { v: formatted, u: '', unit: 0 }
     }
@@ -184,7 +184,8 @@ function applyContainerStyle(e, n) {
   if (n.nw !== undefined) e.style.minWidth = n.nw + 'px'
   if (n.nh !== undefined) e.style.minHeight = n.nh + 'px'
   if (n.mh !== undefined) e.style.maxHeight = n.mh + 'px'
-  if (n.fill === true && n.w === undefined) e.style.width = '100%'
+  // fill: the whole width in a column, the leftover width in a row (both natives).
+  if (n.fill === true && n.w === undefined) { e.style.width = '100%'; e.classList.add('m-grow') }
   if (n.fill === false && n.w === undefined) e.style.width = 'fit-content'
   if (n.sh) {
     if (n.sh === 'lifted') e.style.boxShadow = '0 10px 24px rgba(0,0,0,0.38)'
@@ -230,6 +231,51 @@ function addTone(elNode, tone, applyColor = false) {
   elNode.classList.add('m-tone-' + tone)
   if (applyColor) elNode.classList.add('m-toned')
   return elNode
+}
+
+/** Whether a node takes all the width it is offered on the natives: it fills, it flexes, or it holds a
+ *  row with a flexible child (a spacer), however deep in plain stacks. SwiftUI and Compose propagate that
+ *  up; a centred z-stack layer that wants width is therefore as wide as the box, not its content. */
+// `fit: "stack"` (both natives): a row goes one-under-another when its children's
+// one-line widths plus gaps exceed it, a flex child (it wraps) counting at most a
+// quarter of the row. Outer rows first, since inner rows measure inside them.
+function applyFitStack(root) {
+  for (const row of root.querySelectorAll('.m-row.m-fit-stack')) {
+    const cs = getComputedStyle(row)
+    const avail = row.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)
+    if (!(avail > 0)) continue
+    const kids = [...row.children].filter((k) => !k.classList.contains('m-spacer') && getComputedStyle(k).display !== 'none')
+    if (kids.length < 2) continue
+    let total = (parseFloat(cs.columnGap) || 0) * (kids.length - 1)
+    for (const k of kids) {
+      const saved = [k.style.flex, k.style.width, k.style.minWidth, k.style.maxWidth]
+      k.style.flex = '0 0 auto'; k.style.width = 'max-content'; k.style.minWidth = '0'; k.style.maxWidth = 'none'
+      const ideal = k.getBoundingClientRect().width
+      ;[k.style.flex, k.style.width, k.style.minWidth, k.style.maxWidth] = saved
+      const flexes = k.classList.contains('m-grow') || parseFloat(k.style.flexGrow || (k.style.flex || '').split(' ')[0]) > 0
+      total += flexes ? Math.min(ideal, avail / 4) : ideal
+    }
+    if (total <= avail + 0.5) continue
+    row.classList.add('m-stacked')
+    row.style.flexDirection = 'column'
+    row.style.alignItems = 'flex-start'
+    for (const k of kids) if (k.style.flex) { k.style.flex = '0 0 auto'; k.style.alignSelf = 'stretch' }
+  }
+}
+
+function wantsWidth(n) {
+  if (!n || typeof n !== 'object' || n.w !== undefined || n.fill === false) return false
+  if (n.fill === true || (typeof n.flex === 'number' && n.flex > 0)) return true
+  const kids = Array.isArray(n.c) ? n.c : []
+  if (n.t === 'row') return kids.some((c) => hasFlex(c) || wantsWidth(c))
+  if (n.t === 'stack') return kids.some(wantsWidth)
+  return false
+}
+
+/** A screen-level node (body/foot): Android's MatchNodes gives each one the full width. */
+function markTop(e) {
+  if (e && e.nodeType === 1) e.classList.add('m-top')
+  return e
 }
 
 function hasFlex(child) {
@@ -644,6 +690,8 @@ export function renderMatchScreen(
 
   const styleTextEl = (e, t, fallbackTone) => {
     addTone(e, t.tone || fallbackTone, !!(t.tone || fallbackTone))
+    // Native text never takes a parent's tone: a badge without its own is green.
+    if (t.s === 'badge' && !(t.tone || fallbackTone)) e.style.setProperty('--m-tone', 'initial')
     if (t.color) e.style.color = t.color
     if (t.sz) e.style.fontSize = t.sz + 'px'
     if (t.wt && WEIGHT_MAP[t.wt]) e.style.fontWeight = String(WEIGHT_MAP[t.wt])
@@ -835,7 +883,14 @@ export function renderMatchScreen(
         }
         appendChildrenWithLayers(e, n, kids, (child) => {
           const k = renderNode(child)
-          if (isZ && k.nodeType === 1 && !k.classList.contains('m-layer')) k.style.gridArea = '1 / 1'
+          if (isZ && k.nodeType === 1 && !k.classList.contains('m-layer')) {
+            k.style.gridArea = '1 / 1'
+            // A layer with flexible content takes the box's whole width (SwiftUI/Compose expand it).
+            if (wantsWidth(child)) {
+              k.style.justifySelf = 'stretch'
+              k.style.minWidth = '0'
+            }
+          }
           e.append(k)
         })
         return e
@@ -843,7 +898,7 @@ export function renderMatchScreen(
 
       case 'row': {
         const kids = n.c || []
-        const e = addTone(el('div', 'm-row' + (n.fit === 'wrap' ? ' m-wrap' : '')), n.tone)
+        const e = addTone(el('div', 'm-row' + (n.fit === 'wrap' ? ' m-wrap' : n.fit === 'stack' ? ' m-fit-stack' : '')), n.tone)
         e.style.display = 'flex'
         e.style.flexDirection = 'row'
         const gap = n.gap ?? 0
@@ -902,6 +957,8 @@ export function renderMatchScreen(
           } else {
             if (n.i) trig.append(createIcon(n.i, { size: 16, weight: 'semibold' }))
             if (!n.compact && n.label) trig.append(el('span', '', fmt.textOf(n.label)))
+            // Android menus carry a trailing chevron (MatchMenu.kt); iOS menus don't.
+            if (isAndroid && !n.compact) trig.append(createIcon('chevron-down', { size: 16, weight: 'semibold' }))
           }
           const pop = el('div', 'm-menu-pop')
           for (const item of n.items) {
@@ -926,10 +983,13 @@ export function renderMatchScreen(
         }
         const st = n.s || 'primary'
         const e = addTone(
-          el('button', `m-btn m-btn-${st}` + (n.lit ? ' m-lit' : '') + (n.off ? ' m-off' : '') + (n.sf ? ` m-sf-${n.sf}` : '')),
+          el('button', `m-btn m-btn-${st}` + (n.lit ? ' m-lit' : '') + (n.off ? ' m-off' : '') + (n.sf ? ` m-sf-${n.sf}` : '') +
+            // A glass button is a glass surface on both natives (UIGlassEffect / raised at 72% with a hairline).
+            ((st === 'glass' || st === 'glass-prominent') && !n.sf ? ' m-glass' : '')),
           n.tone,
         )
         e.type = 'button'
+        if (!n.tone) e.style.setProperty('--m-tone', 'initial')
         if (n.off) e.disabled = true
         applyContainerStyle(e, n)
         if ((n.bg || n.sf) && !n.fill && !n.flex && n.w == null) {
@@ -964,7 +1024,7 @@ export function renderMatchScreen(
           return inp
         }
         if (n.kind === 'stepper') {
-          const row = el('div', 'm-switch')
+          const row = el('div', 'm-switch-row')
           const val = Number(n.v ?? n.min ?? 0)
           const min = n.min ?? 0
           const max = n.max ?? 100
@@ -1055,27 +1115,35 @@ export function renderMatchScreen(
           wrap.append(track)
           return wrap
         }
-        const wrap = el('div', 'm-input-wrap')
-        if (n.label) wrap.append(el('div', 'm-text m-t-label', fmt.textOf(n.label)))
-        const inp = el(n.kind === 'multiline' ? 'textarea' : 'input', 'm-input')
-        if (n.kind !== 'multiline') inp.type = n.kind === 'password' ? 'password' : (n.kind === 'number' ? 'number' : (n.kind === 'email' ? 'email' : (n.kind === 'url' ? 'url' : (n.kind === 'phone' ? 'tel' : 'text'))))
+        // A text field as the natives draw it: the label above in its own text style (6 pt gap), then
+        // iOS a filled rounded box (raised, radius 12, 15 pt semibold, 10 × 12 inset, no border) and
+        // Android an OutlinedTextField (hairline outline, radius 12, 56 dp tall, 16 sp regular).
+        const wrap = el('div', 'm-input-group' + (n.off ? ' m-off' : ''))
+        if (n.label) wrap.append(renderNode(n.label.t ? n.label : { t: 'text', s: 'label', ...n.label }))
+        const multiline = n.kind === 'multiline'
+        const box = el('div', 'm-input-box' + (multiline ? ' m-input-multi' : '') + (n.off ? ' m-off' : ''))
+        const inp = el(multiline ? 'textarea' : 'input', 'm-input-el')
+        if (!multiline) inp.type = n.kind === 'password' ? 'password' : (n.kind === 'number' ? 'number' : (n.kind === 'email' ? 'email' : (n.kind === 'url' ? 'url' : (n.kind === 'phone' ? 'tel' : (n.kind === 'search' ? 'search' : 'text')))))
+        else inp.rows = 3
         inp.value = n.v ?? ''
         if (n.ph) inp.placeholder = fmt.textOf(n.ph)
         if (n.off) inp.disabled = true
-        if (n.bg) applyBgSpec(inp, n.bg)
+        if (n.bg) applyBgSpec(box, n.bg)
         if (n.color) inp.style.color = n.color
-        if (n.r !== undefined) inp.style.borderRadius = n.r + 'px'
+        if (n.r !== undefined) box.style.borderRadius = n.r + 'px'
         if (n.sz) inp.style.fontSize = n.sz + 'px'
         if (n.live) inp.oninput = () => n.a && ctx.onTap(n.a, inp.value)
         inp.onchange = () => n.a && ctx.onTap(n.a, inp.value)
-        wrap.append(inp)
+        box.append(inp)
+        wrap.append(box)
         return wrap
       }
 
       case 'toggle': {
-        const row = el('div', 'm-switch' + (n.off ? ' m-off' : ''))
-        row.append(el('div', 'm-text m-t-body', fmt.textOf(n.label)))
-        const btn = el('button', 'm-switch-track' + (n.on ? ' m-on' : ''))
+        // Label leading, switch trailing, as both native renderers lay a labelled toggle out.
+        const row = el('div', 'm-switch-row' + (n.off ? ' m-off' : ''))
+        row.append(el('div', 'm-text m-t-body m-switch-label', fmt.textOf(n.label)))
+        const btn = el('button', 'm-switch-track' + (n.on ? ' on' : ''))
         btn.type = 'button'
         btn.append(el('span', 'm-switch-thumb'))
         if (!n.off) btn.onclick = () => n.a && ctx.onTap(n.a, n.x || '')
@@ -1322,7 +1390,7 @@ export function renderMatchScreen(
   if (screen.lead) root.append(renderNode(screen.lead))
   const hasPeek = screen.peek && screen.peek.length > 0
   if (hasPeek) {
-    for (const n of screen.peek) root.append(renderNode(n))
+    for (const n of screen.peek) root.append(markTop(renderNode(n)))
     if (!hidePeekDivider && screen.body && screen.body.length > 0) root.append(el('div', 'm-peek-divider'))
   }
   if (screen.head && screen.head.length) {
@@ -1385,13 +1453,13 @@ export function renderMatchScreen(
     const wrapped = { t: 'list', s: 'inset', c: bodyNodes }
     root.append(renderNode(wrapped))
   } else {
-    for (const n of bodyNodes) root.append(renderNode(n))
+    for (const n of bodyNodes) root.append(markTop(renderNode(n)))
   }
 
   const footNodes = activePage && activePage.foot ? activePage.foot : (screen.foot || [])
   const appendFoot = (target) => {
     const fcol = el('div', screen.footFloat ? 'm-foot-inline m-foot-float' : 'm-foot-inline')
-    for (const n of footNodes) fcol.append(renderNode(n))
+    for (const n of footNodes) fcol.append(markTop(renderNode(n)))
     if (Array.isArray(screen.tabs) && screen.tabs.length && !activePage) {
       const bar = el('div', 'm-native-tabs')
       bar.style.cssText = 'display:flex;align-items:center;justify-content:space-around;padding:8px 6px 6px;border-radius:999px;background:rgba(28,28,32,0.82);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border:1px solid rgba(255,255,255,0.12);width:100%'
@@ -1489,6 +1557,7 @@ export function renderMatchScreen(
   }
 
   container.append(root)
+  applyFitStack(root)
   const warnings = []
   let resolveWarnings
   const warningsPromise = new Promise((resolve) => { resolveWarnings = resolve })

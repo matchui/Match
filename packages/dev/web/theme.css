@@ -679,9 +679,9 @@ body {
 .m-t-caption { font-size: 0.800em; font-weight: 400; color: var(--m-caption); line-height: 1.28; }
 .m-t-hero    { font-size: 2.267em; font-weight: 700; color: var(--m-ink); line-height: 1.1; font-variant-numeric: tabular-nums; }
 .m-t-value   { font-size: 1.133em; font-weight: 700; color: var(--m-ink); line-height: 1.2; font-variant-numeric: tabular-nums; }
-.m-t-lead    { font-size: 1.000em; font-weight: 600; color: var(--m-ink); line-height: 1.25; letter-spacing: -0.01em; }
+.m-t-lead    { font-size: 1.000em; font-weight: 700; color: var(--m-ink); line-height: 1.25; letter-spacing: -0.01em; }
 .m-t-detail  { font-size: 0.867em; font-weight: 400; color: var(--m-dim); line-height: 1.28; }
-.m-t-mono    { font-size: 0.900em; font-weight: 600; font-family: var(--font-sans); font-variant-numeric: tabular-nums; color: var(--m-ink); }
+.m-t-mono    { font-size: 0.867em; font-weight: 400; font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--m-ink); }
 .m-t-button  { font-size: 1.000em; font-weight: 600; color: var(--m-ink); }
 .m-t-eyebrow { font-size: 0.733em; font-weight: 800; color: var(--m-dim); text-transform: uppercase; letter-spacing: 0.08em; line-height: 1.2; }
 .m-t-badge   {
@@ -693,20 +693,15 @@ body {
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.055em;
-  padding: 2px 6px;
-  border-radius: 5px;
   white-space: nowrap;
+  /* Text only, as both native renderers draw it; a pill around it is the parent's surface. */
   color: var(--m-tone, var(--m-green));
-  background: color-mix(in srgb, var(--m-tone, var(--m-green)) 18%, transparent);
 }
 .match-root[data-platform="android"] .m-t-body { font-weight: 700; }
 .match-root[data-platform="android"] .m-t-hero { font-size: 2.000em; }
 .match-root[data-platform="android"] .m-t-lead { font-weight: 800; }
 .match-root[data-platform="android"] .m-t-badge {
-  border-radius: 6px;
-  padding: 2px 7px;
-  color: var(--m-tone, var(--m-ink));
-  background: color-mix(in srgb, var(--m-tone, var(--m-dim)) 18%, transparent);
+  color: var(--m-tone, var(--m-green));
 }
 
 .m-toned { color: var(--m-tone); }
@@ -764,19 +759,17 @@ body {
 
 /* Cards (borderless on both iOS & Android; 14% tint when toned) */
 .m-card {
+  /* No padding, gap or radius of its own: natives take pad/gap/r from the node (default 0). */
   background: var(--m-raised);
   border: 0;
-  border-radius: 16px;
-  padding: 14px;
+  border-radius: 0;
+  padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0;
   min-width: 0;
   width: 100%;
   transition: transform 110ms ease, background 140ms ease;
-}
-.match-root[data-platform="android"] .m-card {
-  padding: 12px 14px;
 }
 .m-card.m-card-tinted {
   background: color-mix(in srgb, var(--m-tone) 14%, var(--m-raised));
@@ -1001,22 +994,20 @@ body {
 }
 
 .m-btn-tool {
-  flex-direction: column;
+  /* Icon beside the label, as both natives draw a tool button (16 × 11 padding, radius 14, 15 pt label). */
+  flex-direction: row;
   border-radius: 14px;
-  padding: 10px 8px;
-  min-height: 64px;
-  font-size: 0.867em;
+  padding: 11px 16px;
+  min-height: 44px;
+  font-size: 1.000em;
   font-weight: 600;
-  gap: 6px;
-  width: 100%;
+  gap: 7px;
   border: 0;
   background: var(--m-raised);
   color: var(--m-ink);
 }
-.match-root[data-platform="android"] .m-btn-tool {
-  min-height: 56px;
-}
-.m-btn-tool .m-icon { width: 20px; height: 20px; color: var(--m-ink); }
+.m-btn-tool > span:not(.m-icon) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-btn-tool .m-icon { width: 15px; height: 15px; color: var(--m-ink); }
 .m-btn-tool.m-lit {
   border: 1px solid color-mix(in srgb, var(--m-green) 60%, transparent);
   background: color-mix(in srgb, var(--m-green) 16%, transparent);
@@ -1435,45 +1426,59 @@ body {
   border-color: transparent;
 }
 
-/* Input (v2) */
+/* Input: a text field as the natives draw it (MUInputs + the app's MUInputLook on iOS,
+   OutlinedTextField with the app's Material scheme on Android). */
 .m-input-group {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  width: 100%;
+  min-width: 0;
 }
 .m-input-box {
   display: flex;
   align-items: center;
-  gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 38px;
   padding: 10px 12px;
-  min-height: 44px;
   border-radius: 12px;
   background: var(--m-raised);
-  border: 1px solid var(--m-line);
+  border: 0;
 }
-.match-root[data-platform="android"] .m-input-box {
-  min-height: 56px;
-  padding: 14px 16px;
-}
-.match-root[data-platform="android"] textarea.m-input-el {
-  min-height: 76px;
-  line-height: 1.45;
-}
-.m-input-box:focus-within {
-  border-color: var(--m-green);
-}
-.m-input-box.m-off { opacity: 0.5; }
 .m-input-el {
   flex: 1 1 0;
   min-width: 0;
+  margin: 0;
+  padding: 0;
   border: 0;
   outline: 0;
   background: transparent;
   color: var(--m-ink);
-  font: 400 1em/1.3 var(--font-sans);
-  resize: vertical;
+  font: 600 15px/18px var(--font-sans);
+  resize: none;
+  -webkit-appearance: none;
+  appearance: none;
 }
-.m-input-el::placeholder { color: var(--m-dim); }
+.m-input-el::-webkit-search-decoration,
+.m-input-el::-webkit-search-cancel-button { -webkit-appearance: none; }
+/* UIKit's placeholderText: label at 30%. */
+.m-input-el::placeholder { color: color-mix(in srgb, var(--m-ink) 30%, transparent); opacity: 1; }
+.m-input-box.m-input-multi { align-items: flex-start; min-height: 78px; }
+.m-input-box.m-input-multi .m-input-el { align-self: stretch; }
+.m-input-box.m-off, .m-input-group.m-off { opacity: 0.5; }
+
+.match-root[data-platform="android"] .m-input-box {
+  min-height: 56px;
+  padding: 16px;
+  background: transparent;
+  border: 1px solid var(--m-line);
+}
+.match-root[data-platform="android"] .m-input-el {
+  font: 400 16px/24px var(--font-sans);
+}
+.match-root[data-platform="android"] .m-input-el::placeholder { color: var(--m-dim); }
+.match-root[data-platform="android"] .m-input-box.m-input-multi { min-height: 104px; }
 
 /* Chip (v2) */
 .m-chip {
@@ -1928,3 +1933,56 @@ body {
 }
 .m-glass-dark::before,
 .m-glass-dark::after { display: none !important; }
+
+/* Surfaces by name, as both native renderers fill them (MUNodeView.applySurface, MatchRenderer surfaceFill):
+   soft = the tone at 14%, inset = raised at 60%, solid = the tone, elevated = raised. Glass has its own rules. */
+.match-root .m-sf-soft { background: color-mix(in srgb, var(--m-tone, var(--m-ink)) 14%, transparent); }
+.match-root .m-sf-inset { background: color-mix(in srgb, var(--m-raised) 60%, transparent); }
+.match-root .m-sf-solid { background: var(--m-tone, var(--m-green)); }
+.match-root .m-sf-elevated,
+.match-root .m-sf-default { background: var(--m-raised); }
+
+/* In a row a primary or outline button hugs its label on both natives (the text beside it keeps its width). */
+.match-root .m-row > .m-btn-primary:not(.m-grow),
+.match-root .m-row > .m-btn-outline:not(.m-grow) { width: auto; flex: 0 0 auto; align-self: center; }
+/* Default and elevated surfaces carry a hairline on both natives. */
+.match-root .m-sf-default,
+.match-root .m-sf-elevated { border: 1px solid var(--m-line); }
+
+/* Primary and outline buttons as both natives size them (MUButtonLook / MatchButton): 16 × 11 inset,
+   radius 14, 15 pt semibold label, at least 44 tall. Primary keeps its fill-the-width default on iOS. */
+.match-root .m-btn-primary,
+.match-root .m-btn-outline {
+  min-height: 44px;
+  padding: 11px 16px;
+  border-radius: 14px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.match-root .m-btn-outline { background: var(--m-raised); border: 1px solid var(--m-line); color: var(--m-tone, var(--m-ink)); }
+.match-root[data-platform="android"] .m-btn-primary,
+.match-root[data-platform="android"] .m-btn-outline { min-height: 44px; font-size: 15px; font-weight: 600; }
+/* Disabled primary: the same fill, dimmed (iOS and Android both fade it; neither swaps to grey). */
+.match-root[data-platform="ios"] .m-btn-primary:disabled {
+  background: var(--m-green);
+  color: var(--m-green-ink);
+  opacity: 0.4;
+}
+
+/* A 1-wide hairline stack: a vertical divider (its height comes from the node). */
+.m-vdivider { width: 1px; flex: 0 0 1px; align-self: center; background: var(--m-line); }
+
+/* Android: every screen-level node is drawn fillMaxWidth (MatchNodes), buttons included. */
+.match-root[data-platform="android"] .m-top.m-btn { width: 100%; align-self: stretch; }
+/* Android glass-tint: the tone at 18% over the hairline glass (MatchRenderer surfaceFill). */
+.match-root[data-platform="android"] .m-glass.m-glass-tint {
+  background: color-mix(in srgb, var(--m-glass-tint, var(--m-tone, var(--m-green))) 18%, var(--m-bg, transparent));
+}
+/* A lit chip button is filled with its tone (green by default) on both natives. */
+.match-root .m-btn-chip.m-lit {
+  background: var(--m-tone, var(--m-green));
+  border-color: transparent;
+  color: #fff;
+}
+.match-root .m-btn-chip.m-lit .m-text,
+.match-root .m-btn-chip.m-lit .m-icon { color: #fff; }

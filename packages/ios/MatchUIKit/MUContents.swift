@@ -185,7 +185,12 @@ class MURowContent: MUContent {
     private func stacks(_ w: CGFloat?) -> Bool {
         guard fit == "stack", let w, kids.count > 1 else { return false }
         var total = gap * CGFloat(max(0, kids.count - 1))
-        for k in kids where !k.isSpacer { total += k.measure(MUProposal(nil)).width }
+        // A flex child (a text column) wraps, so it only needs a fair share of the
+        // width, not its one-line width: it counts at most a quarter of the row.
+        for k in kids where !k.isSpacer {
+            let ideal = k.measure(MUProposal(nil)).width
+            total += (k.node.flex ?? 0) > 0 ? min(ideal, w / 4) : ideal
+        }
         return total > w + 0.5
     }
 
@@ -230,9 +235,15 @@ class MURowContent: MUContent {
         for (i, k) in kids.enumerated() where !k.isSpacer {
             order.append((i, k.greedyW ? nil : k.measure(MUProposal(nil, p.h)), k.priority))
         }
-        var left = order.count
-        if left > 1 {
+        // A child with `flex` takes what the others leave (Compose `weight`, CSS `flex: 1 1 0`): the
+        // others share the row among themselves first, so a pill beside a flexible label keeps its words
+        // on one line instead of being offered half the row.
+        let flexCount = order.filter { (kids[$0.i].node.flex ?? 0) > 0 }.count
+        var left = order.count - flexCount
+        if order.count > 1 {
             order.sort { a, b in
+                let fa = (kids[a.i].node.flex ?? 0) > 0, fb = (kids[b.i].node.flex ?? 0) > 0
+                if fa != fb { return !fa }
                 if a.pr != b.pr { return a.pr > b.pr }
                 switch (a.ideal, b.ideal) {
                 case (nil, nil): return a.i < b.i
@@ -243,6 +254,7 @@ class MURowContent: MUContent {
             }
         }
         for o in order {
+            if left == 0 { left = flexCount }
             let share = max(0, remaining) / CGFloat(max(left, 1))
             let s: CGSize
             if let ideal = o.ideal { s = ideal.width > share ? kids[o.i].measure(MUProposal(share, p.h)) : ideal } else { s = kids[o.i].measure(MUProposal(share, p.h)) }

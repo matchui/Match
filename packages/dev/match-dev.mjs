@@ -114,7 +114,7 @@ export function checkIcons() {
 function definingFiles(decls) {
   const files = new Set()
   for (const d of decls) {
-    const r = run('rg', ['-l', '--type', 'swift', '^(public |final |private |fileprivate )?' + d + '\\b', path.join(root, 'OnlyTrails')], { allowFail: true })
+    const r = run('grep', ['-rlE', '--include=*.swift', '^(public |final |private |fileprivate )?' + d + '([^A-Za-z0-9_]|$)', path.join(root, 'OnlyTrails')], { allowFail: true })
     const hit = r.stdout.trim().split('\n').filter(Boolean)
     if (!hit.length) throw new Error('no Swift file declares ' + d)
     hit.forEach((f) => files.add(f))
@@ -163,7 +163,8 @@ function extracted(name, header, entries) {
 const iosSources = () => {
   const ui = path.join(root, 'OnlyTrails/MatchUI')
   return [
-    ...fs.readdirSync(ui).filter((f) => f.endsWith('.swift') && f !== 'MatchHostView.swift' && f !== 'MatchJSXCore.swift').map((f) => path.join(ui, f)),
+    // The renderer and its theme only (the hosts, live reload and patch store need the whole app).
+    ...['MatchNode', 'MatchFormat', 'MatchTheme', 'MatchUIKitBridge', 'MatchEnginePart', 'MatchAnim'].map((f) => path.join(ui, f + '.swift')),
     path.join(ui, 'Generated/MatchSchema.swift'),
     ...['Localization', 'Units', 'AppLanguages.generated'].map((f) => path.join(root, 'OnlyTrails/Support', f + '.swift')),
     // OTDesignSystem.swift and its ios-fast split extensions.
@@ -181,11 +182,43 @@ const iosSources = () => {
 
 const iosApp = path.join(cache, 'ios/MatchDevHost.app')
 
+/** The app's UIKit engine (MatchUIKit, then MatchUIKitSwiftUI) as static modules the host links.
+ *  They declare MatchNode/MatchScreen… like the app's generated schema, so each is its own module. */
+function buildEngineModules() {
+  const pkg = path.join(root, 'Packages/MatchUIKit')
+  const dir = path.join(cache, 'ios/modules')
+  const swiftFiles = (d) => fs.readdirSync(d).filter((f) => f.endsWith('.swift')).sort().map((f) => path.join(d, f))
+  const mods = [
+    { name: 'MatchUIKit', srcs: swiftFiles(path.join(pkg, 'Sources')) },
+    { name: 'MatchUIKitSwiftUI', srcs: swiftFiles(path.join(pkg, 'SwiftUI')) },
+  ]
+  const all = mods.flatMap((m) => m.srcs)
+  const key = hashFiles(all, 'modules-v1')
+  const stamp = path.join(dir, 'build.key')
+  if (fs.existsSync(stamp) && fs.readFileSync(stamp, 'utf8') === key) return { dir, key }
+  fs.rmSync(dir, { recursive: true, force: true })
+  fs.mkdirSync(dir, { recursive: true })
+  const sdk = run('xcrun', ['--sdk', 'macosx', '--show-sdk-path']).stdout.trim()
+  for (const m of mods) {
+    const r = run('xcrun', ['swiftc', '-Onone', '-g', '-swift-version', '5', '-parse-as-library', '-target', 'arm64-apple-ios26.0-macabi', '-sdk', sdk,
+      '-F', sdk + '/System/iOSSupport/System/Library/Frameworks', '-I', sdk + '/System/iOSSupport/usr/lib/swift', '-I', dir,
+      '-D', 'DEBUG', '-module-name', m.name, '-emit-module', '-emit-module-path', path.join(dir, m.name + '.swiftmodule'),
+      '-emit-library', '-static', '-o', path.join(dir, 'lib' + m.name + '.a'), ...m.srcs], { allowFail: true })
+    if (r.status !== 0) {
+      const errs = (r.stderr + r.stdout).split('\n').filter((l) => l.includes('error:'))
+      throw new Error(m.name + ' does not compile:\n' + (errs.length ? errs.join('\n') : r.stderr.slice(-4000)))
+    }
+  }
+  fs.writeFileSync(stamp, key)
+  return { dir, key }
+}
+
 /** Compile the iOS renderer alone; skipped when no source changed. */
 export function buildIos() {
   const t = Date.now()
   const srcs = iosSources()
-  const key = hashFiles(srcs, 'v1')
+  const mods = buildEngineModules()
+  const key = hashFiles(srcs, 'v2-uikit' + mods.key)
   const stamp = path.join(cache, 'ios/build.key')
   const exe = path.join(iosApp, 'Contents/MacOS/MatchDevHost')
   const strings = buildIosStrings()
@@ -200,6 +233,7 @@ export function buildIos() {
   const sdk = run('xcrun', ['--sdk', 'macosx', '--show-sdk-path']).stdout.trim()
   const r = run('xcrun', ['swiftc', '-Onone', '-target', 'arm64-apple-ios26.0-macabi', '-sdk', sdk,
     '-F', sdk + '/System/iOSSupport/System/Library/Frameworks', '-I', sdk + '/System/iOSSupport/usr/lib/swift',
+    '-I', mods.dir, '-L', mods.dir, '-lMatchUIKit', '-lMatchUIKitSwiftUI',
     '-D', 'DEBUG', '-module-name', 'MatchDevHost', '-o', nextExe, ...srcs], { allowFail: true })
   if (r.status !== 0) {
     const errs = (r.stderr + r.stdout).split('\n').filter((l) => l.includes('error:'))
@@ -367,7 +401,7 @@ const androidSrc = path.join(cache, 'android/real-src')
 function androidSources() {
   const a = (p) => path.join(root, 'android/app/src/main/java/com/onlytrails', p)
   return [
-    a('ui/match/MatchRenderer.kt'), a('ui/match/MatchIcons.kt'),
+    a('ui/match/MatchRenderer.kt'), a('ui/match/MatchIcons.kt'), a('ui/match/MatchMenu.kt'), a('ui/match/MatchInteractivePrimitives.kt'),
     path.join(genKt, 'MatchIconVectors.kt'), path.join(genKt, 'MatchSchema.kt'),
     a('ui/theme/Tokens.kt'), a('ui/theme/Type.kt'), a('ui/nav/NavCockpitParts.kt'),
     ...fs.readdirSync(path.join(root, 'android/match-schema/src/main/java/com/onlytrails/ui/match'))
@@ -398,6 +432,14 @@ export function buildAndroid() {
   fs.writeFileSync(path.join(androidSrc, 'I18nFormat.kt'), fs.readFileSync(extracted('android/I18nFormat.kt', 'package com.onlytrails.i18n\n', [
     ['android/shared/src/main/java/com/onlytrails/i18n/NativeStrings.kt', 'object I18nFormat {'],
   ]), 'utf8'))
+  // The app's Material colour schemes (OnlyTrailsTheme), so Material components (text fields,
+  // menus) draw with the app's outline and surfaces rather than Material's baseline lavender.
+  const th = 'android/app/src/main/java/com/onlytrails/ui/theme/Theme.kt'
+  fs.writeFileSync(path.join(androidSrc, 'AppColorSchemes.kt'), fs.readFileSync(extracted('android/AppColorSchemes.kt',
+    'package com.onlytrails.ui.theme\nimport androidx.compose.material3.darkColorScheme\nimport androidx.compose.material3.lightColorScheme\nimport androidx.compose.ui.graphics.Color\n', [
+      [th, 'private val LightColors = lightColorScheme('],
+      [th, 'private val DarkColors = darkColorScheme('],
+    ]), 'utf8').replace(/^private val /gm, 'internal val '))
   const ds = 'android/app/src/main/java/com/onlytrails/ui/components/OtDesignSystem.kt'
   const dsImports = fs.readFileSync(path.join(root, ds), 'utf8').split('\n').filter((l) => l.startsWith('import androidx.')).join('\n')
   fs.writeFileSync(path.join(androidSrc, 'OtIconButton.kt'), fs.readFileSync(extracted('android/OtIconButton.kt',
@@ -736,6 +778,7 @@ async function main() {
       baseItems.map((b) => ({ name: b.name, screen: b.screen })),
       { locale, dark: !!o.dark, cockpit: !!o.cockpit, big, width },
       lanesToRun,
+      Math.max(20000, baseItems.length * 500),
     )
 
     const rows = baseItems.map((b) => ({ name: b.name, lanes: {} }))
@@ -827,4 +870,8 @@ async function main() {
   }
 }
 
-if (import.meta.url === 'file://' + process.argv[1]) main().catch((e) => { console.error(e.message || e); process.exit(1) })
+if (import.meta.url === 'file://' + process.argv[1]) main().then(() => {
+  // Exit once stdout has drained (a piped dump is larger than one pipe buffer); verify's
+  // headless browser can otherwise keep the process alive.
+  process.stdout.write('', () => process.exit(process.exitCode ?? 0))
+}, (e) => { console.error(e.message || e); process.exit(1) })

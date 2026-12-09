@@ -467,7 +467,12 @@ final class MUInputContent: MUContent, UITextFieldDelegate, UITextViewDelegate, 
             c.frame = rect
         }
         if let t = c as? UITextView, let ph = placeholder {
-            ph.frame = CGRect(x: 12, y: 12, width: max(0, t.bounds.width - 24), height: ph.font.lineHeight)
+            // Where the text starts, and wrapped like the text (a long placeholder is not cut to one line).
+            let ins = t.textContainerInset
+            let w = max(0, t.bounds.width - ins.left - ins.right)
+            ph.numberOfLines = 0
+            let h = min(ph.sizeThatFits(CGSize(width: w, height: .greatestFiniteMagnitude)).height, max(0, t.bounds.height - ins.top - ins.bottom))
+            ph.frame = CGRect(x: ins.left, y: ins.top, width: w, height: max(h, ph.font.lineHeight))
         }
     }
 }

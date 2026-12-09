@@ -117,7 +117,16 @@ const P = {
 const SF_NAME = /^[a-z0-9]+(\.[a-z0-9]+)*$/
 
 // Any table alias, or any name shaped like an SF Symbol (`ellipsis`, `play.fill`); unknown ones fall back on load error.
+// The project's own icon table (its schema's iconGlyphs: name → SF Symbol), which is what its
+// native apps draw; a host page sets it before rendering. It wins over the generic table.
+function projectSf(name) {
+  const g = globalThis.__MATCH_ICON_GLYPHS__
+  return g && typeof g === 'object' ? g[name] : undefined
+}
+
 function sfNameOf(name) {
+  const own = projectSf(name)
+  if (own) return own
   if (SF_SYMBOLS[name]) return SF_SYMBOLS[name]
   return typeof name === 'string' && SF_NAME.test(name) ? name : null
 }

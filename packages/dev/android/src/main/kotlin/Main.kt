@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
@@ -35,6 +36,8 @@ import com.onlytrails.ui.match.MatchPalettes
 import com.onlytrails.ui.match.WithMatchColors
 import com.onlytrails.ui.match.generated.MScreen
 import com.onlytrails.ui.nav.NavGlass
+import com.onlytrails.ui.theme.DarkColors
+import com.onlytrails.ui.theme.LightColors
 import com.onlytrails.ui.theme.LocalOT
 import com.onlytrails.ui.theme.darkOTColors
 import com.onlytrails.ui.theme.lightOTColors
@@ -57,7 +60,9 @@ private const val SCALE = 2f
 
 private val host = MatchHost(onTap = { _, _ -> }, slot = { name ->
     Box(
-        Modifier.fillMaxWidth().heightIn(min = 44.dp).border(1.dp, Color.Gray, RoundedCornerShape(12.dp)),
+        // Hugs its label like the web parity slot: a filling placeholder in a row
+        // squeezes its siblings to nothing (the real slot content has its own size).
+        Modifier.widthIn(min = 44.dp).heightIn(min = 44.dp).border(1.dp, Color.Gray, RoundedCornerShape(12.dp)).padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center,
     ) { Text("slot: $name", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = Color.Gray) }
 })
@@ -69,6 +74,7 @@ private fun Screen(screen: MScreen, width: Int, dark: Boolean, cockpit: Boolean,
         LocalDensity provides Density(SCALE, if (big) 2f else 1f),
         LocalLayoutDirection provides (if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr),
     ) {
+        androidx.compose.material3.MaterialTheme(colorScheme = if (dark || cockpit) DarkColors else LightColors) {
         WithMatchColors(if (cockpit) MatchPalettes.cockpit else MatchPalettes.page()) {
             Box(
                 // A dialog is a window over the screen: room for it under a short one.
@@ -87,6 +93,7 @@ private fun Screen(screen: MScreen, width: Int, dark: Boolean, cockpit: Boolean,
                 // The app's own dialog composable (an AlertDialog over the screen).
                 screen.dialog?.let { MatchDialog(it, host) }
             }
+        }
         }
     }
 }

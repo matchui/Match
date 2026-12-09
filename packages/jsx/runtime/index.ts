@@ -1437,7 +1437,9 @@ function renderIntrinsic(
           flex: 1,
           s: 'plain',
           r: 999,
-          px: 8,
+          // Narrow side padding: four segments at phone width leave ~70 pt each, and a word such as
+          // "Moderate" (15 pt semibold, the natives' button size) needs about 66.
+          px: 4,
           py: 9,
           ...(it.on ? { lit: true, sf: 'elevated' } : { tone: 'dim' }),
           label: it.label,
@@ -1448,7 +1450,7 @@ function renderIntrinsic(
           sf: 'soft',
           r: 999,
           pad: 4,
-          gap: 4,
+          gap: 2,
           c: segBtns,
         };
       }

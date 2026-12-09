@@ -24,6 +24,8 @@ object I18n {
     }
 
     fun tr(key: String, vararg args: Any): String = I18nFormat.format(template(key), args)
+    fun has(key: String): Boolean = strings[key] != null
+    fun format(template: String, vararg args: Any): String = I18nFormat.format(template, args)
 }
 
 fun tr(key: String, vararg args: Any): String = I18n.tr(key, *args)
