@@ -20,6 +20,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { loadMatchConfig } from '../config/index.mjs';
 import { svgPlugin } from './svg.mjs';
@@ -40,6 +41,25 @@ function loadEsbuild() {
   return require('esbuild');
 }
 const esbuild = loadEsbuild();
+
+/**
+ * When the bundles were built, in unix seconds, written into each bundle's first line
+ * (`/*match-built:<s>*\/`) and the manifest. An app uses a downloaded bundle only when its
+ * stamp is newer than the copy it was built with, so an older server copy never covers a newer
+ * build. With git it is the commit time of HEAD, so two builds of one commit tie (and the
+ * built-in copy wins). Without git (a cloud deploy of a plain tree) it is the build time: a
+ * deploy builds the newest main, so nothing it contains was committed after it.
+ */
+function builtStamp() {
+  const env = Number(process.env.MATCH_BUNDLE_BUILT);
+  if (Number.isFinite(env) && env > 0) return Math.trunc(env);
+  try {
+    const t = Number(execFileSync('git', ['log', '-1', '--format=%ct'], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim());
+    if (Number.isFinite(t) && t > 0) return t;
+  } catch {}
+  return Math.floor(Date.now() / 1000);
+}
+const BUILT = builtStamp();
 
 const checkOnly = process.argv.includes('--check');
 const rebaseline = process.argv.includes('--rebaseline');
@@ -286,7 +306,7 @@ async function buildScreen(screenId, catalog, baseline) {
     },
   });
 
-  const code = result.outputFiles[0].text;
+  const code = `/*match-built:${BUILT}*/\n` + result.outputFiles[0].text;
 
   // Smoke-execute the compiled bundle in an isolated Function scope to extract
   // its declared metadata (id, version, minSchema) and verify it creates a session.
@@ -310,6 +330,7 @@ async function buildScreen(screenId, catalog, baseline) {
     id: bundle.id,
     version: String(bundle.version),
     minSchema: Number(bundle.minSchema ?? 1),
+    built: BUILT,
     code,
     packedKeys: Object.keys(pack).length,
     sha256: sha256(code),
@@ -357,10 +378,11 @@ async function main() {
 
   const manifest = {
     schemaVersion,
-    bundles: bundles.map(({ id, version, minSchema, sha256: digest, bytes }) => ({
+    bundles: bundles.map(({ id, version, minSchema, built, sha256: digest, bytes }) => ({
       id,
       version,
       minSchema,
+      built,
       sha256: digest,
       bytes,
       file: `${id}.js`,

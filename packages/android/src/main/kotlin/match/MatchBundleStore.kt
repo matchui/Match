@@ -24,6 +24,8 @@ class MatchBundleStore(
     private val manifestPath: String = "api/match-bundles/manifest",
     private val refreshIntervalMs: Long = 6 * 3600_000L,
     private val supportedSchemaVersion: Int = 1,
+    /** The copy compiled into the app for an id (e.g. from assets); a cache is used only when newer. */
+    private val bundledSource: (id: String) -> String? = { null },
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val mutex = Mutex()
@@ -40,6 +42,8 @@ class MatchBundleStore(
         val id: String,
         val version: String,
         val minSchema: Int = 1,
+        /** The build stamp (unix seconds); absent from servers older than the stamp. */
+        val built: Long? = null,
         val sha256: String,
         val url: String,
     )
@@ -68,9 +72,33 @@ class MatchBundleStore(
         }
     }
 
+    private val bundledStamps = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** The stamp of the copy compiled into this app; read once per id. */
+    private fun bundledStamp(id: String): Long =
+        bundledStamps.getOrPut(id) { bundledSource(id)?.let(::builtStamp) ?: 0L }
+
+    /**
+     * The OTA-cached bundle for [id] when it is newer than the compiled-in copy. An older or
+     * same-age cache is deleted: it was fetched before this app was built (or from a server
+     * behind it) and would hide the screens this build ships.
+     */
     fun cachedSource(id: String): String? {
         val file = cachedFile(id) ?: return null
-        return runCatching { file.takeIf { it.exists() }?.readText()?.takeIf { it.isNotEmpty() } }.getOrNull()
+        val text = runCatching { file.takeIf { it.exists() }?.readText()?.takeIf { it.isNotEmpty() } }.getOrNull()
+            ?: return null
+        if (builtStamp(text) <= bundledStamp(id)) {
+            dropCached(id)
+            return null
+        }
+        return text
+    }
+
+    /** Removes a cached bundle but keeps the manifest ETag (unlike [quarantineCached]). */
+    private fun dropCached(id: String) {
+        cachedFile(id)?.delete()
+        val meta = loadMeta()
+        if (meta.remove("sha.$id") != null) saveMeta(meta)
     }
 
     fun quarantineCached(id: String) {
@@ -107,6 +135,12 @@ class MatchBundleStore(
                 for (entry in manifest.bundles) {
                     if (entry.minSchema > supportedSchemaVersion) continue
                     val dest = cachedFile(entry.id) ?: continue
+                    val bundledBuilt = bundledStamp(entry.id)
+                    if (entry.built != null && entry.built <= bundledBuilt) {
+                        dest.delete()
+                        meta.remove("sha.${entry.id}")
+                        continue
+                    }
                     val heldSha = meta.getProperty("sha.${entry.id}")
                     if (dest.exists() && heldSha == entry.sha256) {
                         onBundleUpdated?.invoke(entry.id, entry.sha256)
@@ -116,6 +150,7 @@ class MatchBundleStore(
                     val bundleUrl = trimmedBase + (if (entry.url.startsWith("/")) entry.url else "/${entry.url}")
                     val (code, _) = fetch(bundleUrl, null) ?: continue
                     if (sha256Hex(code) != entry.sha256) continue
+                    if (builtStamp(code) <= bundledBuilt) continue
                     if (!validate(code, entry.id)) continue
                     if (writeAtomically(dest, code)) {
                         meta.setProperty("sha.${entry.id}", entry.sha256)
@@ -125,6 +160,18 @@ class MatchBundleStore(
                 if (newTag != null) meta.setProperty("manifest.etag", newTag)
                 saveMeta(meta)
             }
+        }
+    }
+
+    companion object {
+        private const val STAMP_PREFIX = "/*match-built:"
+
+        /** The stamp a bundle carries in its first line (`/*match-built:<unix s>*/`); 0 when it has none. */
+        fun builtStamp(code: String): Long {
+            if (!code.startsWith(STAMP_PREFIX)) return 0L
+            val end = code.indexOf("*/")
+            if (end < STAMP_PREFIX.length) return 0L
+            return code.substring(STAMP_PREFIX.length, end).toLongOrNull() ?: 0L
         }
     }
 

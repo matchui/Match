@@ -38,6 +38,8 @@ public final class MatchBundleStore: ObservableObject {
         let id: String
         let version: String
         let minSchema: Int
+        /// The build stamp (unix seconds); absent from servers older than the stamp.
+        let built: Int64?
         let sha256: String
         let url: String
     }
@@ -71,7 +73,26 @@ public final class MatchBundleStore: ObservableObject {
         return directory?.appendingPathComponent("\(safe).js")
     }
 
-    /// Returns the validated OTA-cached JS bundle for `id`, if one exists.
+/// The stamp a bundle carries in its first line (`/*match-built:<unix s>*/`); 0 when it has none.
+    public static func builtStamp(_ code: String) -> Int64 {
+        let prefix = "/*match-built:"
+        guard code.hasPrefix(prefix), let end = code.range(of: "*/") else { return 0 }
+        return Int64(code[code.index(code.startIndex, offsetBy: prefix.count)..<end.lowerBound]) ?? 0
+    }
+
+    private var bundledStamps: [String: Int64] = [:]
+
+    /// The stamp of the copy compiled into this app; read once per id.
+    private func bundledStamp(for id: String) -> Int64 {
+        if let s = bundledStamps[id] { return s }
+        let s = bundledSource(for: id).map(Self.builtStamp) ?? 0
+        bundledStamps[id] = s
+        return s
+    }
+
+    /// Returns the validated OTA-cached JS bundle for `id` when it is newer than the compiled-in
+    /// copy. An older or same-age cache is deleted: it was fetched before this app was built (or
+    /// from a server behind it) and would hide the screens this build ships.
     public func cachedSource(for id: String) -> String? {
         guard let url = Self.cachedURL(for: id),
               let data = try? Data(contentsOf: url),
@@ -79,7 +100,18 @@ public final class MatchBundleStore: ObservableObject {
               !text.isEmpty else {
             return nil
         }
+        guard Self.builtStamp(text) > bundledStamp(for: id) else {
+            dropCached(id: id)
+            return nil
+        }
         return text
+    }
+
+    /// Removes a cached bundle without forgetting the manifest's ETag (unlike `quarantineCached`),
+    /// so an unchanged manifest is not fetched again just to skip the same old bundle.
+    private func dropCached(id: String) {
+        if let url = Self.cachedURL(for: id) { try? FileManager.default.removeItem(at: url) }
+        UserDefaults.standard.removeObject(forKey: Self.shaKey(id))
     }
 
     /// Returns the compiled-in prebuilt JS bundle shipped inside the app binary.
@@ -130,6 +162,11 @@ public final class MatchBundleStore: ObservableObject {
         }
 
         for entry in manifest.bundles where entry.minSchema <= Self.supportedSchemaVersion {
+            let bundledBuilt = bundledStamp(for: entry.id)
+            if let built = entry.built, built <= bundledBuilt {
+                dropCached(id: entry.id)
+                continue
+            }
             let heldSha = defaults.string(forKey: Self.shaKey(entry.id))
             let hasFile = Self.cachedURL(for: entry.id).map { FileManager.default.fileExists(atPath: $0.path) } ?? false
             if hasFile && heldSha == entry.sha256 {
@@ -141,6 +178,7 @@ public final class MatchBundleStore: ObservableObject {
             guard let (bundleData, _) = await fetch(baseURL: baseURL, path: trimmedPath, query: [], etag: nil),
                   Self.sha256Hex(bundleData) == entry.sha256,
                   let code = String(data: bundleData, encoding: .utf8),
+                  Self.builtStamp(code) > bundledBuilt,
                   validate(code: code, expectedId: entry.id),
                   let dest = Self.cachedURL(for: entry.id),
                   Self.writeAtomically(bundleData, to: dest) else {
