@@ -72,7 +72,7 @@ Match has two iOS hosts. `MatchUIKit` (`packages/ios/MatchUIKit`, entry `MUAppHo
 
 ### Embedding Match inside your own screens
 
-An app that keeps its own navigation and sessions (onlyTrails) does not use `MUAppHostController`. It builds the engine as a module, decodes each screen its session produces, and hands the nodes to an `MUFragmentView`: a plain `UIView` that lays them out at its width and reports its height (`height(forWidth:)`, `sizeThatFits`, `onHeightChange`). A SwiftUI shell wraps it in one `UIViewRepresentable`.
+An app that keeps its own navigation and sessions (onlyTrails) does not use `MUAppHostController`. It builds the engine as a module, decodes each screen its session produces, and hands the nodes to an `MUFragmentView`: a plain `UIView` that lays them out at its width and reports its height (`height(forWidth:)`, `sizeThatFits`, `onHeightChange`). A SwiftUI shell uses `MUFragment` from `packages/ios/MatchUIKitSwiftUI` (a separate module, so the engine links no SwiftUI): the representable, SwiftUI slot views hosted in the UIKit tree with the surrounding environment, and a refresh when the language changes. How popups, confirmations and glass should look is in [NATIVE_UX.md](NATIVE_UX.md).
 
 ```swift
 import MatchUIKit
