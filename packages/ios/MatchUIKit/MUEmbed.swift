@@ -129,6 +129,10 @@ public extension UIView {
     public var slot: (MatchSlot) -> UIView? = { _ in nil } { didSet { ctx.slot = slot } }
     /// Called when the height the content needs may have changed (a late image, a new screen).
     public var onHeightChange: (() -> Void)?
+    #if DEBUG
+    /// Told when a size query's answer and the placed height differ (the self-check above).
+    public static var onMeasureMismatch: ((CGFloat, CGFloat) -> Void)?
+    #endif
     public var spacing: CGFloat = 14 { didSet { column.spacing = spacing; contentChanged() } }
     public var insets: UIEdgeInsets = .zero { didSet { column.insets = insets; contentChanged() } }
 
@@ -227,7 +231,19 @@ public extension UIView {
         super.layoutSubviews()
         guard bounds.width > 0 else { return }
         let before = height
+        #if DEBUG
+        // Self-check: the height a size query got (measured, nothing placed) must be the height
+        // the content takes once placed. A difference is what draws a section over the next one.
+        let answered = measuredWidth == bounds.width ? measuredHeight : nil
+        #endif
         if height(forWidth: bounds.width) != before { invalidateIntrinsicContentSize(); onHeightChange?() }
+        #if DEBUG
+        if let answered, abs(answered - height) > 0.5 {
+            NSLog("[MatchUIKit] measure/place mismatch: measured %.1f, placed %.1f at width %.1f (%@)",
+                  answered, height, bounds.width, accessibilityIdentifier ?? "screen")
+            MUFragmentView.onMeasureMismatch?(answered, height)
+        }
+        #endif
     }
 
     public override func didMoveToWindow() {

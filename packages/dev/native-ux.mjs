@@ -71,6 +71,16 @@ export function findNativeUX({ root, screens = 'match-screens/screens', swift = 
     const lines = fs.readFileSync(f, 'utf8').split('\n');
     for (let i = 0; i < lines.length; i++) {
       const l = lines[i];
+      // 4b. A host that gives its Match screen the navigation bar (chrome: .navigationBar) lets the
+      //     screen's <Screen title> name it; a title of its own there is a second title.
+      if (i === 0) {
+        const chromeAt = lines.map((x, k) => (/chrome:\s*\.navigationBar/.test(x) ? k : -1)).filter((k) => k >= 0);
+        // The same view: a title within 60 lines of where its screen is given the bar.
+        const own = lines.findIndex((x, k) => /\.navigationTitle\(/.test(x) && !/^\s*\/\//.test(x) && chromeAt.some((c) => Math.abs(c - k) <= 60));
+        if (own >= 0) {
+          add('double-title', f, own + 1, 'This host gives its Match screen the navigation bar (chrome: .navigationBar); the screen\'s <Screen title> names it, so drop this navigationTitle.');
+        }
+      }
       // 4a. The navigation bar puts every toolbar item on its own glass: glass inside one (or a
       //     view that draws its own glass, such as a glass back button) is a button in a button.
       if (/\bToolbarItem(Group)?\s*\(/.test(l)) {
