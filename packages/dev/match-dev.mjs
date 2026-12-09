@@ -30,10 +30,26 @@ import { jsxScreenIds, renderJsxScreen, renderJsxBatch, checkJsxScreen } from '.
 const here = path.dirname(new URL(import.meta.url).pathname)
 const cfg = loadMatchConfig()
 export const root = cfg.appRoot
-export const work = path.join(root, '.match-dev')
 const cache = path.join(os.homedir(), `.cache/${cfg.name}/match-dev`)
-fs.mkdirSync(work, { recursive: true })
+// The work dir lives in the cache, and .match-dev in the checkout links to it. macOS guards
+// ~/Documents, ~/Desktop and ~/Downloads per app identity: the iOS host is ad-hoc signed and
+// rebuilt whenever the renderer changes, so each new build waited in open() on a consent
+// prompt nobody saw, and every iOS render timed out.
+export const work = path.join(cache, 'work', crypto.createHash('sha1').update(root).digest('hex').slice(0, 12))
 fs.mkdirSync(cache, { recursive: true })
+linkWork(path.join(root, '.match-dev'))
+
+function linkWork(link) {
+  let st = null
+  try { st = fs.lstatSync(link) } catch {}
+  if (st?.isSymbolicLink() && fs.readlinkSync(link) === work) { fs.mkdirSync(work, { recursive: true }); return }
+  fs.mkdirSync(path.dirname(work), { recursive: true })
+  // An older checkout kept its work dir in the tree: move it (same volume) rather than lose it.
+  if (st?.isDirectory() && !fs.existsSync(work)) fs.renameSync(link, work)
+  else if (st) fs.rmSync(link, { recursive: true, force: true })
+  fs.mkdirSync(work, { recursive: true })
+  fs.symlinkSync(work, link)
+}
 // The renderers compile the generated Match types, which are git-ignored:
 // the Swift into the tree (Xcode's folder), the Kotlin into this work dir
 // (under src/ Gradle would compile it twice). Skip when schema + generator are unchanged.

@@ -4,5 +4,5 @@ target/
 build/
 .gradle/
 .kotlin/
-.match-dev/
+.match-dev
 *.log
