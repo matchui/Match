@@ -13,7 +13,7 @@ public final class MatchBundleStore: ObservableObject {
     public static let shared = MatchBundleStore()
 
     /// Match UI wire schema version this binary's renderer supports.
-    public static let supportedSchemaVersion = 1
+    public static let supportedSchemaVersion = 2
 
     public var baseURL: URL?
     public var manifestPath: String = "api/match-bundles/manifest"

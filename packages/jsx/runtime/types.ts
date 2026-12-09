@@ -309,6 +309,8 @@ export interface MatchScreenWire {
   ss?: number;
   tt?: MatchTextWire;
   tm?: 'large' | 'inline';
+  /** The screen's way back (a tap action), drawn by the host's bar beside `tt`. */
+  ba?: string;
   tb?: MatchToolbarWire;
   sr?: MatchSearchWire;
   rf?: string;

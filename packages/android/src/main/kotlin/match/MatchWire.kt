@@ -450,6 +450,8 @@ data class MatchScreen(
     val head: List<MatchNode> = emptyList(),
     val title: MatchText? = null,
     val titleMode: String? = null,
+    /** The screen's way back (`<Screen onBack>`): a tap action the host's bar sends. */
+    val backAction: String? = null,
     val toolbar: MatchToolbar? = null,
     val search: MatchSearch? = null,
     val refreshAction: String? = null,
@@ -728,7 +730,7 @@ object MatchWireDecoder {
         back = o.obj("back")?.let(::parseNode),
         fit = o.bool("fit"), layout = o.str("lay"),
         head = parseNodes(o.arr("head")),
-        title = parseText(o.obj("tt")), titleMode = o.str("tm"),
+        title = parseText(o.obj("tt")), titleMode = o.str("tm"), backAction = o.str("ba"),
         toolbar = parseToolbar(o.obj("tb")),
         search = o.obj("sr")?.let { MatchSearch(it.str("v") ?: "", parseText(it.obj("ph")), it.str("a") ?: "") },
         refreshAction = o.str("rf"),

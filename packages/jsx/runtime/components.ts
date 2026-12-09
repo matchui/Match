@@ -157,6 +157,8 @@ export const Screen = '__screen__' as unknown as Primitive<{
   title?: TextProp;
   titleMode?: 'large' | 'inline';
   toolbar?: { lead?: Child; trail?: Child; bottom?: Child };
+  /** The way back. The host draws it in its own bar beside `title` (never a JSX row: lint fake-chrome). */
+  onBack?: () => void;
   search?: { value: string; prompt?: TextProp; onChange: (value: string) => void };
   onRefresh?: () => void;
   pages?: Child;

@@ -33,6 +33,8 @@ import com.onlytrails.ui.match.MatchHost
 import com.onlytrails.ui.match.LocalMatchClipAudit
 import com.onlytrails.ui.match.MatchClipAudit
 import com.onlytrails.ui.match.MatchLeadView
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import com.onlytrails.ui.match.MatchFormat
 import com.onlytrails.ui.match.MatchNodes
 import com.onlytrails.ui.match.MatchPalettes
 import com.onlytrails.ui.match.WithMatchColors
@@ -88,6 +90,27 @@ private fun Screen(screen: MScreen, width: Int, dark: Boolean, cockpit: Boolean,
                     .padding(16.dp),
             ) {
                 Column {
+                    // The host's bar (<Screen title onBack>), drawn as the app draws it.
+                    if (screen.title != null || screen.backAction != null) {
+                        androidx.compose.foundation.layout.Row(
+                            Modifier.padding(bottom = 8.dp),
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        ) {
+                            if (screen.backAction != null) {
+                                Box(Modifier.width(48.dp).heightIn(min = 48.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                                    androidx.compose.material3.Icon(
+                                        androidx.compose.material.icons.Icons.AutoMirrored.Filled.ArrowBack, null, tint = ot.ink,
+                                    )
+                                }
+                            }
+                            screen.title?.let {
+                                androidx.compose.material3.Text(
+                                    MatchFormat.text(it), fontSize = 20.sp,
+                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = ot.ink, maxLines = 2,
+                                )
+                            }
+                        }
+                    }
                     MatchLeadView(screen.lead, host)
                     MatchNodes(screen.peek + screen.body, host, gap = 16.dp)
                     if (screen.foot.isNotEmpty()) {

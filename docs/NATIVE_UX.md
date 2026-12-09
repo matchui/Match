@@ -8,6 +8,8 @@ rules marked **(lint)**; run it from the app's own lint gate with the app's host
 | Thing | Owner | How |
 |---|---|---|
 | Tab bar, navigation bar, toolbars, search field, pull to refresh | The OS, through the shell | `<Screen title toolbar tabs search onRefresh>`; never a JSX row that looks like one **(lint: fake-chrome)** |
+| A page's title and its way back | The host's one bar (`MatchChrome`: the navigation bar, or a native header row where there is none) | `<Screen title onBack>`; a back arrow beside a title in JSX is a hand-made bar **(lint: fake-chrome)**. A screen opened on a page by its host (`help_root`, `settings_root`) leaves on back. Bundles that use it set `minSchema: 2`. |
+| A toolbar item | The bar's own glass | A plain `Image`/`Label`; a glass view inside a `ToolbarItem` is a button in a button **(lint: toolbar-glass)** |
 | Confirming a destructive or irreversible choice | System alert | `<Screen dialog={<Dialog …>}>`; the host presents a native alert **(lint: inline-confirm)** |
 | A short choice or prompt that interrupts | The app's one popup shell | JSX content (`PopupHeader`, rows, capsule buttons) inside it **(lint: custom-popup-shell)** |
 | A longer task or a list to browse | System sheet with detents | `<Sheet>` in JSX, or the shell's own sheet |

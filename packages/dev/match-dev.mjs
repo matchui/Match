@@ -181,6 +181,9 @@ const iosSources = () => {
   return [
     // The renderer and its theme only (the hosts, live reload and patch store need the whole app).
     ...['MatchNode', 'MatchFormat', 'MatchTheme', 'MatchUIKitBridge', 'MatchEnginePart', 'MatchAnim'].map((f) => path.join(ui, f + '.swift')),
+    // The host's bar (<Screen title onBack>), as the app draws it; an app without one skips it.
+    ...['MatchTitleBar', 'MatchScreenChrome'].map((f) => path.join(ui, f + '.swift')).filter((p) => fs.existsSync(p)),
+    ...['SwipeBack', 'SwipeBack+View'].map((f) => path.join(root, 'OnlyTrails/Support', f + '.swift')).filter((p) => fs.existsSync(p)),
     path.join(ui, 'Generated/MatchSchema.swift'),
     ...['Localization', 'Units', 'AppLanguages.generated'].map((f) => path.join(root, 'OnlyTrails/Support', f + '.swift')),
     // OTDesignSystem.swift and its ios-fast split extensions.

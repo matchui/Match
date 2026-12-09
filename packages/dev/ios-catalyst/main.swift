@@ -47,6 +47,22 @@ struct CatalystScreenView: View {
         let footNodes = screen.foot
 
         VStack(alignment: .leading, spacing: 14) {
+            // The host's bar (<Screen title onBack>), drawn as the app draws it: a screen
+            // checked here without it would look like a page with no title and no way back.
+            if screen.title != nil || screen.backAction != nil {
+                HStack(spacing: 10) {
+                    if screen.backAction != nil {
+                        Image(systemName: "chevron.backward")
+                            .font(.system(size: 17, weight: .semibold))
+                            .frame(width: 44, height: 44)
+                            .background(Circle().fill(Color.secondary.opacity(0.16)))
+                    }
+                    if let t = screen.title {
+                        Text(MatchFormat.string(t)).font(.system(size: 20, weight: .bold)).lineLimit(2)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
             ForEach(Array(bodyNodes.enumerated()), id: \.offset) { _, node in
                 MatchNodeView(node: node, ctx: ctx)
             }

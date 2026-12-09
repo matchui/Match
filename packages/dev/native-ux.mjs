@@ -50,6 +50,14 @@ export function findNativeUX({ root, screens = 'match-screens/screens', swift = 
       if (/<(Row|Stack|Col|Box)[^>]*\bid="(tab_?bar|nav_?bar|toolbar|status_?bar)"/i.test(l)) {
         add('fake-chrome', f, i + 1, 'Tab bars, navigation bars and toolbars belong to the native shell (Screen title/toolbar/tabs), not to a JSX row.');
       }
+      // 2b. A back arrow beside a title is a hand-made navigation bar (two backs and two titles
+      //     under the host's bar). Give the screen <Screen title onBack>: the host's bar draws both.
+      const btnEnd = /<Button\b/.test(l) ? lines.findIndex((x, k) => k >= i && k < i + 12 && /\/>|<\/Button>/.test(x)) : -1;
+      const btn = btnEnd >= 0 ? lines.slice(i, btnEnd + 1).join(' ') : '';
+      if (/\bicon="(arrow-left|chevron-left|chevron-back|arrow-back)"/.test(btn)
+        && lines.slice(btnEnd + 1, btnEnd + 4).some((x) => /<Text\b[^>]*\bstyle="(title|headline|large)"/.test(x))) {
+        add('fake-chrome', f, i + 1, 'A back button beside a title is a hand-made navigation bar; use <Screen title onBack> and let the host draw its bar.');
+      }
       // 3. Glass is asked for by name, not imitated with a translucent fill.
       if (/bg="(#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})|rgba\()/.test(l) && /backdropBlur=/.test(l)) {
         add('fake-glass', f, i + 1, 'A translucent fill with backdropBlur imitates glass; use surface="glass" (or "glass-tint").');
@@ -63,6 +71,20 @@ export function findNativeUX({ root, screens = 'match-screens/screens', swift = 
     const lines = fs.readFileSync(f, 'utf8').split('\n');
     for (let i = 0; i < lines.length; i++) {
       const l = lines[i];
+      // 4a. The navigation bar puts every toolbar item on its own glass: glass inside one (or a
+      //     view that draws its own glass, such as a glass back button) is a button in a button.
+      if (/\bToolbarItem(Group)?\s*\(/.test(l)) {
+        let depth = 0, started = false;
+        for (let j = i; j < lines.length && j < i + 30; j++) {
+          const s = lines[j].replace(/"(?:[^"\\]|\\.)*"/g, '');
+          if (j > i && (glassRe.test(s) || /\b(MatchBackButton|GlassIconButton|OTGlassButton)\b/.test(s))) {
+            add('toolbar-glass', f, j + 1, 'A toolbar item already sits on the bar\'s glass; a glass view inside it draws a second button. Use a plain Image/Label.');
+            break;
+          }
+          for (const ch of s) { if (ch === '{' || ch === '(') { depth++; started = true; } else if (ch === '}' || ch === ')') depth--; }
+          if (started && depth <= 0) break;
+        }
+      }
       // 4. A Match screen draws its own surfaces: no glass or material wrapped around its host.
       if (hostRe.test(l) && !/^\s*\/\//.test(l) && !/\b(struct|class|init|func)\b/.test(l)) {
         let depth = 0, j = i, started = false;

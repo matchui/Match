@@ -1276,6 +1276,8 @@ public struct MatchScreen: Codable, Equatable, Sendable {
     public let scrollStep: Double?
     public let title: MatchText?
     public let titleMode: String?
+    /// The screen's way back (`<Screen onBack>`): a tap action the host's bar sends.
+    public var backAction: String? = nil
     public let toolbar: MatchToolbar?
     public let search: MatchSearch?
     public let refreshAction: String?
@@ -1306,7 +1308,7 @@ public struct MatchScreen: Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case v, lead, peek, body, foot, vecs, dialog, sheet, bg, footFloat, anim, bleed, scheme, tint, back, fit, layout = "lay", head, scrollYAction = "sy", scrollStep = "ss"
-        case title = "tt", titleMode = "tm", toolbar = "tb", search = "sr", refreshAction = "rf", pages = "pg", tabs, tab, tabAction = "ta"
+        case title = "tt", titleMode = "tm", backAction = "ba", toolbar = "tb", search = "sr", refreshAction = "rf", pages = "pg", tabs, tab, tabAction = "ta"
     }
 
     private struct DynamicKey: CodingKey {
@@ -1348,6 +1350,7 @@ public struct MatchScreen: Codable, Equatable, Sendable {
         scrollStep = try c.decodeIfPresent(Double.self, forKey: .scrollStep)
         title = try c.decodeIfPresent(MatchText.self, forKey: .title)
         titleMode = try c.decodeIfPresent(String.self, forKey: .titleMode)
+        backAction = try c.decodeIfPresent(String.self, forKey: .backAction)
         toolbar = try c.decodeIfPresent(MatchToolbar.self, forKey: .toolbar)
         search = try c.decodeIfPresent(MatchSearch.self, forKey: .search)
         refreshAction = try c.decodeIfPresent(String.self, forKey: .refreshAction)

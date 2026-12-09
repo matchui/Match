@@ -1446,9 +1446,10 @@ export function renderMatchScreen(
   // P4: Active pushed page or root screen navigation chrome (title, toolbar, search)
   const activePage = Array.isArray(screen.pg) && screen.pg.length ? screen.pg[screen.pg.length - 1] : null
   const navTitle = activePage ? activePage.tt : screen.tt
-  const navMode = activePage ? (activePage.tm || 'inline') : (screen.tm || 'large')
+  // A screen with its own back (`ba`) is a pushed page: an inline title, as the hosts draw it.
+  const navMode = activePage ? (activePage.tm || 'inline') : (screen.tm || (screen.ba ? 'inline' : 'large'))
   const navToolbar = activePage ? activePage.tb : screen.tb
-  if (activePage || navTitle || navToolbar || screen.sr) {
+  if (activePage || navTitle || navToolbar || screen.sr || screen.ba) {
     const navBar = el('div', 'm-navbar')
     navBar.style.cssText = 'display:flex;flex-direction:column;gap:8px;padding:4px 0 8px'
     const topRow = el('div', '')
@@ -1460,6 +1461,13 @@ export function renderMatchScreen(
       backBtn.type = 'button'
       backBtn.style.cssText = `border:0;background:transparent;font-size:15px;font-weight:600;color:${screen.tint || '#0A84FF'};cursor:pointer;padding:0`
       backBtn.onclick = () => activePage.back && ctx.onTap(activePage.back, activePage.id)
+      leadGrp.append(backBtn)
+    } else if (screen.ba) {
+      const backBtn = el('button', 'm-btn m-btn-plain', '‹')
+      backBtn.type = 'button'
+      backBtn.setAttribute('aria-label', 'Back')
+      backBtn.style.cssText = 'border:0;background:rgba(120,120,128,0.16);width:36px;height:36px;border-radius:18px;font-size:22px;font-weight:600;color:inherit;cursor:pointer;padding:0'
+      backBtn.onclick = () => ctx.onTap(screen.ba, '')
       leadGrp.append(backBtn)
     }
     for (const n of navToolbar?.l || []) leadGrp.append(renderNode(n))

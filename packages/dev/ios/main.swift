@@ -163,10 +163,25 @@ struct DevAlert: View {
                 .environment(\.layoutDirection, (r.rtl ?? false) ? .rightToLeft : .leftToRight)
                 .environment(\.locale, Locale(identifier: r.lproj ?? "en"))
                 .id(UUID())
-            let host = UIHostingController(rootView: view)
+            // A screen with a title or a back is drawn the way the app hosts it: in a navigation
+            // stack, through the app's own MatchScreenChrome, so the bar's glass, its back button
+            // and the page behind are the app's (a button in a button or a stray backdrop shows).
+            let barred = item.screen.title != nil || item.screen.backAction != nil
+            let measure = UIHostingController(rootView: view)
+            let contentHeight = measure.sizeThatFits(in: CGSize(width: width, height: 20000)).height
+            let root: AnyView = barred
+                ? AnyView(NavigationStack {
+                    ScrollView { view }
+                        .modifier(MatchScreenChrome(chrome: .navigationBar, title: item.screen.title.map(MatchFormat.string),
+                                                    backAction: item.screen.backAction, tap: { _ in }))
+                        .background(cockpit ? OTDark.cardBG : OT.appBG)
+                  }
+                  .frame(width: width, height: ceil(contentHeight) + 64))
+                : AnyView(view)
+            let host = UIHostingController(rootView: root)
             host.overrideUserInterfaceStyle = style
             host.view.backgroundColor = .clear
-            host.safeAreaRegions = []
+            host.safeAreaRegions = barred ? .all : []
             let size = host.sizeThatFits(in: CGSize(width: width, height: 20000))
             host.view.frame = CGRect(origin: .zero, size: CGSize(width: width, height: ceil(size.height)))
             window.rootViewController?.view.addSubview(host.view)

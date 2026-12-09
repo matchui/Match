@@ -2053,6 +2053,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
           let title: MatchTextWire | undefined;
           let titleMode: 'large' | 'inline' | undefined;
           let toolbar: MatchToolbarWire | undefined;
+          let backAction: string | undefined;
           let search: MatchSearchWire | undefined;
           let refreshAction: string | undefined;
           let pages: MatchPageWire[] | undefined;
@@ -2089,6 +2090,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
             }
             if (out.props.title !== undefined) title = renderTextProp(out.props.title, 'title');
             if (out.props.titleMode) titleMode = out.props.titleMode;
+            if (out.props.onBack) backAction = registerTap(ctx, () => out.props.onBack(), '__back');
             if (out.props.toolbar) toolbar = renderToolbar(out.props.toolbar, ctx);
             if (out.props.search && typeof out.props.search === 'object') {
               const s = out.props.search;
@@ -2142,6 +2144,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
           if (scrollStep !== undefined) screen.ss = scrollStep;
           if (title) screen.tt = title;
           if (titleMode) screen.tm = titleMode;
+          if (backAction) screen.ba = backAction;
           if (toolbar) screen.tb = toolbar;
           if (search) screen.sr = search;
           if (refreshAction) screen.rf = refreshAction;
