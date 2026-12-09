@@ -1,7 +1,7 @@
 import Foundation
 import JavaScriptCore
 
-/// High-performance JavaScriptCore runner for any compiled Match JSX bundle (`globalThis.__MATCH_BUNDLE__`).
+/// High-performance JavaScriptCore runner for any compiled Match JSX bundle (`globalThis.__matchBundle`).
 /// Uses direct JSC C-API (`JSObjectRef`) decoding to bypass `JSON.stringify` + UTF-8 copy + `JSONDecoder`
 /// whenever the bundle exposes `session.screenObject()`, falling back to `screenJson()` for older bundles.
 public final class MatchJSXRuntime {
@@ -36,11 +36,14 @@ public final class MatchJSXRuntime {
         if let bootErr {
             throw NSError(domain: "MatchKit", code: 2, userInfo: [NSLocalizedDescriptionKey: bootErr])
         }
-        guard let bundle = ctx.objectForKeyedSubscript("__MATCH_BUNDLE__"), !bundle.isUndefined,
+        // `@matchui/jsx` builds (and the QuickJS host) name the export `__matchBundle`; older canvas
+        // builds name it `__MATCH_BUNDLE__`.
+        let named = ["__matchBundle", "__MATCH_BUNDLE__"].lazy.compactMap { ctx.objectForKeyedSubscript($0) }
+        guard let bundle = named.first(where: { !$0.isUndefined }),
               let sess = bundle.invokeMethod("createSession", withArguments: []), !sess.isUndefined,
               let ctxRef = ctx.jsGlobalContextRef,
               let sessObj = JSValueToObject(ctxRef, sess.jsValueRef, nil) else {
-            throw NSError(domain: "MatchKit", code: 3, userInfo: [NSLocalizedDescriptionKey: "Missing __MATCH_BUNDLE__.createSession"])
+            throw NSError(domain: "MatchKit", code: 3, userInfo: [NSLocalizedDescriptionKey: "Missing __matchBundle.createSession"])
         }
         self.session = sess
         self.ctxRef = ctxRef
