@@ -89,7 +89,8 @@ public struct MUFragment: UIViewRepresentable {
         // already has, or the screen's: the engine lays out at a width, it has no natural one.
         var w = proposal.width ?? 0
         if !w.isFinite || w <= 0 { w = uiView.bounds.width > 0 ? uiView.bounds.width : (uiView.window?.bounds.width ?? UIScreen.main.bounds.width) }
-        return CGSize(width: w, height: uiView.height(forWidth: w))
+        // Measure only: placing views here (inside SwiftUI's update) re-enters an embedded slot's graph.
+        return CGSize(width: w, height: uiView.fittingHeight(forWidth: w))
     }
 }
 

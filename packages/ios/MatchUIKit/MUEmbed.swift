@@ -136,6 +136,8 @@ public extension UIView {
     private var column: MUColumn!
     private var laidWidth: CGFloat = -1
     private var height: CGFloat = 0
+    private var measuredWidth: CGFloat = -1
+    private var measuredHeight: CGFloat = 0
 
     public init(theme: MUTheme? = nil) {
         let theme = theme ?? .standard
@@ -158,6 +160,7 @@ public extension UIView {
     private func contentChanged() {
         column.markDirty()
         laidWidth = -1
+        measuredWidth = -1
         invalidateIntrinsicContentSize()
         setNeedsLayout()
         onHeightChange?()
@@ -190,6 +193,17 @@ public extension UIView {
         return height
     }
 
+    /// The height the content takes at a width, measured without laying anything out: what a size
+    /// query (SwiftUI's sizeThatFits) asks. Placement waits for this view's own layout pass.
+    public func fittingHeight(forWidth width: CGFloat) -> CGFloat {
+        if width == laidWidth, !column.dirty { return height }
+        if width == measuredWidth, !column.dirty { return measuredHeight }
+        enter()
+        measuredWidth = width
+        measuredHeight = column.measureHeight(width: width)
+        return measuredHeight
+    }
+
     /// Re-resolves every text, colour and font without a new screen: call after the app's language,
     /// units or theme values change (the nodes are the same, so `set` alone would change nothing).
     public func refresh() {
@@ -202,7 +216,7 @@ public extension UIView {
     }
 
     public override func sizeThatFits(_ size: CGSize) -> CGSize {
-        CGSize(width: size.width, height: height(forWidth: size.width))
+        CGSize(width: size.width, height: fittingHeight(forWidth: size.width))
     }
 
     public override var intrinsicContentSize: CGSize {

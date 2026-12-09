@@ -1021,6 +1021,19 @@ extension UIViewController {
         return (items.isEmpty ? y : y - spacing) + insets.bottom - origin.y
     }
 
+    /// The height `layout(width:)` would return, without placing anything. A size query (SwiftUI's
+    /// sizeThatFits) must not move views: placing an embedded SwiftUI slot from inside SwiftUI's own
+    /// update re-enters its graph and aborts the app.
+    func measureHeight(width: CGFloat) -> CGFloat {
+        let w = max(0, width - insets.left - insets.right)
+        var y = insets.top
+        for i in items.indices {
+            let v = materialize(i)
+            y += v.measure(MUProposal(w, nil)).height + spacing
+        }
+        return (items.isEmpty ? y : y - spacing) + insets.bottom
+    }
+
     /// True when a lazy column still has nodes without views (the owner should lay out again as it scrolls).
     var hasPending: Bool { lazy && items.contains { $0.view == nil } }
 
