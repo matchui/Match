@@ -14,6 +14,7 @@ import type {
   MatchDialogWire,
   MatchEnv,
   MatchNodeWire,
+  MatchNumWire,
   MatchPageWire,
   MatchScreenWire,
   MatchSearchWire,
@@ -75,9 +76,14 @@ export const jsxDEV = jsx;
 /** Schema wire shape of one format argument: `{"v"}`, `{"i"}`, `{"k"}`,
  *  `{"n"}` or `{"text"}` — what rust/nav-core writes and the native parsers
  *  read. Authoring shorthand (a bare string or number) is normalized here. */
-function wireArg(arg: TextArgWire): unknown {
+/** One format arg on the wire: a literal (`v`), an integer (`i`), a number
+ *  (`n`), a key (`k`) or a nested text (`text`). A bare number wire or a bare
+ *  text is wrapped, so renderers never meet an arg they cannot read. */
+function wireArg(arg: TextArgWire | MatchNumWire | MatchTextWire): unknown {
   if (typeof arg === 'string') return { v: arg };
   if (typeof arg === 'number') return { i: arg };
+  if (Array.isArray(arg)) return { n: arg };
+  if (arg && typeof arg === 'object' && (arg as MatchTextWire).t === 'text') return { text: arg };
   return arg;
 }
 
@@ -162,7 +168,7 @@ interface HookScope {
   dirty: boolean;
   memoProps?: Record<string, any>;
   memoResult?: any;
-  memoTaps?: Array<[string, (arg: string) => void]>;
+  memoTaps?: Array<[string, (arg: string) => void | boolean]>;
   memoVectors?: Array<[string, MatchVector]>;
   memoChildren?: HookScope[];
 }
@@ -199,9 +205,9 @@ interface RenderContext {
   actionCounts: Map<string, number>;
   fnIds: WeakMap<object, number>;
   nextFnId: number;
-  tapHandlers: Map<string, (arg: string) => void>;
+  tapHandlers: Map<string, (arg: string) => void | boolean>;
   vectors: Map<string, MatchVector>;
-  tapLog: Array<[string, (arg: string) => void]>;
+  tapLog: Array<[string, (arg: string) => void | boolean]>;
   vectorLog: Array<[string, MatchVector]>;
   scopeLog: HookScope[];
   commands: MatchCommandWire[];
@@ -464,20 +470,23 @@ export function useRef<T>(initial: T): { current: T } {
 
 /** Registers a named Match action handler (e.g. "help_open", "settings_open_page")
  *  that can be invoked by the host even when no matching button is mounted. */
-export function useAction(action: string, handler: (arg: string) => void): void {
+/** Handles a tap on `action`; return false to refuse it (a guarded control). */
+export function useAction(action: string, handler: (arg: string) => void | boolean): void {
   const ctx = requireCtx('useAction');
   ctx.tapHandlers.set(action, handler);
   ctx.tapLog.push([action, handler]);
 }
 
-export function emitCommand(cmd: string, params?: Record<string, string | boolean | number | undefined>): void {
+/** Queues a command for the host. Every field goes on the wire as a string:
+ *  a string, number or boolean as itself, anything else as its JSON. */
+export function emitCommand(cmd: string, params?: Record<string, unknown>): void {
   const ctx = requireCtx('emitCommand');
   const entry: MatchCommandWire = { c: cmd };
   if (params) {
     for (const k in params) {
       const v = params[k];
       if (v !== undefined && v !== null) {
-        entry[k] = String(v);
+        entry[k] = typeof v === 'object' ? JSON.stringify(v) : String(v);
       }
     }
   }
@@ -605,16 +614,29 @@ export function useEnv(): MatchEnv {
 
 // --- Tree Rendering ----------------------------------------------------------
 
+/** The handler key of one control among several sharing an explicit action. */
+function argKey(action: string, arg: string): string {
+  return action + '\u0001' + arg;
+}
+
 function registerTap(
   ctx: RenderContext,
-  handler?: (arg: string) => void,
+  handler?: (arg: string) => void | boolean,
   explicitAction?: string,
   nodeId?: string,
+  arg?: string,
 ): string | undefined {
   if (explicitAction) {
     if (handler) {
       ctx.tapHandlers.set(explicitAction, handler);
       ctx.tapLog.push([explicitAction, handler]);
+      // Controls that share an action (a list of cards, each with its own
+      // onTap) are told apart by their arg: the tap reaches the one tapped,
+      // not whichever registered last.
+      if (arg !== undefined && arg !== '') {
+        ctx.tapHandlers.set(argKey(explicitAction, arg), handler);
+        ctx.tapLog.push([argKey(explicitAction, arg), handler]);
+      }
     }
     return explicitAction;
   }
@@ -1023,7 +1045,7 @@ function renderIntrinsic(
       if (props.align) base.align = props.align;
       if (props.pad === 0) base.pad = 0;
       if (props.bleed) base.bleed = true;
-      const a = registerTap(ctx, props.onTap, props.action, base.id);
+      const a = registerTap(ctx, props.onTap, props.action, base.id, props.arg);
       if (a) base.a = a;
       if (props.arg !== undefined && props.arg !== '') base.x = props.arg;
       if (c.length > 0) base.c = c;
@@ -1042,7 +1064,7 @@ function renderIntrinsic(
       base.t = 'stack';
       const c: MatchNodeWire[] = [];
       flattenChildren(props.children, ctx, c);
-      const a = registerTap(ctx, props.onTap, props.action, base.id);
+      const a = registerTap(ctx, props.onTap, props.action, base.id, props.arg);
       if (a) base.a = a;
       if (props.arg !== undefined && props.arg !== '') base.x = props.arg;
       if (!base.sf) base.sf = 'default';
@@ -1060,7 +1082,7 @@ function renderIntrinsic(
       base.dir = 'z';
       const c: MatchNodeWire[] = [];
       flattenChildren(props.children, ctx, c);
-      const a = registerTap(ctx, props.onTap, props.action, base.id);
+      const a = registerTap(ctx, props.onTap, props.action, base.id, props.arg);
       if (a) base.a = a;
       if (props.arg !== undefined && props.arg !== '') base.x = props.arg;
       if (props.align) base.align = props.align;
@@ -1106,7 +1128,7 @@ function renderIntrinsic(
       return base;
     }
     case 'stat': {
-      const a = registerTap(ctx, props.onTap, props.action, base.id);
+      const a = registerTap(ctx, props.onTap, props.action, base.id, props.arg);
       const labelRow: MatchNodeWire[] = [];
       if (props.icon) labelRow.push({ t: 'image', i: props.icon, sz: 12, tone: 'dim' });
       labelRow.push({ t: 'text', k: props.label, s: 'label', tone: 'dim' });
@@ -1125,7 +1147,7 @@ function renderIntrinsic(
       const c: MatchNodeWire[] = [];
       flattenChildren(props.children, ctx, c);
       const open = props.open !== undefined ? !!props.open : true;
-      const a = registerTap(ctx, props.onTap, props.action, base.id);
+      const a = registerTap(ctx, props.onTap, props.action, base.id, props.arg);
       const headerTexts: MatchNodeWire[] = [renderTextProp(props.title, 'eyebrow')!];
       if (props.detail) headerTexts.push(renderTextProp(props.detail, 'sub')!);
       const headerChildren: MatchNodeWire[] = [{ t: 'stack', gap: 2, flex: 1, c: headerTexts }];
@@ -1151,7 +1173,7 @@ function renderIntrinsic(
       if (props.fit) base.fit = props.fit;
       if (props.valign) base.va = props.valign;
       if (props.justify) base.justify = props.justify;
-      const a = registerTap(ctx, props.onTap, props.action, base.id);
+      const a = registerTap(ctx, props.onTap, props.action, base.id, props.arg);
       if (a) base.a = a;
       if (props.arg !== undefined && props.arg !== '') base.x = props.arg;
       base.c = c;
@@ -1185,7 +1207,7 @@ function renderIntrinsic(
         });
       }
       if (btns.length > 0) rowChildren.push({ t: 'row', gap: 6, va: 'center', c: btns });
-      const a = registerTap(ctx, props.onTap, props.action, base.id);
+      const a = registerTap(ctx, props.onTap, props.action, base.id, props.arg);
       return {
         ...base,
         t: 'row',
@@ -1295,12 +1317,13 @@ function renderIntrinsic(
       if (props.size !== undefined) base.sz = props.size;
       if (props.fontWeight !== undefined) base.wt = props.fontWeight;
       if (props.numericTransition) base.ct = 'num';
+      if (props.maxLines !== undefined) base.ml = props.maxLines;
       return base;
     }
 
     // ── 4. button (controls, custom tappables, chips, menus, choice, tabs) ──
     case 'button': {
-      const a = registerTap(ctx, props.onTap, props.action, base.id);
+      const a = registerTap(ctx, props.onTap, props.action, base.id, props.arg);
       if (a) base.a = a;
       if (props.arg !== undefined && props.arg !== '') base.x = props.arg;
       if (props.label !== undefined) base.label = renderTextProp(props.label, 'button');
@@ -1354,7 +1377,7 @@ function renderIntrinsic(
       return base;
     }
     case 'chip': {
-      const a = registerTap(ctx, props.onTap, props.action, base.id);
+      const a = registerTap(ctx, props.onTap, props.action, base.id, props.arg);
       if (a) {
         base.t = 'button';
         base.a = a;
@@ -1558,7 +1581,7 @@ function renderIntrinsic(
     case 'toggle':
     case 'switch': {
       base.t = 'toggle';
-      const a = registerTap(ctx, props.onTap, props.action, base.id);
+      const a = registerTap(ctx, props.onTap, props.action, base.id, props.arg);
       if (a) base.a = a;
       if (props.arg !== undefined && props.arg !== '') base.x = props.arg;
       base.on = !!props.on;
@@ -1611,7 +1634,7 @@ function renderIntrinsic(
       if (props.ring) base.ring = true;
       if (props.dot) base.dot = true;
       if (props.blur !== undefined) base.blur = props.blur;
-      const a = registerTap(ctx, props.onTap, props.action, base.id);
+      const a = registerTap(ctx, props.onTap, props.action, base.id, props.arg);
       if (a) base.a = a;
       if (props.arg !== undefined && props.arg !== '') base.x = props.arg;
       return base;
@@ -2228,11 +2251,13 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
           ensureRenderedObject(lastPart);
           activeCtx = ctx;
           try {
-            const handler = ctx.tapHandlers.get(action);
+            const handler = ctx.tapHandlers.get(argKey(action, arg)) ?? ctx.tapHandlers.get(action);
             if (handler) {
-              handler(arg);
+              // A handler returning false refuses the tap (a guarded control:
+              // the host sees it as not handled).
+              const taken = handler(arg) !== false;
               if (ctx.dirty) { cachedScreenObj = null; cachedScreenJson = null; }
-              return true;
+              return taken;
             }
             if (def.onAction && def.onAction(action, arg, { facts, config, emit: emitCommand })) {
               ctx.dirty = true;
