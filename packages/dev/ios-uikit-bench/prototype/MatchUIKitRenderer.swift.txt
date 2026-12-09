@@ -1,0 +1,1239 @@
+import UIKit
+import SwiftUI
+
+// PROTOTYPE: UIKit renderer for the Match wire tree (research spike, not production).
+// One UIView per node, a manual width-proposal layout pass with cached measurement, and keyed
+// reconciliation that skips Equatable-identical subtrees. Node kinds it does not draw natively are
+// embedded through the existing SwiftUI MatchNodeView in a UIHostingController ("fallback").
+
+struct MUEnv: Equatable {
+    var expand = false
+    var redacted = false
+}
+
+@MainActor final class MUContext {
+    var onTap: (String, String) -> Void = { _, _ in }
+    var vectors: [String: MatchVector] = [:]
+    var scale: CGFloat = 2
+    var renderContext: MatchRenderContext {
+        MatchRenderContext(onTap: { [weak self] a, b in self?.onTap(a, b) }, vectors: vectors)
+    }
+    @inline(__always) func px(_ v: CGFloat) -> CGFloat { (v * scale).rounded() / scale }
+    @inline(__always) func ceilPx(_ v: CGFloat) -> CGFloat { (v * scale - 0.01).rounded(.up) / scale }
+}
+
+@MainActor enum MU {
+    static var colorCache: [String: UIColor] = [:]
+    static let noColor = UIColor(white: 0, alpha: 0)
+
+    static func tone(_ tone: String?) -> UIColor? {
+        switch tone {
+        case "ink", "primary": return .label
+        case "dim", "secondary": return .secondaryLabel
+        case "tertiary": return .tertiaryLabel
+        case "accent": return .systemBlue
+        case "green": return UIColor(red: 0.20, green: 0.78, blue: 0.35, alpha: 1)
+        case "amber": return UIColor(red: 1.00, green: 0.72, blue: 0.00, alpha: 1)
+        case "orange": return UIColor(red: 1.00, green: 0.58, blue: 0.00, alpha: 1)
+        case "red": return UIColor(red: 1.00, green: 0.27, blue: 0.23, alpha: 1)
+        case "blue": return UIColor(red: 0.04, green: 0.52, blue: 1.00, alpha: 1)
+        case "violet": return UIColor(red: 0.69, green: 0.32, blue: 0.87, alpha: 1)
+        case "slate": return UIColor(red: 0.56, green: 0.58, blue: 0.62, alpha: 1)
+        default: return nil
+        }
+    }
+
+    static func color(_ raw: String?) -> UIColor? {
+        guard let raw, !raw.isEmpty else { return nil }
+        if let c = colorCache[raw] { return c === noColor ? nil : c }
+        let c = parseColor(raw.trimmingCharacters(in: .whitespacesAndNewlines))
+        colorCache[raw] = c ?? noColor
+        return c
+    }
+
+    private static func parseColor(_ s: String) -> UIColor? {
+        if let t = tone(s) { return t }
+        if s == "transparent" || s == "clear" { return .clear }
+        if s == "line" { return UIColor.label.withAlphaComponent(0.14) }
+        if s.hasPrefix("rgba("), s.hasSuffix(")") {
+            let p = s.dropFirst(5).dropLast().split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+            if p.count == 4 { return UIColor(red: p[0] / 255, green: p[1] / 255, blue: p[2] / 255, alpha: p[3]) }
+        }
+        guard s.hasPrefix("#"), let v = UInt64(s.dropFirst(), radix: 16) else { return nil }
+        if s.count == 7 {
+            return UIColor(red: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255, blue: CGFloat(v & 0xFF) / 255, alpha: 1)
+        } else if s.count == 9 {
+            return UIColor(red: CGFloat((v >> 24) & 0xFF) / 255, green: CGFloat((v >> 16) & 0xFF) / 255, blue: CGFloat((v >> 8) & 0xFF) / 255, alpha: CGFloat(v & 0xFF) / 255)
+        }
+        return nil
+    }
+
+    static func weight(_ raw: String?) -> UIFont.Weight {
+        switch raw {
+        case "ultralight": return .ultraLight
+        case "thin": return .thin
+        case "light": return .light
+        case "medium": return .medium
+        case "semibold": return .semibold
+        case "bold": return .bold
+        case "heavy": return .heavy
+        case "black": return .black
+        default: return .regular
+        }
+    }
+
+    static func token(_ style: String?) -> (size: CGFloat, weight: UIFont.Weight, textStyle: UIFont.TextStyle, mono: Bool) {
+        switch style {
+        case "display": return (34, .bold, .largeTitle, false)
+        case "hero": return (28, .bold, .title1, true)
+        case "title": return (20, .bold, .title3, false)
+        case "lead": return (17, .semibold, .headline, false)
+        case "sub": return (14, .regular, .subheadline, false)
+        case "label": return (13, .medium, .footnote, false)
+        case "caption": return (12, .regular, .caption1, false)
+        case "detail": return (13, .regular, .footnote, false)
+        case "value": return (18, .semibold, .headline, true)
+        case "mono": return (14, .regular, .callout, true)
+        case "button": return (15, .semibold, .callout, false)
+        case "eyebrow": return (11, .semibold, .caption2, false)
+        case "badge": return (11, .semibold, .caption2, false)
+        default: return (15, .regular, .body, false)
+        }
+    }
+
+    static var fontCache: [String: UIFont] = [:]
+    static var styleSize: [UIFont.TextStyle: CGFloat] = [:]
+
+    static func font(size: CGFloat, weight: UIFont.Weight, monoDigits: Bool = false, family: String? = nil, italic: Bool = false) -> UIFont {
+        let key = "\(size)|\(weight.rawValue)|\(monoDigits)|\(family ?? "")|\(italic)"
+        if let f = fontCache[key] { return f }
+        var f: UIFont
+        if let family, !["sans", "serif", "rounded", "mono"].contains(family), let custom = UIFont(name: family, size: size) {
+            f = custom
+        } else {
+            f = monoDigits ? UIFont.monospacedDigitSystemFont(ofSize: size, weight: weight) : UIFont.systemFont(ofSize: size, weight: weight)
+            let design: UIFontDescriptor.SystemDesign? = family == "serif" ? .serif : (family == "rounded" ? .rounded : (family == "mono" ? .monospaced : nil))
+            if let design, let d = f.fontDescriptor.withDesign(design) { f = UIFont(descriptor: d, size: size) }
+        }
+        if italic, let d = f.fontDescriptor.withSymbolicTraits(f.fontDescriptor.symbolicTraits.union(.traitItalic)) { f = UIFont(descriptor: d, size: size) }
+        fontCache[key] = f
+        return f
+    }
+
+    static func font(for t: MatchText) -> UIFont {
+        let tok = token(t.style)
+        let size: CGFloat
+        if let s = t.size { size = CGFloat(s) } else if let s = styleSize[tok.textStyle] { size = s } else {
+            let s = UIFont.preferredFont(forTextStyle: tok.textStyle).pointSize
+            styleSize[tok.textStyle] = s
+            size = s
+        }
+        return font(size: size, weight: t.weight != nil ? weight(t.weight) : tok.weight, monoDigits: (t.mono ?? false) || tok.mono, family: t.fontFamily, italic: t.italic == true)
+    }
+
+    static var symbolCache: [String: UIImage] = [:]
+    static func symbol(_ name: String, size: CGFloat, weight: UIFont.Weight) -> UIImage? {
+        let key = "\(name)|\(size)|\(weight.rawValue)"
+        if let i = symbolCache[key] { return i }
+        let w: UIImage.SymbolWeight
+        switch weight {
+        case .ultraLight: w = .ultraLight
+        case .thin: w = .thin
+        case .light: w = .light
+        case .regular: w = .regular
+        case .medium: w = .medium
+        case .bold: w = .bold
+        case .heavy: w = .heavy
+        case .black: w = .black
+        default: w = .semibold
+        }
+        let img = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: size, weight: w))
+        if let img { symbolCache[key] = img }
+        return img
+    }
+
+    struct TextKey: Hashable { let s: String; let font: ObjectIdentifier; let w: Int; let lines: Int }
+    static var textCache: [TextKey: CGSize] = [:]
+
+    static func textSize(_ s: String, font: UIFont, width: CGFloat?, lines: Int) -> CGSize {
+        let key = TextKey(s: s, font: ObjectIdentifier(font), w: width.map { Int(($0 * 2).rounded(.down)) } ?? -1, lines: lines)
+        if let c = textCache[key] { return c }
+        let box = CGSize(width: width ?? .greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        let r = (s as NSString).boundingRect(with: box, options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font], context: nil)
+        var h = r.height
+        if lines > 0 { h = min(h, font.lineHeight * CGFloat(lines)) }
+        let size = CGSize(width: ceil(r.width * 2) / 2, height: ceil(h * 2) / 2)
+        if textCache.count > 20000 { textCache.removeAll(keepingCapacity: true) }
+        textCache[key] = size
+        return size
+    }
+
+    static func boxAlign(_ a: String?) -> (CGFloat, CGFloat) {
+        switch a {
+        case "center": return (0.5, 0.5)
+        case "top": return (0.5, 0)
+        case "bottom": return (0.5, 1)
+        case "top-start": return (0, 0)
+        case "top-end": return (1, 0)
+        case "bottom-start": return (0, 1)
+        case "bottom-end": return (1, 1)
+        case "trailing": return (1, 0.5)
+        default: return (0, 0.5)
+        }
+    }
+
+    struct Gradient { let colors: [CGColor]; let locations: [NSNumber]?; let start: CGPoint; let end: CGPoint }
+    static var gradientCache: [String: Gradient] = [:]
+
+    /// linear(deg):a,b[,c] and bare "a,b" lists. Other backdrop kinds resolve to nil (plain colour path).
+    static func gradient(_ spec: String) -> Gradient? {
+        if let g = gradientCache[spec] { return g }
+        var body = Substring(spec)
+        var start = CGPoint(x: 0.5, y: 0), end = CGPoint(x: 0.5, y: 1)
+        if spec.hasPrefix("linear("), let close = spec.firstIndex(of: ")"), let colon = spec[close...].firstIndex(of: ":") {
+            let deg = Double(spec[spec.index(spec.startIndex, offsetBy: 7)..<close]) ?? 180
+            let rad = (deg - 90) * .pi / 180
+            let dx = cos(rad) * 0.5, dy = sin(rad) * 0.5
+            start = CGPoint(x: 0.5 - dx, y: 0.5 - dy)
+            end = CGPoint(x: 0.5 + dx, y: 0.5 + dy)
+            body = spec[spec.index(after: colon)...]
+        } else if spec.contains("(") && !spec.hasPrefix("rgba(") {
+            return nil
+        }
+        // split on commas that are not inside rgba(...)
+        var parts: [String] = []
+        var depth = 0
+        var cur = ""
+        for ch in body {
+            if ch == "(" { depth += 1 } else if ch == ")" { depth -= 1 }
+            if ch == "," && depth == 0 { parts.append(cur); cur = "" } else { cur.append(ch) }
+        }
+        parts.append(cur)
+        guard parts.count >= 2 else { return nil }
+        var cols: [CGColor] = []
+        var locs: [NSNumber] = []
+        var explicit = false
+        for (i, p) in parts.enumerated() {
+            var c = p
+            var loc = Double(i) / Double(max(parts.count - 1, 1))
+            if let at = p.firstIndex(of: "@"), let l = Double(p[p.index(after: at)...].trimmingCharacters(in: .whitespaces)) {
+                c = String(p[..<at]); loc = min(max(l, 0), 1); explicit = true
+            }
+            guard let col = color(c) else { continue }
+            cols.append(col.resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark)).cgColor)
+            locs.append(NSNumber(value: loc))
+        }
+        guard cols.count >= 2 else { return nil }
+        let g = Gradient(colors: cols, locations: explicit ? locs : nil, start: start, end: end)
+        gradientCache[spec] = g
+        return g
+    }
+}
+
+@MainActor final class MUNodeView: UIView {
+    enum Kind { case vstack, zstack, row, flow, text, icon, avatar, button, grid, hlist, vlist, ring, bar, spacer, fallback }
+
+    private(set) var node: MatchNode
+    private(set) var env: MUEnv
+    let ctx: MUContext
+    let kind: Kind
+    var kids: [MUNodeView] = []
+
+    // resolved chrome
+    private var padT: CGFloat = 0, padL: CGFloat = 0, padB: CGFloat = 0, padR: CGFloat = 0
+    private var fixedW: CGFloat?, fixedH: CGFloat?, minW: CGFloat?, minH: CGFloat?, maxH: CGFloat?, maxW: CGFloat?
+    private var aspect: CGFloat?
+    private var fillW = false
+    private var radius: CGFloat = 0
+    private var alignX: CGFloat = 0.5, alignY: CGFloat = 0.5
+    private var offset = CGPoint.zero
+    private var hasFill = false
+    private var hasShadow = false
+    private(set) var greedyW = false
+    private var placeAlign: (CGFloat, CGFloat)?
+
+    // content
+    private var gap: CGFloat = 0
+    private var justify: String?
+    private var valign: String?
+    private var stackAlignX: CGFloat = 0
+    private var zAlign: (CGFloat, CGFloat) = (0, 0.5)
+    private var cols = 0
+    private var minItemW: CGFloat?
+    private var peek: CGFloat = 0
+    private var pageItems = false
+    private var label: UILabel?
+    private var textString = ""
+    private var textFont: UIFont?
+    private var textLines = 0
+    private var textFill = false
+    private var iconView: UIImageView?
+    private var trailView: UIImageView?
+    private var iconSize = CGSize.zero
+    private var trailSize = CGSize.zero
+    private var innerGap: CGFloat = 6
+    private var gradientLayer: CAGradientLayer?
+    private var effectView: UIVisualEffectView?
+    private var shapeA: CAShapeLayer?
+    private var shapeB: CAShapeLayer?
+    private var barTrack: CALayer?
+    private var barFill: CALayer?
+    private var value: CGFloat = 0
+    private var sweep: CGFloat = 1
+    private var stroke: CGFloat = 7
+    private var contentBox = CGSize.zero
+    private var scroll: UIScrollView?
+    private var host: UIHostingController<MatchNodeView>?
+    private var tapGR: UITapGestureRecognizer?
+    private var tapTarget: MatchTap?
+
+    private var sizeCache: [(CGFloat, CGSize)] = []
+    private var needsPlace = true
+
+    static func kind(of node: MatchNode) -> Kind {
+        switch node.kind {
+        case .stack(let s):
+            let kids = s.children ?? []
+            if s.disclosure == true || kids.contains(where: { $0.layer != nil }) { return .fallback }
+            if kids.isEmpty && node.aspect == nil && node.bg == nil && node.surface == nil && node.border == nil && node.w == nil && node.h == nil { return .spacer }
+            return s.dir == "z" ? .zstack : .vstack
+        case .row(let r):
+            if (r.children ?? []).contains(where: { $0.layer != nil }) { return .fallback }
+            return r.fit == "wrap" ? .flow : .row
+        case .text(let t):
+            if !t.isPlainText || t.markdown == true || t.timer != nil || t.gradient != nil || t.leading != nil || t.selectable == true { return .fallback }
+            return .text
+        case .button(let b):
+            if b.busy == true || (b.holdMs ?? 0) > 0 { return .fallback }
+            return .button
+        case .image(let i):
+            if i.vec != nil { return .fallback }
+            if i.sfSymbol != nil || i.icon != nil { return .icon }
+            if i.url != nil { return .fallback }
+            return i.initials != nil ? .avatar : .spacer
+        case .list(let l):
+            if (l.minItemW ?? 0) > 0 || (l.cols?.first ?? 0) > 0 { return .grid }
+            if l.dir == "sv" || l.sticky == true { return .fallback }
+            if l.dir == "h" { return .hlist }
+            if let s = l.style, s == "inset" || s == "grouped" || s == "plain" { return .fallback }
+            return .vlist
+        case .chart(let c):
+            if c.kind == "bar" { return .bar }
+            if c.kind == "ring" { return .ring }
+            return .fallback
+        default:
+            return .fallback
+        }
+    }
+
+    init(node: MatchNode, env: MUEnv, ctx: MUContext) {
+        self.node = node
+        self.env = env
+        self.ctx = ctx
+        self.kind = Self.kind(of: node)
+        super.init(frame: .zero)
+        configure()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// Returns true when anything in this subtree changed (callers then invalidate their own layout).
+    @discardableResult
+    func update(_ n: MatchNode, env e: MUEnv) -> Bool {
+        if e == env && n == node { return false }
+        node = n
+        env = e
+        configure()
+        sizeCache.removeAll(keepingCapacity: true)
+        needsPlace = true
+        return true
+    }
+
+    var fallbackCount: Int { (kind == .fallback ? 1 : 0) + kids.reduce(0) { $0 + $1.fallbackCount } }
+
+    // MARK: configure
+
+    private func configure() {
+        if kind == .fallback { configureFallback(); return }
+        let n = node
+        let expanded = env.expand || (n.flex ?? 0) > 0
+
+        if let e = n.padEdges, e.count == 4 {
+            padT = CGFloat(e[0]); padR = CGFloat(e[1]); padB = CGFloat(e[2]); padL = CGFloat(e[3])
+        } else {
+            let ph = CGFloat(n.padX ?? n.pad ?? 0), pv = CGFloat(n.padY ?? n.pad ?? 0)
+            padT = pv; padB = pv; padL = ph; padR = ph
+        }
+        fixedW = n.w.map { CGFloat($0) }
+        fixedH = n.h.map { CGFloat($0) }
+        minW = n.minW.map { CGFloat($0) }
+        minH = n.minH.map { CGFloat($0) }
+        maxH = n.maxH.map { CGFloat($0) }
+        maxW = n.maxW.map { CGFloat($0) }
+        aspect = n.aspect.map { CGFloat($0) }
+        fillW = (n.fill == true || expanded) && n.w == nil
+        offset = CGPoint(x: CGFloat(n.offsetX ?? 0), y: CGFloat(n.offsetY ?? 0))
+        placeAlign = n.place.map { MU.boxAlign($0) }
+        alignX = 0.5; alignY = 0.5
+        if layer.masksToBounds { layer.masksToBounds = false }
+
+        var surface = n.surface
+        var bg = n.bg
+        var fallbackFill: UIColor?
+        var defaultRadius: CGFloat = 0
+        var outline: UIColor?
+        var kidNodes: [MatchNode] = []
+        var stretchKids = false
+
+        switch n.kind {
+        case .stack(let s):
+            kidNodes = s.children ?? []
+            gap = CGFloat(s.gap ?? 0)
+            let a = MU.boxAlign(s.align)
+            alignX = a.0; alignY = a.1
+            zAlign = a
+            stackAlignX = s.align == "center" ? 0.5 : (s.align == "trailing" ? 1 : 0)
+            if s.bleed == true { layer.masksToBounds = true }
+        case .row(let r):
+            kidNodes = r.children ?? []
+            gap = CGFloat(r.gap ?? 0)
+            justify = r.justify
+            valign = r.valign
+            alignX = r.justify == "center" ? 0.5 : (r.justify == "end" ? 1 : 0)
+            if kind == .flow { gap = max(4, gap) }
+        case .text(let t):
+            configureText(t)
+        case .image(let i):
+            configureImage(i)
+        case .button(let b):
+            let style = b.style ?? "primary"
+            let glass = surface == "glass" || surface == "glass-tint" || surface == "glass-dark" || style == "glass" || style == "glass-prominent"
+            let toneCol = MU.tone(b.tone ?? n.tone) ?? .systemBlue
+            if glass { surface = surface ?? "glass" }
+            if bg == nil && !glass {
+                if style == "primary" && b.tone == "red" { bg = "#FF453A" } else {
+                    switch style {
+                    case "primary": fallbackFill = toneCol
+                    case "chip": fallbackFill = b.lit == true ? toneCol : UIColor.label.withAlphaComponent(0.10)
+                    case "tool", "round": fallbackFill = UIColor.label.withAlphaComponent(0.10)
+                    default: break
+                    }
+                }
+            }
+            let fg: UIColor = MU.color(b.color) ?? {
+                switch style {
+                case "outline", "plain", "cancel": return MU.tone(b.tone ?? n.tone) ?? .label
+                case "chip": return b.lit == true ? .white : (MU.tone(b.tone ?? n.tone) ?? .label)
+                default: return .white
+                }
+            }()
+            if n.pad == nil && n.padX == nil && n.padY == nil && style != "plain" && style != "icon" {
+                let small = b.compact == true || style == "chip"
+                padL += small ? 14 : 20; padR += small ? 14 : 20
+                padT += small ? 7 : 13; padB += small ? 7 : 13
+            }
+            defaultRadius = (style == "primary" || style == "chip" || style == "round") ? 999 : 14
+            if style == "outline" && n.border == nil { outline = toneCol.withAlphaComponent(0.5) }
+            if let kids = b.children, !kids.isEmpty {
+                kidNodes = kids
+                gap = 6
+                valign = nil; justify = nil
+                clearBuiltinButton()
+            } else {
+                configureBuiltinButton(b, fg: fg)
+            }
+            tapTarget = b.tap ?? n.tap
+            alpha = (b.off ?? false) ? 0.45 : 1
+        case .list(let l):
+            kidNodes = l.children ?? []
+            gap = CGFloat(l.gap ?? 10)
+            cols = l.cols?.first ?? 0
+            minItemW = l.minItemW.map { CGFloat($0) }
+            peek = CGFloat(l.peek ?? 0)
+            pageItems = l.itemWidth == "p"
+            stretchKids = kind == .grid
+            stackAlignX = 0
+            if kind == .hlist && scroll == nil {
+                let sv = UIScrollView()
+                sv.showsHorizontalScrollIndicator = false
+                sv.clipsToBounds = false
+                addSubview(sv)
+                scroll = sv
+            }
+        case .chart(let c):
+            configureChart(c)
+            kidNodes = kind == .ring ? (c.children ?? []) : []
+            gap = 2
+            stackAlignX = 0.5
+        default:
+            break
+        }
+
+        radius = CGFloat(n.radius ?? Double(defaultRadius))
+        applySurface(surface: surface, bg: bg, fallbackFill: fallbackFill, outline: outline)
+
+        if case .button = n.kind {} else {
+            tapTarget = n.tap
+            alpha = CGFloat((n.opacity ?? 1) * (n.disabled == true ? 0.45 : 1) * (n.hidden == true ? 0 : 1))
+        }
+        if n.rotate != nil || n.scale != nil {
+            let s = CGFloat(n.scale ?? 1)
+            transform = CGAffineTransform(rotationAngle: CGFloat(n.rotate ?? 0) * .pi / 180).scaledBy(x: s, y: s)
+        } else if !transform.isIdentity {
+            transform = .identity
+        }
+        if n.clip == true { layer.masksToBounds = true }
+
+        if tapTarget != nil {
+            if tapGR == nil {
+                let g = UITapGestureRecognizer(target: self, action: #selector(tapped))
+                addGestureRecognizer(g)
+                tapGR = g
+            }
+            tapGR?.isEnabled = true
+        } else {
+            tapGR?.isEnabled = false
+        }
+
+        reconcile(kidNodes, env: MUEnv(expand: stretchKids, redacted: env.redacted || n.redacted == true))
+        greedyW = computeGreedy()
+    }
+
+    @objc private func tapped() {
+        if let t = tapTarget { ctx.onTap(t.action, t.arg) }
+    }
+
+    private func computeGreedy() -> Bool {
+        if fixedW != nil { return false }
+        if fillW { return true }
+        if aspect != nil && fixedH == nil { return true }
+        switch kind {
+        case .text: return textFill
+        case .vstack: return kids.contains { $0.greedyW && $0.kind != .spacer }
+        case .zstack: return kids.contains { ($0.greedyW && $0.kind != .spacer) || $0.placeAlign != nil }
+        case .row: return (justify != nil && justify != "start") || kids.contains { $0.greedyW }
+        case .flow, .bar, .grid, .hlist, .vlist, .fallback: return true
+        case .spacer: return true
+        default: return false
+        }
+    }
+
+    private func reconcile(_ nodes: [MatchNode], env e: MUEnv) {
+        if nodes.isEmpty && kids.isEmpty { return }
+        let parent: UIView = scroll ?? self
+        var old: [String: MUNodeView] = [:]
+        var sameOrder = nodes.count == kids.count
+        if !kids.isEmpty {
+            old.reserveCapacity(kids.count)
+            for (i, k) in kids.enumerated() { old[k.node.id ?? "#\(i)"] = k }
+        }
+        var next: [MUNodeView] = []
+        next.reserveCapacity(nodes.count)
+        for (i, n) in nodes.enumerated() {
+            let key = n.id ?? "#\(i)"
+            if let v = old[key], v.kind == Self.kind(of: n) {
+                old[key] = nil
+                v.update(n, env: e)
+                if sameOrder && kids[i] !== v { sameOrder = false }
+                next.append(v)
+            } else {
+                sameOrder = false
+                next.append(MUNodeView(node: n, env: e, ctx: ctx))
+            }
+        }
+        for v in old.values { v.removeFromSuperview() }
+        kids = next
+        if !sameOrder {
+            for v in next { parent.addSubview(v) }
+        }
+    }
+
+    private func configureFallback() {
+        let root = MatchNodeView(node: node, ctx: ctx.renderContext, forceExpand: env.expand)
+        if let host {
+            host.rootView = root
+        } else {
+            let h = UIHostingController(rootView: root)
+            h.view.backgroundColor = .clear
+            h.safeAreaRegions = []
+            addSubview(h.view)
+            host = h
+        }
+        greedyW = true
+    }
+
+    private func configureText(_ t: MatchText) {
+        var s = t.renderedString
+        if t.casing == "upper" { s = s.uppercased() } else if t.casing == "lower" { s = s.lowercased() }
+        let font = MU.font(for: t)
+        let l: UILabel
+        if let label { l = label } else {
+            l = UILabel()
+            l.lineBreakMode = .byTruncatingTail
+            l.backgroundColor = .clear
+            l.isOpaque = false
+            addSubview(l)
+            label = l
+        }
+        textString = s
+        textFont = font
+        textLines = t.maxLines ?? 0
+        textFill = t.align != nil
+        alignX = t.align == "center" ? 0.5 : (t.align == "trailing" ? 1 : 0)
+        if l.text != s { l.text = s }
+        if l.font !== font { l.font = font }
+        l.numberOfLines = textLines
+        l.textAlignment = t.align == "center" ? .center : (t.align == "trailing" ? .right : .left)
+        if env.redacted {
+            l.textColor = .clear
+            l.backgroundColor = UIColor.label.withAlphaComponent(0.16)
+            l.layer.cornerRadius = 4
+            l.layer.masksToBounds = true
+        } else {
+            l.textColor = MU.color(t.color) ?? MU.tone(t.tone ?? node.tone) ?? .label
+            if l.layer.masksToBounds { l.backgroundColor = .clear; l.layer.masksToBounds = false }
+        }
+        if let ms = t.minScale, ms > 0, ms < 1 { l.adjustsFontSizeToFitWidth = true; l.minimumScaleFactor = CGFloat(ms) } else if l.adjustsFontSizeToFitWidth { l.adjustsFontSizeToFitWidth = false }
+    }
+
+    private func configureImage(_ i: MatchImage) {
+        if kind == .icon {
+            let iv: UIImageView
+            if let iconView { iv = iconView } else {
+                iv = UIImageView()
+                iv.contentMode = .center
+                addSubview(iv)
+                iconView = iv
+            }
+            let name = i.sfSymbol ?? MatchStyle.sfSymbol(i.icon) ?? "questionmark"
+            let col = MU.color(i.color) ?? MU.tone(node.tone) ?? .label
+            var img = MU.symbol(name, size: CGFloat(i.size ?? 18), weight: i.weight == nil ? .semibold : MU.weight(i.weight))
+            if i.mode == "hierarchical" {
+                img = img?.applyingSymbolConfiguration(UIImage.SymbolConfiguration(hierarchicalColor: col))
+            } else if i.mode == "multicolor" {
+                img = img?.applyingSymbolConfiguration(UIImage.SymbolConfiguration.preferringMulticolor())
+            }
+            iv.image = img
+            iv.tintColor = col
+            iconSize = img?.size ?? .zero
+            if let rot = i.rot { iv.transform = CGAffineTransform(rotationAngle: CGFloat(rot) * .pi / 180) } else if !iv.transform.isIdentity { iv.transform = .identity }
+        } else if kind == .avatar {
+            let sz = CGFloat(i.size ?? 44)
+            iconSize = CGSize(width: sz, height: sz)
+            let l: UILabel
+            if let label { l = label } else {
+                l = UILabel()
+                l.textAlignment = .center
+                l.textColor = .white
+                l.layer.masksToBounds = true
+                addSubview(l)
+                label = l
+            }
+            l.text = i.initials
+            l.font = MU.font(size: sz * 0.38, weight: .semibold)
+            l.backgroundColor = UIColor(hue: CGFloat(i.hue ?? 200) / 360, saturation: 0.58, brightness: 0.52, alpha: 1)
+            l.layer.cornerRadius = sz / 2
+            if i.ring == true { l.layer.borderWidth = 2; l.layer.borderColor = UIColor.systemBackground.cgColor }
+            if i.dot == true {
+                let d = barFill ?? CALayer()
+                if barFill == nil { layer.addSublayer(d); barFill = d }
+                let ds = max(8, sz * 0.24)
+                d.backgroundColor = UIColor.systemGreen.cgColor
+                d.borderColor = UIColor.systemBackground.cgColor
+                d.borderWidth = 1.5
+                d.cornerRadius = ds / 2
+                d.bounds = CGRect(x: 0, y: 0, width: ds, height: ds)
+                d.zPosition = 1
+            }
+        }
+    }
+
+    private func clearBuiltinButton() {
+        label?.removeFromSuperview(); label = nil
+        iconView?.removeFromSuperview(); iconView = nil
+        trailView?.removeFromSuperview(); trailView = nil
+    }
+
+    private func configureBuiltinButton(_ b: MatchButton, fg: UIColor) {
+        let compact = b.compact == true
+        innerGap = compact ? 4 : 6
+        if let name = MatchStyle.sfSymbol(b.icon) {
+            let iv = iconView ?? UIImageView()
+            if iconView == nil { iv.contentMode = .center; addSubview(iv); iconView = iv }
+            iv.image = MU.symbol(name, size: compact ? 13 : 16, weight: .semibold)
+            iv.tintColor = fg
+            iconSize = iv.image?.size ?? .zero
+        } else { iconView?.removeFromSuperview(); iconView = nil; iconSize = .zero }
+        if let lab = b.label {
+            let l = label ?? UILabel()
+            if label == nil { l.backgroundColor = .clear; l.isOpaque = false; addSubview(l); label = l }
+            textString = lab.renderedString
+            textFont = MU.font(size: compact ? 13 : 15, weight: .semibold)
+            textLines = 0
+            if l.text != textString { l.text = textString }
+            l.font = textFont
+            l.textColor = fg
+            l.numberOfLines = 0
+        } else { label?.removeFromSuperview(); label = nil; textString = "" }
+        if let name = MatchStyle.sfSymbol(b.trailingIcon) {
+            let iv = trailView ?? UIImageView()
+            if trailView == nil { iv.contentMode = .center; addSubview(iv); trailView = iv }
+            iv.image = MU.symbol(name, size: 13, weight: .semibold)
+            iv.tintColor = fg
+            trailSize = iv.image?.size ?? .zero
+        } else { trailView?.removeFromSuperview(); trailView = nil; trailSize = .zero }
+    }
+
+    private func configureChart(_ c: MatchChart) {
+        let accent = (MU.color(c.color) ?? MU.tone(node.tone) ?? UIColor(red: 0.62, green: 0.91, blue: 0.44, alpha: 1)).cgColor
+        let track = (MU.color(c.bg) ?? UIColor.label.withAlphaComponent(0.14)).resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark)).cgColor
+        value = CGFloat(min(max(c.value ?? 0, 0), 1))
+        if kind == .bar {
+            contentBox = CGSize(width: 0, height: CGFloat(c.h ?? 8))
+            let t = barTrack ?? CALayer(), f = barFill ?? CALayer()
+            if barTrack == nil { layer.addSublayer(t); layer.addSublayer(f); barTrack = t; barFill = f }
+            t.backgroundColor = track
+            f.backgroundColor = accent
+        } else {
+            let sz = CGFloat(c.size ?? 72)
+            contentBox = CGSize(width: sz, height: sz)
+            stroke = CGFloat(c.strokeWidth ?? 7)
+            sweep = CGFloat(min(max(c.sweep ?? 1.0, 0.1), 1.0))
+            let a = shapeA ?? CAShapeLayer(), b = shapeB ?? CAShapeLayer()
+            if shapeA == nil { layer.addSublayer(a); layer.addSublayer(b); shapeA = a; shapeB = b }
+            for (l, col) in [(a, track), (b, accent)] {
+                l.fillColor = nil
+                l.strokeColor = col
+                l.lineWidth = stroke
+                l.lineCap = .round
+            }
+            b.strokeEnd = value
+        }
+    }
+
+    private func applySurface(surface sf: String?, bg: String?, fallbackFill: UIColor?, outline: UIColor?) {
+        let n = node
+        let glass = sf == "glass" || sf == "glass-tint" || sf == "glass-dark"
+        var fill: UIColor?
+        var grad: MU.Gradient?
+        if glass {
+            if effectView == nil {
+                let ev = UIVisualEffectView(effect: nil)
+                ev.isUserInteractionEnabled = false
+                ev.clipsToBounds = true
+                insertSubview(ev, at: 0)
+                effectView = ev
+            }
+            if #available(iOS 26.0, *) {
+                let g = UIGlassEffect()
+                if sf == "glass-dark" { g.tintColor = UIColor.black.withAlphaComponent(0.45) }
+                else if sf == "glass-tint", let t = MU.color(bg) ?? MU.tone(n.tone) { g.tintColor = t.withAlphaComponent(0.55) }
+                effectView?.effect = g
+            } else {
+                effectView?.effect = UIBlurEffect(style: .systemUltraThinMaterialDark)
+                effectView?.contentView.backgroundColor = sf == "glass-dark" ? UIColor.black.withAlphaComponent(0.25) : nil
+            }
+        } else {
+            effectView?.removeFromSuperview(); effectView = nil
+            if let bg {
+                if let g = MU.gradient(bg) { grad = g } else { fill = MU.color(bg) }
+            } else {
+                switch sf {
+                case "solid": fill = MU.tone(n.tone) ?? UIColor.label.withAlphaComponent(0.14)
+                case "soft": fill = (MU.tone(n.tone) ?? .label).withAlphaComponent(0.14)
+                case "inset": fill = .secondarySystemGroupedBackground
+                case "elevated": fill = .tertiarySystemGroupedBackground
+                case "line": fill = UIColor.label.withAlphaComponent(0.14)
+                default: fill = fallbackFill
+                }
+            }
+        }
+        if let grad {
+            let g = gradientLayer ?? CAGradientLayer()
+            if gradientLayer == nil { layer.insertSublayer(g, at: 0); gradientLayer = g }
+            g.colors = grad.colors
+            g.locations = grad.locations
+            g.startPoint = grad.start
+            g.endPoint = grad.end
+        } else if let g = gradientLayer {
+            g.removeFromSuperlayer(); gradientLayer = nil
+        }
+        hasFill = fill != nil || grad != nil || glass
+        if kind != .avatar { backgroundColor = fill }
+
+        if !glass, n.chromeFlags.contains(.border), let bd = n.border, let c = MU.color(bd) {
+            layer.borderColor = c.cgColor
+            layer.borderWidth = CGFloat(n.borderWidth ?? 1)
+        } else if let outline {
+            layer.borderColor = outline.cgColor
+            layer.borderWidth = 1
+        } else if layer.borderWidth != 0 {
+            layer.borderWidth = 0
+        }
+        if let sh = n.shadow {
+            let c = MU.color(sh.color) ?? UIColor.black.withAlphaComponent(0.24)
+            var a: CGFloat = 1
+            c.getRed(nil, green: nil, blue: nil, alpha: &a)
+            layer.shadowColor = c.withAlphaComponent(1).cgColor
+            layer.shadowOpacity = Float(a)
+            layer.shadowRadius = CGFloat(sh.blur)
+            layer.shadowOffset = CGSize(width: 0, height: CGFloat(sh.y))
+            hasShadow = true
+        } else if hasShadow {
+            layer.shadowOpacity = 0
+            layer.shadowPath = nil
+            hasShadow = false
+        }
+    }
+
+    // MARK: measure
+
+    func measure(_ proposed: CGFloat?) -> CGSize {
+        var pw = proposed
+        if let mw = maxW { pw = min(pw ?? mw, mw) }
+        let key = pw ?? -1
+        for e in sizeCache where e.0 == key { return e.1 }
+        var s: CGSize
+        if kind == .fallback, let host {
+            let fit = host.sizeThatFits(in: CGSize(width: pw ?? 2000, height: 6000))
+            s = CGSize(width: min(fit.width, pw ?? fit.width), height: fit.height >= 6000 ? 300 : fit.height)
+        } else {
+            let outer = fixedW ?? pw
+            let c = measureContent(outer.map { max(0, $0 - padL - padR) })
+            s = CGSize(width: c.width + padL + padR, height: c.height + padT + padB)
+            if let fixedW { s.width = fixedW }
+            if let fixedH { s.height = fixedH }
+            if let minW { s.width = max(s.width, minW) }
+            if let minH { s.height = max(s.height, minH) }
+            if let maxH { s.height = min(s.height, maxH) }
+            if fillW, let pw { s.width = pw }
+            if let aspect, aspect > 0, fixedW == nil, fixedH == nil, let pw { s = CGSize(width: pw, height: pw / aspect) }
+        }
+        s = CGSize(width: ctx.ceilPx(s.width), height: ctx.ceilPx(s.height))
+        if sizeCache.count >= 4 { sizeCache.removeFirst() }
+        sizeCache.append((key, s))
+        return s
+    }
+
+    private func textMeasure(_ w: CGFloat?) -> CGSize {
+        guard let font = textFont else { return .zero }
+        let ideal = MU.textSize(textString, font: font, width: nil, lines: textLines)
+        var s = ideal
+        if let w, ideal.width > w { s = MU.textSize(textString, font: font, width: w, lines: textLines) }
+        if textFill, let w { s.width = w }
+        return s
+    }
+
+    private func builtinButtonSize(_ w: CGFloat?) -> (label: CGSize, total: CGSize) {
+        var fixed: CGFloat = 0
+        var count = 0
+        var h: CGFloat = 0
+        if iconView != nil { fixed += iconSize.width; h = max(h, iconSize.height); count += 1 }
+        if trailView != nil { fixed += trailSize.width; h = max(h, trailSize.height); count += 1 }
+        var ls = CGSize.zero
+        if label != nil, let font = textFont {
+            count += 1
+            let gaps = innerGap * CGFloat(max(0, count - 1))
+            ls = MU.textSize(textString, font: font, width: nil, lines: 0)
+            if let w, ls.width > w - fixed - gaps { ls = MU.textSize(textString, font: font, width: max(10, w - fixed - gaps), lines: 0) }
+            h = max(h, ls.height)
+        }
+        let gaps = innerGap * CGFloat(max(0, count - 1))
+        return (ls, CGSize(width: fixed + ls.width + gaps, height: h))
+    }
+
+    private func isSpacer(_ k: MUNodeView) -> Bool { k.kind == .spacer }
+
+    private var justifyGaps: Int {
+        let n = kids.count
+        switch justify {
+        case "between": return max(0, 2 * (n - 1))
+        case "around": return 2 * n
+        case "center": return n + 1
+        case "end": return n
+        default: return max(0, n - 1)
+        }
+    }
+
+    /// HStack-like width distribution: least flexible first, each offered an equal share of what is left.
+    private func rowSizes(_ w: CGFloat?) -> [CGSize] {
+        let n = kids.count
+        guard let w else { return kids.map { $0.measure(nil) } }
+        var sizes = [CGSize](repeating: .zero, count: n)
+        var remaining = w - gap * CGFloat(justifyGaps)
+        var hug: [(Int, CGSize)] = []
+        var greedy: [Int] = []
+        for (i, k) in kids.enumerated() {
+            if isSpacer(k) { continue }
+            if k.greedyW { greedy.append(i) } else { hug.append((i, k.measure(nil))) }
+        }
+        var left = hug.count + greedy.count
+        if hug.count > 1 { hug.sort { $0.1.width < $1.1.width } }
+        for (i, ideal) in hug {
+            let share = max(0, remaining) / CGFloat(left)
+            let s = ideal.width > share ? kids[i].measure(share) : ideal
+            sizes[i] = s
+            remaining -= s.width
+            left -= 1
+        }
+        for i in greedy {
+            let share = max(0, remaining) / CGFloat(left)
+            let s = kids[i].measure(share)
+            sizes[i] = s
+            remaining -= s.width
+            left -= 1
+        }
+        return sizes
+    }
+
+    private func baseline(_ k: MUNodeView, _ s: CGSize) -> CGFloat {
+        if k.kind == .text, let f = k.textFont { return k.padT + f.ascender }
+        return s.height
+    }
+
+    private func rowContent(_ w: CGFloat?) -> CGSize {
+        let sizes = rowSizes(w)
+        var total: CGFloat = 0, h: CGFloat = 0
+        if valign == "baseline" {
+            var maxB: CGFloat = 0
+            for (i, k) in kids.enumerated() { maxB = max(maxB, baseline(k, sizes[i])) }
+            for (i, k) in kids.enumerated() { h = max(h, maxB - baseline(k, sizes[i]) + sizes[i].height) }
+        }
+        for s in sizes { total += s.width; if valign != "baseline" { h = max(h, s.height) } }
+        total += gap * CGFloat(justifyGaps)
+        if let w, greedyRowContent { return CGSize(width: w, height: h) }
+        return CGSize(width: total, height: h)
+    }
+
+    private var greedyRowContent: Bool {
+        (justify != nil && justify != "start") || kids.contains { $0.greedyW }
+    }
+
+    private func gridColumns(_ w: CGFloat) -> (Int, CGFloat) {
+        var count = cols
+        if let miw = minItemW, miw > 0 { count = max(1, Int((w + gap) / (miw + gap))) }
+        count = max(1, count)
+        return (count, (w - gap * CGFloat(count - 1)) / CGFloat(count))
+    }
+
+    private func measureContent(_ w: CGFloat?) -> CGSize {
+        switch kind {
+        case .text:
+            return textMeasure(w)
+        case .icon, .avatar:
+            return iconSize
+        case .spacer, .fallback:
+            return .zero
+        case .button where kids.isEmpty:
+            return builtinButtonSize(w).total
+        case .row, .button:
+            return rowContent(w)
+        case .vstack, .vlist, .ring:
+            var h: CGFloat = 0, mw: CGFloat = 0
+            for k in kids {
+                let s = k.measure(w)
+                h += s.height
+                mw = max(mw, s.width)
+            }
+            h += gap * CGFloat(max(0, kids.count - 1))
+            if kind == .ring { return contentBox }
+            if kind == .vlist, let w { mw = w }
+            return CGSize(width: mw, height: h)
+        case .zstack:
+            var h: CGFloat = 0, mw: CGFloat = 0
+            var placed = false
+            for k in kids {
+                let s = k.measure(w)
+                h = max(h, s.height)
+                mw = max(mw, s.width)
+                if k.placeAlign != nil { placed = true }
+            }
+            if placed, let w { mw = w }
+            return CGSize(width: mw, height: h)
+        case .flow:
+            let maxW = w ?? .greatestFiniteMagnitude
+            var x: CGFloat = 0, y: CGFloat = 0, rowH: CGFloat = 0, used: CGFloat = 0
+            for k in kids {
+                let s = k.measure(nil)
+                if x > 0 && x + s.width > maxW { x = 0; y += rowH + gap; rowH = 0 }
+                x += s.width + gap
+                used = max(used, x - gap)
+                rowH = max(rowH, s.height)
+            }
+            return CGSize(width: w ?? used, height: y + rowH)
+        case .grid:
+            let width = w ?? 320
+            let (count, colW) = gridColumns(width)
+            var h: CGFloat = 0
+            var i = 0
+            while i < kids.count {
+                var rowH: CGFloat = 0
+                for j in i..<min(i + count, kids.count) { rowH = max(rowH, kids[j].measure(colW).height) }
+                h += rowH + (i > 0 ? gap : 0)
+                i += count
+            }
+            return CGSize(width: width, height: h)
+        case .hlist:
+            var h: CGFloat = 0, total: CGFloat = 0
+            for k in kids {
+                let s = k.measure(pageItems ? w : nil)
+                h = max(h, s.height)
+                total += s.width
+            }
+            total += gap * CGFloat(max(0, kids.count - 1))
+            return CGSize(width: w ?? total, height: h)
+        case .bar:
+            return CGSize(width: w ?? 100, height: contentBox.height)
+        }
+    }
+
+    // MARK: place
+
+    func place(_ f: CGRect) {
+        let size = f.size
+        let sizeChanged = bounds.size != size
+        if sizeChanged { bounds = CGRect(origin: .zero, size: size) }
+        let c = CGPoint(x: ctx.px(f.minX + offset.x) + size.width / 2, y: ctx.px(f.minY + offset.y) + size.height / 2)
+        if center != c { center = c }
+        guard sizeChanged || needsPlace else { return }
+        needsPlace = false
+
+        if kind == .fallback { host?.view.frame = bounds; return }
+
+        let side = min(size.width, size.height)
+        let r = radius >= 999 ? side / 2 : min(radius, side / 2)
+        if layer.cornerRadius != r {
+            layer.cornerRadius = r
+            layer.cornerCurve = .continuous
+        }
+        if let g = gradientLayer { g.frame = bounds; g.cornerRadius = r; g.cornerCurve = .continuous }
+        if let ev = effectView { ev.frame = bounds; ev.layer.cornerRadius = r; ev.layer.cornerCurve = .continuous }
+        if hasShadow && hasFill { layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: r).cgPath }
+
+        let inner = CGRect(x: padL, y: padT, width: max(0, size.width - padL - padR), height: max(0, size.height - padT - padB))
+        let cs = measureContent(inner.width)
+        var cr = CGRect(
+            x: inner.minX + (inner.width - cs.width) * alignX,
+            y: inner.minY + (inner.height - cs.height) * alignY,
+            width: cs.width, height: cs.height)
+
+        switch kind {
+        case .text:
+            label?.frame = CGRect(x: ctx.px(cr.minX), y: ctx.px(cr.minY), width: cr.width, height: cr.height)
+        case .icon:
+            iconView?.frame = CGRect(x: ctx.px(cr.minX), y: ctx.px(cr.minY), width: cr.width, height: cr.height)
+        case .avatar:
+            label?.frame = cr
+            if let d = barFill { d.position = CGPoint(x: cr.maxX - d.bounds.width / 2, y: cr.maxY - d.bounds.height / 2) }
+        case .button where kids.isEmpty:
+            let b = builtinButtonSize(inner.width)
+            var x = cr.minX
+            if let iv = iconView {
+                iv.frame = CGRect(x: ctx.px(x), y: ctx.px(cr.midY - iconSize.height / 2), width: iconSize.width, height: iconSize.height)
+                x += iconSize.width + innerGap
+            }
+            if let l = label {
+                l.frame = CGRect(x: ctx.px(x), y: ctx.px(cr.midY - b.label.height / 2), width: b.label.width, height: b.label.height)
+                x += b.label.width + innerGap
+            }
+            if let tv = trailView {
+                tv.frame = CGRect(x: ctx.px(x), y: ctx.px(cr.midY - trailSize.height / 2), width: trailSize.width, height: trailSize.height)
+            }
+        case .row, .button:
+            placeRow(cr)
+        case .vstack, .vlist:
+            let spacers = kids.reduce(0) { $0 + (isSpacer($1) ? 1 : 0) }
+            var extra: CGFloat = 0
+            if spacers > 0 && inner.height > cs.height {
+                extra = (inner.height - cs.height) / CGFloat(spacers)
+                cr.origin.y = inner.minY
+            }
+            if kind == .vlist { cr.origin.x = inner.minX; cr.size.width = inner.width }
+            var y = cr.minY
+            for k in kids {
+                if isSpacer(k) { k.place(CGRect(x: cr.minX, y: y, width: 0, height: extra)); y += extra + gap; continue }
+                let s = k.measure(inner.width)
+                k.place(CGRect(x: cr.minX + (cr.width - s.width) * stackAlignX, y: y, width: s.width, height: s.height))
+                y += s.height + gap
+            }
+        case .ring:
+            let box = CGRect(x: inner.midX - contentBox.width / 2, y: inner.midY - contentBox.height / 2, width: contentBox.width, height: contentBox.height)
+            let start: CGFloat = (sweep < 0.99 ? (90 + (1 - sweep) * 180) : -90) * .pi / 180
+            let path = UIBezierPath(arcCenter: CGPoint(x: box.midX, y: box.midY), radius: box.width / 2, startAngle: start, endAngle: start + sweep * 2 * .pi, clockwise: true).cgPath
+            shapeA?.frame = bounds; shapeB?.frame = bounds
+            shapeA?.path = path; shapeB?.path = path
+            var total: CGFloat = gap * CGFloat(max(0, kids.count - 1))
+            let sizes = kids.map { $0.measure(box.width) }
+            for s in sizes { total += s.height }
+            var y = box.midY - total / 2
+            for (i, k) in kids.enumerated() {
+                k.place(CGRect(x: box.midX - sizes[i].width / 2, y: y, width: sizes[i].width, height: sizes[i].height))
+                y += sizes[i].height + gap
+            }
+        case .zstack:
+            for k in kids {
+                let s = k.measure(inner.width)
+                if let pa = k.placeAlign {
+                    k.place(CGRect(x: inner.minX + (inner.width - s.width) * pa.0, y: inner.minY + (inner.height - s.height) * pa.1, width: s.width, height: s.height))
+                } else {
+                    k.place(CGRect(x: cr.minX + (cr.width - s.width) * zAlign.0, y: cr.minY + (cr.height - s.height) * zAlign.1, width: s.width, height: s.height))
+                }
+            }
+        case .flow:
+            var x = inner.minX, y = inner.minY, rowH: CGFloat = 0
+            for k in kids {
+                let s = k.measure(nil)
+                if x > inner.minX && x + s.width > inner.maxX { x = inner.minX; y += rowH + gap; rowH = 0 }
+                k.place(CGRect(origin: CGPoint(x: x, y: y), size: s))
+                x += s.width + gap
+                rowH = max(rowH, s.height)
+            }
+        case .grid:
+            let (count, colW) = gridColumns(inner.width)
+            var y = inner.minY
+            var i = 0
+            while i < kids.count {
+                let end = min(i + count, kids.count)
+                let sizes = (i..<end).map { kids[$0].measure(colW) }
+                let rowH = sizes.reduce(0) { max($0, $1.height) }
+                for j in i..<end {
+                    let s = sizes[j - i]
+                    let x = inner.minX + CGFloat(j - i) * (colW + gap)
+                    kids[j].place(CGRect(x: x + (colW - s.width) / 2, y: y + (rowH - s.height) / 2, width: s.width, height: s.height))
+                }
+                y += rowH + gap
+                i = end
+            }
+        case .hlist:
+            guard let sv = scroll else { break }
+            sv.frame = inner
+            sv.contentInset = UIEdgeInsets(top: 0, left: peek, bottom: 0, right: peek)
+            var x: CGFloat = 0
+            for k in kids {
+                let s = k.measure(pageItems ? inner.width : nil)
+                k.place(CGRect(x: x, y: 0, width: s.width, height: s.height))
+                x += s.width + gap
+            }
+            sv.contentSize = CGSize(width: max(0, x - gap), height: inner.height)
+            if sv.contentOffset.x == 0 && peek > 0 { sv.contentOffset.x = -peek }
+        case .bar:
+            let h = contentBox.height
+            let fr = CGRect(x: inner.minX, y: inner.midY - h / 2, width: inner.width, height: h)
+            barTrack?.frame = fr
+            barTrack?.cornerRadius = h / 2
+            barFill?.frame = CGRect(x: fr.minX, y: fr.minY, width: fr.width * value, height: h)
+            barFill?.cornerRadius = h / 2
+        case .spacer, .fallback:
+            break
+        }
+    }
+
+    private func placeRow(_ cr: CGRect) {
+        let sizes = rowSizes(cr.width)
+        var used: CGFloat = gap * CGFloat(justifyGaps)
+        var spacers = 0
+        for (i, k) in kids.enumerated() { used += sizes[i].width; if isSpacer(k) { spacers += 1 } }
+        let n = kids.count
+        switch justify {
+        case "between": spacers += max(0, n - 1)
+        case "around": spacers += n + 1
+        case "center": spacers += 2
+        case "end": spacers += 1
+        default: break
+        }
+        let spacerW = spacers > 0 ? max(0, cr.width - used) / CGFloat(spacers) : 0
+        var maxB: CGFloat = 0
+        if valign == "baseline" { for (i, k) in kids.enumerated() { maxB = max(maxB, baseline(k, sizes[i])) } }
+        var x = cr.minX
+        if justify == "center" || justify == "end" { x += spacerW + gap }
+        for (i, k) in kids.enumerated() {
+            if justify == "between" && i > 0 { x += spacerW + gap }
+            if justify == "around" { x += spacerW + gap }
+            let s = sizes[i]
+            if isSpacer(k) {
+                k.place(CGRect(x: x, y: cr.minY, width: spacerW, height: 0))
+                x += spacerW + gap
+                continue
+            }
+            let y: CGFloat
+            switch valign {
+            case "top": y = cr.minY
+            case "bottom": y = cr.maxY - s.height
+            case "baseline": y = cr.minY + maxB - baseline(k, s)
+            default: y = cr.midY - s.height / 2
+            }
+            k.place(CGRect(x: x, y: y, width: s.width, height: s.height))
+            x += s.width + gap
+        }
+    }
+}
+
+/// Root: the same shell the SwiftUI host uses for a scrolling screen body (16pt side padding, 14pt spacing).
+@MainActor public final class MatchUIKitRootView: UIScrollView {
+    let ctx = MUContext()
+    private var kids: [MUNodeView] = []
+    private var dirty = true
+    private var laidOutWidth: CGFloat = -1
+
+    public var onTap: (String, String) -> Void {
+        get { ctx.onTap }
+        set { ctx.onTap = newValue }
+    }
+
+    public override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .systemBackground
+        showsVerticalScrollIndicator = false
+        contentInsetAdjustmentBehavior = .never
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    public var fallbackCount: Int { kids.reduce(0) { $0 + $1.fallbackCount } }
+
+    public func set(nodes: [MatchNode], vectors: [String: MatchVector] = [:]) {
+        ctx.vectors = vectors
+        ctx.scale = traitCollection.displayScale > 0 ? traitCollection.displayScale : 2
+        var old: [String: MUNodeView] = [:]
+        for (i, k) in kids.enumerated() { old[k.node.id ?? "#\(i)"] = k }
+        var next: [MUNodeView] = []
+        next.reserveCapacity(nodes.count)
+        var changed = nodes.count != kids.count
+        let env = MUEnv()
+        for (i, n) in nodes.enumerated() {
+            let key = n.id ?? "#\(i)"
+            if let v = old[key], v.kind == MUNodeView.kind(of: n) {
+                old[key] = nil
+                if v.update(n, env: env) { changed = true }
+                next.append(v)
+            } else {
+                let v = MUNodeView(node: n, env: env, ctx: ctx)
+                addSubview(v)
+                next.append(v)
+                changed = true
+            }
+        }
+        for v in old.values { v.removeFromSuperview() }
+        kids = next
+        if changed { dirty = true; setNeedsLayout() }
+    }
+
+    public override func layoutSubviews() {
+        super.layoutSubviews()
+        let w = bounds.width
+        guard dirty || w != laidOutWidth else { return }
+        dirty = false
+        laidOutWidth = w
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let inner = max(0, w - 32)
+        var y: CGFloat = 8
+        for k in kids {
+            let s = k.measure(inner)
+            k.place(CGRect(x: 16, y: y, width: s.width, height: s.height))
+            y += s.height + 14
+        }
+        contentSize = CGSize(width: w, height: max(0, y - 14) + 24)
+        CATransaction.commit()
+    }
+}

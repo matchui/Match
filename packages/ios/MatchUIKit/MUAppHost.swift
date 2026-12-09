@@ -1,0 +1,957 @@
+import UIKit
+
+// UIKit app host for a Match bundle: tab bar, one navigation stack per tab, pushed pages, sheets, dialogs,
+// search, pull to refresh, toolbars, colour scheme and tint. The JS runtime owns all state; UIKit controls
+// report what the user did and are then set from the next screen.
+
+/// Everything one navigation level shows: the root screen of a tab or a pushed page.
+struct MUPageSpec: Equatable {
+    enum Mode { case scroll, fit, form, list, pinned }
+    var id = ""
+    var mode = Mode.scroll
+    var body: [MatchNode] = []
+    var head: [MatchNode] = []
+    var foot: [MatchNode] = []
+    var back: MatchNode?
+    var bg: String?
+    var bleed = false
+    var title: String?
+    var largeTitle = false
+    var toolbar: MatchToolbar?
+    var search: MatchSearch?
+    var refresh: String?
+    var scrollY: String?
+    var scrollStep: Double = 16
+    var customBackground = false
+    /// SwiftUI's scrolling root never expanded its large title (its top safe-area inset blocked the tracking).
+    var inlineTitleOnly = false
+
+    static func root(_ s: MatchScreen, customBackground: Bool, backgroundScrollable: Bool) -> MUPageSpec {
+        var p = MUPageSpec()
+        // Screen `lead` is the first row of the content (the SwiftUI host dropped it).
+        p.body = (s.lead.map { [$0] } ?? []) + s.peek + s.body
+        p.head = s.head
+        p.foot = s.foot
+        p.back = s.back
+        p.bg = s.bg
+        p.bleed = s.bleed == true
+        p.title = s.title?.renderedString
+        p.largeTitle = s.titleMode != "inline"
+        p.toolbar = s.toolbar
+        p.search = s.search
+        p.refresh = s.refreshAction
+        p.scrollY = s.scrollYAction
+        p.scrollStep = max(1, s.scrollStep ?? 16)
+        p.customBackground = customBackground
+        p.inlineTitleOnly = !(s.layout == "form" || s.layout == "list" || s.fit == true || s.layout == "fit")
+        if customBackground && !backgroundScrollable { p.mode = .pinned } else if s.layout == "form" { p.mode = .form } else if s.layout == "list" { p.mode = .list } else if s.fit == true || s.layout == "fit" { p.mode = .fit }
+        return p
+    }
+
+    static func page(_ pg: MatchPage, screen: MatchScreen) -> MUPageSpec {
+        var p = MUPageSpec()
+        p.id = pg.id
+        p.body = pg.body
+        p.foot = pg.foot ?? []
+        p.bg = pg.bg ?? screen.bg
+        p.bleed = pg.bleed == true
+        p.title = pg.title?.renderedString ?? ""
+        p.largeTitle = pg.titleMode == "large"
+        p.toolbar = pg.toolbar
+        return p
+    }
+}
+
+@MainActor final class MUScreenController: UIViewController, UIScrollViewDelegate, UISearchResultsUpdating {
+    let ctx: MUContext
+    private(set) var spec = MUPageSpec()
+    var pageId: String { spec.id }
+    private let backdrop = MUBackdropView()
+    private var backView: MUNodeView?
+    private let scroll = UIScrollView()
+    private let fitBox = UIView()
+    private let headBox = UIView()
+    private let footBox = UIView()
+    private var scrollCol: MUColumn!
+    private var fitCol: MUColumn!
+    private var headCol: MUColumn!
+    private var footCol: MUColumn!
+    private var table: MUTableBox?
+    private var scrollBucket = -1
+    private var keyboardInset: CGFloat = 0
+    private var toolbarKey: MatchToolbar?
+    private var customBackground: UIView?
+    private var refresher: UIRefreshControl?
+
+    init(ctx: MUContext, background: UIView? = nil) {
+        self.ctx = ctx
+        self.customBackground = background
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemBackground
+        backdrop.frame = view.bounds
+        view.addSubview(backdrop)
+        if let bg = customBackground { bg.frame = view.bounds; bg.autoresizingMask = [.flexibleWidth, .flexibleHeight]; view.addSubview(bg) }
+        scroll.frame = view.bounds
+        scroll.delegate = self
+        scroll.showsVerticalScrollIndicator = false
+        scroll.alwaysBounceVertical = true
+        scroll.keyboardDismissMode = .interactive
+        scroll.contentInsetAdjustmentBehavior = .always
+        view.addSubview(scroll)
+        view.addSubview(fitBox)
+        view.addSubview(headBox)
+        view.addSubview(footBox)
+        scrollCol = MUColumn(ctx: ctx, container: scroll)
+        scrollCol.lazy = true
+        fitCol = MUColumn(ctx: ctx, container: fitBox)
+        headCol = MUColumn(ctx: ctx, container: headBox)
+        headCol.spacing = 10
+        footCol = MUColumn(ctx: ctx, container: footBox)
+        footCol.spacing = 8
+        footCol.alignX = 0.5
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
+        apply()
+    }
+
+    @objc private func keyboardChanged(_ n: Notification) {
+        guard isViewLoaded, let win = view.window else { return }
+        var overlap: CGFloat = 0
+        if n.name != UIResponder.keyboardWillHideNotification, let end = (n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue {
+            overlap = max(0, view.convert(view.bounds, to: win).maxY - end.minY - view.safeAreaInsets.bottom)
+        }
+        keyboardInset = overlap
+        scroll.contentInset.bottom = overlap
+        scroll.verticalScrollIndicatorInsets.bottom = overlap
+        table?.table?.contentInset.bottom = overlap
+    }
+
+    func set(_ s: MUPageSpec) {
+        guard s != spec else { return }
+        spec = s
+        // Load now so the navigation item is complete before the bar first shows it.
+        if isViewLoaded { apply() } else { loadViewIfNeeded() }
+    }
+
+    func invalidate() {
+        guard isViewLoaded else { return }
+        scrollCol.markDirty(); fitCol.markDirty(); headCol.markDirty(); footCol.markDirty()
+        table?.relayout()
+        view.setNeedsLayout()
+    }
+
+    func refreshTraits() {
+        guard isViewLoaded else { return }
+        scrollCol.refreshTraits(); fitCol.refreshTraits(); headCol.refreshTraits(); footCol.refreshTraits()
+        backView?.refreshTraits()
+        table?.refreshTraits()
+        backdrop.set(spec.bg.flatMap { MU.backdrop($0) })
+        toolbarKey = nil
+        applyChrome()
+        view.setNeedsLayout()
+    }
+
+    private var isList: Bool { spec.mode == .form || spec.mode == .list }
+
+    private func apply() {
+        let s = spec
+        let b = s.customBackground ? nil : s.bg.flatMap { MU.backdrop($0) }
+        backdrop.set(b)
+        backdrop.isHidden = b == nil
+        if let back = s.back {
+            if let v = backView, v.kind == MUKind.of(back) { v.update(back, env: MUEnv()) } else {
+                backView?.removeFromSuperview()
+                let v = MUNodeView(node: back, env: MUEnv(), ctx: ctx)
+                v.isUserInteractionEnabled = false
+                view.insertSubview(v, aboveSubview: customBackground ?? backdrop)
+                backView = v
+            }
+            backView?.isUserInteractionEnabled = false
+        } else { backView?.removeFromSuperview(); backView = nil }
+
+        let pad: CGFloat = s.mode == .pinned ? 12 : (s.bleed ? 0 : 16)
+        let bottom: CGFloat = s.mode == .pinned ? 8 : (s.foot.isEmpty ? 24 : 96)
+        scroll.isHidden = s.mode != .scroll
+        fitBox.isHidden = !(s.mode == .fit || s.mode == .pinned)
+        scrollCol.insets = UIEdgeInsets(top: 8, left: pad, bottom: bottom, right: pad)
+        fitCol.insets = UIEdgeInsets(top: 8, left: pad, bottom: s.mode == .pinned ? 0 : bottom, right: pad)
+        headCol.insets = UIEdgeInsets(top: s.mode == .fit ? 8 : 0, left: pad, bottom: 0, right: pad)
+        footCol.insets = UIEdgeInsets(top: 0, left: pad, bottom: 8, right: pad)
+        scrollCol.set(s.mode == .scroll ? s.body : [])
+        fitCol.set(s.mode == .fit || s.mode == .pinned ? s.body : [])
+        headCol.set(s.mode == .pinned ? [] : s.head)
+        footCol.set(s.foot)
+        if isList {
+            if table == nil {
+                let t = MUTableBox(ctx: ctx, parent: view)
+                t.clearBackground = s.bg != nil
+                table = t
+            }
+            table?.clearBackground = s.bg != nil
+            table?.set(s.body, style: "inset", hideSeparator: false, deleteAction: nil, moveAction: nil, env: MUEnv(inList: true))
+            if let t = table?.table {
+                view.insertSubview(t, belowSubview: headBox)
+                t.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                t.frame = view.bounds
+            }
+        } else { table?.remove(); table = nil }
+
+        // Pull to refresh.
+        let target: UIScrollView? = isList ? table?.table : (s.mode == .scroll ? scroll : nil)
+        if s.refresh != nil, let target {
+            if refresher == nil || target.refreshControl !== refresher {
+                let r = UIRefreshControl()
+                r.addAction(UIAction { [weak self, weak r] _ in
+                    guard let self, let action = self.spec.refresh else { return }
+                    self.ctx.onTap(action, "")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { r?.endRefreshing() }
+                }, for: .valueChanged)
+                target.refreshControl = r
+                refresher = r
+            }
+        } else if refresher != nil {
+            scroll.refreshControl = nil
+            table?.table?.refreshControl = nil
+            refresher = nil
+        }
+        applyChrome()
+        view.setNeedsLayout()
+    }
+
+    // MARK: navigation bar
+
+    private func barItems(_ nodes: [MatchNode]?) -> [UIBarButtonItem] {
+        (nodes ?? []).map { n in
+            if case .button(let b) = n.kind, (b.children ?? []).isEmpty, (b.holdMs ?? 0) == 0 {
+                let ctx = ctx
+                let tap = b.tap ?? n.tap
+                var img = MU.sfSymbol(b.icon).flatMap { UIImage(systemName: $0) }
+                // An explicit colour is baked into the symbol: the bar drops item tints while a search bar is attached.
+                if let c = b.tone == "red" ? UIColor.systemRed : MU.color(b.color) { img = img?.withTintColor(c, renderingMode: .alwaysOriginal) }
+                let action = UIAction(title: b.label?.renderedString ?? "", image: img) { _ in
+                    if let href = b.href, let url = URL(string: href) { UIApplication.shared.open(url) } else if let tap { ctx.onTap(tap.action, tap.arg) }
+                }
+                let item: UIBarButtonItem
+                if let items = b.items, !items.isEmpty {
+                    item = UIBarButtonItem(title: b.label?.renderedString, image: img, primaryAction: nil, menu: MU.menu(items) { a, x in ctx.onTap(a, x) })
+                } else {
+                    item = UIBarButtonItem(primaryAction: action)
+                }
+                item.isEnabled = !(b.off ?? false)
+                if b.tone == "red" { item.tintColor = .systemRed } else if let c = MU.color(b.color) { item.tintColor = c }
+                if b.style == "primary" { item.style = .done }
+                item.accessibilityLabel = n.a11yLabel ?? b.label?.renderedString
+                return item
+            }
+            let v = MUNodeView(node: n, env: MUEnv(), ctx: ctx)
+            let s = v.measure(MUProposal(nil))
+            let box = UIView(frame: CGRect(origin: .zero, size: s))
+            box.addSubview(v)
+            v.place(CGRect(origin: .zero, size: s))
+            box.widthAnchor.constraint(equalToConstant: s.width).isActive = true
+            box.heightAnchor.constraint(equalToConstant: s.height).isActive = true
+            return UIBarButtonItem(customView: box)
+        }
+    }
+
+    private func applyChrome() {
+        let s = spec
+        if navigationItem.title != s.title { navigationItem.title = s.title }
+        navigationItem.largeTitleDisplayMode = s.largeTitle && !s.inlineTitleOnly ? .always : .never
+        let tracked: UIScrollView? = isList ? table?.table : (s.mode == .scroll ? scroll : nil)
+        setContentScrollView(tracked)
+        if toolbarKey != s.toolbar || (s.toolbar == nil && navigationItem.rightBarButtonItems?.isEmpty == false) {
+            toolbarKey = s.toolbar
+            navigationItem.leftBarButtonItems = barItems(s.toolbar?.lead)
+            navigationItem.leftItemsSupplementBackButton = true
+            navigationItem.rightBarButtonItems = barItems(s.toolbar?.trail).reversed()
+            toolbarItems = barItems(s.toolbar?.bottom).flatMap { [$0, UIBarButtonItem(systemItem: .flexibleSpace)] }.dropLast()
+        }
+        if let sr = s.search {
+            let sc = navigationItem.searchController ?? {
+                let c = UISearchController(searchResultsController: nil)
+                c.obscuresBackgroundDuringPresentation = false
+                c.searchResultsUpdater = self
+                navigationItem.searchController = c
+                navigationItem.hidesSearchBarWhenScrolling = false
+                navigationItem.preferredSearchBarPlacement = .stacked
+                return c
+            }()
+            sc.searchBar.placeholder = sr.prompt?.renderedString ?? "Search"
+            if !sc.searchBar.isFirstResponder, sc.searchBar.text != sr.value { sc.searchBar.text = sr.value }
+        } else if navigationItem.searchController != nil {
+            navigationItem.searchController = nil
+        }
+        if let nav = navigationController, nav.topViewController === self {
+            nav.setToolbarHidden((toolbarItems ?? []).isEmpty, animated: false)
+        }
+    }
+
+    func updateSearchResults(for searchController: UISearchController) {
+        guard let sr = spec.search else { return }
+        let text = searchController.searchBar.text ?? ""
+        if text != sr.value { ctx.onTap(sr.action, text) }
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        navigationController?.setToolbarHidden((toolbarItems ?? []).isEmpty, animated: animated)
+    }
+
+    // MARK: layout
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        layoutContent()
+    }
+
+    func layoutNow() {
+        guard isViewLoaded else { return }
+        layoutContent()
+    }
+
+    private func layoutContent() {
+        let b = view.bounds
+        let safe = view.safeAreaInsets
+        backdrop.frame = b
+        backView?.place(b)
+
+        let footH = footCol.isEmpty ? 0 : footCol.layout(width: b.width)
+        footBox.frame = CGRect(x: 0, y: b.height - safe.bottom - keyboardInset - footH, width: b.width, height: footH)
+        footBox.isHidden = footCol.isEmpty
+        let headH = headCol.isEmpty ? 0 : headCol.layout(width: b.width)
+        headBox.frame = CGRect(x: 0, y: safe.top, width: b.width, height: headH)
+        headBox.isHidden = headCol.isEmpty
+
+        switch spec.mode {
+        case .scroll:
+            if scroll.frame != b { scroll.frame = b }
+            if scroll.contentInset.top != headH { scroll.contentInset.top = headH }
+            let h = scrollCol.layout(width: b.width, visible: scroll.bounds)
+            let size = CGSize(width: b.width, height: h)
+            if scroll.contentSize != size { scroll.contentSize = size }
+        case .fit:
+            fitBox.frame = b.inset(by: safe)
+            fitCol.layout(width: b.width, height: fitBox.bounds.height)
+        case .pinned:
+            fitBox.frame = CGRect(x: 0, y: safe.top, width: b.width, height: max(0, b.height - safe.top - safe.bottom - footH - 8))
+            fitCol.layout(width: b.width, height: fitBox.bounds.height)
+        case .form, .list:
+            break
+        }
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        if scrollCol.hasPending { scrollCol.markDirty(); layoutContent() }
+        guard let action = spec.scrollY else { return }
+        let y = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+        let bucket = Int(floor(max(0, y) / spec.scrollStep))
+        if bucket != scrollBucket {
+            scrollBucket = bucket
+            ctx.onTap(action, String(Double(bucket) * spec.scrollStep))
+        }
+    }
+}
+
+// MARK: - Sheet
+
+@MainActor final class MUSheetController: UIViewController {
+    let ctx: MUContext
+    private(set) var sheet: MatchSheet
+    private let fallbackBg: String?
+    private let backdrop = MUBackdropView()
+    private let scroll = UIScrollView()
+    private let titleLabel = UILabel()
+    private var column: MUColumn!
+
+    init(sheet: MatchSheet, ctx: MUContext, fallbackBg: String?) {
+        self.sheet = sheet
+        self.ctx = ctx
+        self.fallbackBg = fallbackBg
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .secondarySystemBackground
+        view.addSubview(backdrop)
+        scroll.showsVerticalScrollIndicator = false
+        scroll.alwaysBounceVertical = true
+        scroll.keyboardDismissMode = .interactive
+        view.addSubview(scroll)
+        titleLabel.font = MU.font(size: UIFont.preferredFont(forTextStyle: .title3).pointSize, weight: .bold)
+        titleLabel.numberOfLines = 0
+        scroll.addSubview(titleLabel)
+        column = MUColumn(ctx: ctx, container: scroll)
+        column.spacing = 16
+        apply()
+    }
+
+    func set(_ s: MatchSheet) {
+        guard s != sheet else { return }
+        sheet = s
+        if isViewLoaded { apply() }
+    }
+
+    func invalidate() { if isViewLoaded { column.markDirty(); view.setNeedsLayout() } }
+    func refreshTraits() { if isViewLoaded { column.refreshTraits(); apply() } }
+
+    func configurePresentation() {
+        if sheet.cover == true { modalPresentationStyle = .fullScreen; return }
+        modalPresentationStyle = .pageSheet
+        isModalInPresentation = sheet.dismissDisabled == true
+        guard let sp = sheetPresentationController else { return }
+        var detents: [UISheetPresentationController.Detent] = []
+        for d in sheet.detents ?? [] {
+            switch d {
+            case .medium: detents.append(.medium())
+            case .large: detents.append(.large())
+            case .fraction(let f):
+                let fr = CGFloat(min(max(f, 0.15), 1.0))
+                detents.append(.custom(identifier: .init("f\(fr)")) { $0.maximumDetentValue * fr })
+            }
+        }
+        sp.detents = detents.isEmpty ? [.medium(), .large()] : detents
+        sp.prefersGrabberVisible = true
+        sp.preferredCornerRadius = sheet.cornerRadius.map { CGFloat($0) }
+    }
+
+    private func apply() {
+        let b = (sheet.bg ?? fallbackBg).flatMap { MU.backdrop($0) }
+        backdrop.set(b)
+        backdrop.isHidden = b == nil
+        let t = sheet.title?.renderedString ?? ""
+        titleLabel.text = t
+        titleLabel.isHidden = t.isEmpty
+        column.set(sheet.body + sheet.foot)
+        isModalInPresentation = sheet.dismissDisabled == true
+        view.setNeedsLayout()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let b = view.bounds
+        backdrop.frame = b
+        scroll.frame = b
+        let pad: CGFloat = sheet.bleed == true ? 0 : 18
+        var y = pad
+        if !titleLabel.isHidden {
+            let s = titleLabel.sizeThatFits(CGSize(width: b.width - pad * 2, height: .greatestFiniteMagnitude))
+            titleLabel.frame = CGRect(x: pad, y: y, width: b.width - pad * 2, height: ceil(s.height))
+            y += ceil(s.height) + 16
+        }
+        column.insets = UIEdgeInsets(top: 0, left: pad, bottom: pad, right: pad)
+        let h = column.layout(width: b.width, origin: CGPoint(x: 0, y: y))
+        scroll.contentSize = CGSize(width: b.width, height: y + h)
+    }
+}
+
+// MARK: - Host
+
+@MainActor public final class MUAppHostController: UIViewController, UITabBarControllerDelegate, UINavigationControllerDelegate, UIAdaptivePresentationControllerDelegate {
+    public let model: MUAppModel
+    public let ctx = MUContext()
+    private let sheetBg: String?
+    private let makeBackground: (() -> UIView)?
+    private let backgroundScrollable: Bool
+
+    private var tabBar: UITabBarController?
+    private var navs: [String: UINavigationController] = [:]
+    private var roots: [String: MUScreenController] = [:]
+    private var tabKeys: [String] = []
+    private var pageIds: [String: [String]] = [:]
+    private var shell: UIViewController?
+    private var sheetVC: MUSheetController?
+    private var alertVC: UIAlertController?
+    private var alertId: String?
+    private var errorLabel: UILabel?
+    private var applied: MatchScreen?
+    private var lastTint: String?
+    private var syncingNav = false
+    private var debugBanner: UIControl?
+    private var toast: UILabel?
+    private var envKey = ""
+
+    public init(
+        bundleName: String,
+        initialFactsJson: String = "{}",
+        sheetBg: String? = nil,
+        liveReloadURL: URL? = nil,
+        backgroundScrollable: Bool = true,
+        background: (() -> UIView)? = nil,
+        slot: @escaping (MatchSlot) -> UIView? = { _ in nil }
+    ) {
+        model = MUAppModel(bundleName: bundleName, initialFactsJson: initialFactsJson, liveReloadURL: liveReloadURL)
+        self.sheetBg = sheetBg
+        self.makeBackground = background
+        self.backgroundScrollable = backgroundScrollable
+        super.init(nibName: nil, bundle: nil)
+        ctx.slot = slot
+        ctx.presenter = self
+        ctx.onTap = { [weak self] a, b in self?.model.tap(a, b) }
+        ctx.invalidate = { [weak self] in self?.invalidateAll() }
+        model.onChange = { [weak self] in self?.modelChanged() }
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    public override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+        MU.traits = traitCollection
+        MU.scale = max(1, traitCollection.displayScale)
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitPreferredContentSizeCategory.self, UITraitDisplayScale.self]) { (self: MUAppHostController, _: UITraitCollection) in
+            self.traitsChanged()
+        }
+        let nc = NotificationCenter.default
+        nc.addObserver(self, selector: #selector(becameActive), name: UIApplication.didBecomeActiveNotification, object: nil)
+        nc.addObserver(self, selector: #selector(resignedActive), name: UIApplication.willResignActiveNotification, object: nil)
+        applyScheme()
+        modelChanged()
+    }
+
+    @objc private func becameActive() { model.setActive(true) }
+    @objc private func resignedActive() { model.setActive(false) }
+
+    public override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        applyScheme()
+        // Presentations asked for before the view was on screen.
+        if let s = applied { syncSheet(s); syncDialog(s) }
+        model.setActive(UIApplication.shared.applicationState != .background)
+    }
+
+    public override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        model.setActive(false)
+    }
+
+    public override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        shell?.view.frame = view.bounds
+        errorLabel?.frame = view.bounds.inset(by: view.safeAreaInsets).insetBy(dx: 16, dy: 16)
+        layoutDebug()
+        reportEnv()
+    }
+
+    public override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        reportEnv()
+    }
+
+    private static func dynamicTypeName(_ c: UIContentSizeCategory) -> String {
+        switch c {
+        case .extraSmall: return "xSmall"
+        case .small: return "small"
+        case .medium: return "medium"
+        case .extraLarge: return "xLarge"
+        case .extraExtraLarge: return "xxLarge"
+        case .extraExtraExtraLarge: return "xxxLarge"
+        case .accessibilityMedium: return "accessibility1"
+        case .accessibilityLarge: return "accessibility2"
+        case .accessibilityExtraLarge: return "accessibility3"
+        case .accessibilityExtraExtraLarge: return "accessibility4"
+        case .accessibilityExtraExtraExtraLarge: return "accessibility5"
+        default: return "large"
+        }
+    }
+
+    private func reportEnv() {
+        let size = view.bounds.size
+        guard size.width > 0 else { return }
+        let dark = traitCollection.userInterfaceStyle != .light
+        let key = "\(size)|\(view.safeAreaInsets)|\(dark)|\(traitCollection.preferredContentSizeCategory.rawValue)"
+        guard key != envKey else { return }
+        envKey = key
+        model.setEnv(size: size, safeArea: view.safeAreaInsets, dark: dark,
+                     dynamicType: Self.dynamicTypeName(traitCollection.preferredContentSizeCategory),
+                     reduceMotion: UIAccessibility.isReduceMotionEnabled,
+                     regular: traitCollection.horizontalSizeClass == .regular)
+    }
+
+    private func allScreens() -> [MUScreenController] {
+        navs.values.flatMap { $0.viewControllers.compactMap { $0 as? MUScreenController } }
+    }
+
+    private func invalidateAll() {
+        allScreens().forEach { $0.invalidate() }
+        sheetVC?.invalidate()
+    }
+
+    private func traitsChanged() {
+        MU.traits = traitCollection
+        MU.scale = max(1, traitCollection.displayScale)
+        MU.invalidateMetrics()
+        allScreens().forEach { $0.refreshTraits() }
+        sheetVC?.refreshTraits()
+        reportEnv()
+    }
+
+    /// Same default as the SwiftUI host: dark unless the screen says "light" or "system".
+    private func applyScheme() {
+        let style: UIUserInterfaceStyle
+        switch model.screen?.scheme {
+        case "light": style = .light
+        case "system": style = .unspecified
+        default: style = .dark
+        }
+        if let w = view.window {
+            if w.overrideUserInterfaceStyle != style { w.overrideUserInterfaceStyle = style }
+        } else if overrideUserInterfaceStyle != style {
+            overrideUserInterfaceStyle = style
+        }
+    }
+
+    // MARK: screen → controllers
+
+    private func modelChanged() {
+        guard isViewLoaded else { return }
+        updateDebug()
+        if let err = model.errorMessage {
+            let l = errorLabel ?? {
+                let l = UILabel()
+                l.textColor = .systemRed
+                l.numberOfLines = 0
+                l.textAlignment = .center
+                view.addSubview(l)
+                errorLabel = l
+                return l
+            }()
+            l.text = err
+            shell?.view.isHidden = true
+            view.setNeedsLayout()
+            return
+        }
+        errorLabel?.removeFromSuperview(); errorLabel = nil
+        shell?.view.isHidden = false
+        guard let screen = model.screen, screen != applied else { return }
+        let animated = screen.anim == true && applied != nil && !UIAccessibility.isReduceMotionEnabled
+        applied = screen
+        ctx.vectors = screen.vecs ?? [:]
+        ctx.requestedAnim = nil
+        if screen.tint != lastTint || MU.tint != (MU.color(screen.tint) ?? .systemBlue) {
+            lastTint = screen.tint
+            let t = MU.color(screen.tint)
+            MU.tint = t ?? .systemBlue
+            MU.theme.colorCache.removeAll()
+            MU.theme.gradientCache.removeAll()
+            view.window?.tintColor = t
+            view.tintColor = t
+            allScreens().forEach { $0.refreshTraits() }
+        }
+        applyScheme()
+        if animated {
+            ctx.animating = true
+            UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.9, initialSpringVelocity: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
+                self.applyScreen(screen)
+                self.layoutVisible()
+            }
+            ctx.animating = false
+        } else {
+            applyScreen(screen)
+            if ctx.requestedAnim != nil, !UIAccessibility.isReduceMotionEnabled {
+                ctx.requestedAnim = nil
+                ctx.animating = true
+                UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.9, initialSpringVelocity: 0, options: [.allowUserInteraction, .beginFromCurrentState]) { self.layoutVisible() }
+                ctx.animating = false
+            }
+        }
+        syncSheet(screen)
+        syncDialog(screen)
+    }
+
+    private func layoutVisible() {
+        allScreens().forEach { if $0.viewIfLoaded?.window != nil { $0.layoutNow() } }
+        sheetVC?.viewIfLoaded?.layoutIfNeeded()
+    }
+
+    private func makeNav(_ key: String) -> UINavigationController {
+        let root = MUScreenController(ctx: ctx, background: makeBackground?())
+        let nav = UINavigationController(rootViewController: root)
+        nav.delegate = self
+        nav.navigationBar.prefersLargeTitles = true
+        nav.setNavigationBarHidden(true, animated: false)
+        navs[key] = nav
+        roots[key] = root
+        return nav
+    }
+
+    private func setShell(_ vc: UIViewController) {
+        if let old = shell { old.willMove(toParent: nil); old.view.removeFromSuperview(); old.removeFromParent() }
+        addChild(vc)
+        vc.view.frame = view.bounds
+        view.insertSubview(vc.view, at: 0)
+        vc.didMove(toParent: self)
+        shell = vc
+    }
+
+    private func applyScreen(_ screen: MatchScreen) {
+        let tabs = screen.tabs ?? []
+        let keys = tabs.isEmpty ? ["_root"] : tabs.map(\.x)
+        if keys != tabKeys || shell == nil {
+            tabKeys = keys
+            navs = [:]; roots = [:]; pageIds = [:]
+            if tabs.isEmpty {
+                tabBar = nil
+                setShell(makeNav("_root"))
+            } else {
+                let tb = UITabBarController()
+                tb.delegate = self
+                tb.viewControllers = keys.map { makeNav($0) }
+                tabBar = tb
+                setShell(tb)
+            }
+        }
+        var active = "_root"
+        if let tb = tabBar {
+            active = screen.tab ?? tabs.first?.x ?? ""
+            for (i, t) in tabs.enumerated() {
+                guard let nav = navs[t.x] else { continue }
+                let item = nav.tabBarItem ?? UITabBarItem()
+                item.title = t.label.renderedString
+                item.image = UIImage(systemName: MU.sfSymbol(t.icon) ?? t.icon)
+                item.badgeValue = t.badge
+                item.tag = i
+                nav.tabBarItem = item
+            }
+            if let i = keys.firstIndex(of: active), tb.selectedIndex != i { tb.selectedIndex = i }
+        }
+        guard let nav = navs[active], let root = roots[active] else { return }
+        let pages = screen.pages ?? []
+        let needsNav = screen.title != nil || screen.toolbar != nil || screen.search != nil || !pages.isEmpty
+        root.set(.root(screen, customBackground: makeBackground != nil, backgroundScrollable: backgroundScrollable))
+
+        // The runtime's page list drives the stack; a user's back gesture is reported through backAction and
+        // otherwise stays popped until the page list itself changes (same rule as the SwiftUI host).
+        let ids = pages.map(\.id)
+        var stack: [UIViewController] = [root]
+        let existing = nav.viewControllers.compactMap { $0 as? MUScreenController }.filter { !$0.pageId.isEmpty }
+        if ids != (pageIds[active] ?? []) {
+            pageIds[active] = ids
+            for p in pages {
+                let vc = existing.first { $0.pageId == p.id } ?? MUScreenController(ctx: ctx)
+                vc.set(.page(p, screen: screen))
+                stack.append(vc)
+            }
+            if nav.viewControllers != stack {
+                syncingNav = true
+                nav.setViewControllers(stack, animated: applied != nil && nav.view.window != nil)
+                syncingNav = false
+            }
+        } else {
+            for vc in existing { if let p = pages.first(where: { $0.id == vc.pageId }) { vc.set(.page(p, screen: screen)) } }
+        }
+        let hide = !needsNav
+        if nav.isNavigationBarHidden != hide { nav.setNavigationBarHidden(hide, animated: false) }
+    }
+
+    public func tabBarController(_ tabBarController: UITabBarController, shouldSelect viewController: UIViewController) -> Bool {
+        guard let i = tabBarController.viewControllers?.firstIndex(of: viewController), tabKeys.indices.contains(i) else { return false }
+        if let action = model.screen?.tabAction, tabBarController.selectedIndex != i { model.tap(action, tabKeys[i]) }
+        return false
+    }
+
+    public func navigationController(_ nav: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
+        guard !syncingNav, let key = navs.first(where: { $0.value === nav })?.key else { return }
+        let shown = nav.viewControllers.compactMap { ($0 as? MUScreenController)?.pageId }.filter { !$0.isEmpty }
+        let expected = pageIds[key] ?? []
+        guard shown.count < expected.count else { return }
+        // The user went back: tell the app once per page that left.
+        let pages = model.screen?.pages ?? []
+        pageIds[key] = shown
+        for id in expected.dropFirst(shown.count).reversed() {
+            if let back = pages.first(where: { $0.id == id })?.backAction { model.tap(back, id) }
+        }
+    }
+
+    // MARK: sheet and dialog
+
+    private func syncSheet(_ screen: MatchScreen) {
+        guard view.window != nil else { return }
+        if let sh = screen.sheet {
+            if let vc = sheetVC, vc.sheet.id == sh.id, (vc.sheet.cover == true) == (sh.cover == true), vc.presentingViewController != nil {
+                vc.set(sh)
+                return
+            }
+            let present = { [weak self] in
+                guard let self else { return }
+                let vc = MUSheetController(sheet: sh, ctx: self.ctx, fallbackBg: self.sheetBg)
+                vc.configurePresentation()
+                vc.presentationController?.delegate = self
+                vc.overrideUserInterfaceStyle = self.view.window?.overrideUserInterfaceStyle ?? .unspecified
+                self.sheetVC = vc
+                self.mu_top.present(vc, animated: self.view.window != nil)
+            }
+            if let old = sheetVC, old.presentingViewController != nil { sheetVC = nil; old.dismiss(animated: false, completion: present) } else { present() }
+        } else if let vc = sheetVC {
+            sheetVC = nil
+            if vc.presentingViewController != nil { vc.dismiss(animated: true) }
+        }
+    }
+
+    public func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        guard let vc = sheetVC, presentationController.presentedViewController === vc else { return }
+        sheetVC = nil
+        if let sh = model.screen?.sheet, sh.id == vc.sheet.id { model.tap(sh.dismiss, "") }
+    }
+
+    private func syncDialog(_ screen: MatchScreen) {
+        guard view.window != nil else { return }
+        if let dlg = screen.dialog {
+            if alertId == dlg.id, alertVC?.presentingViewController != nil { return }
+            alertVC?.dismiss(animated: false)
+            let ac = MU.alert(dlg, sheet: dlg.style == "sheet", source: view, onTap: { [weak self] a, b in self?.model.tap(a, b) }, done: { [weak self] in
+                guard let self else { return }
+                self.alertVC = nil
+                self.alertId = nil
+                // Closing the alert always dismisses the dialog in the app's state, as the SwiftUI binding did.
+                if let still = self.model.screen?.dialog, still.id == dlg.id { self.model.tap(dlg.dismiss, "") }
+            })
+            if dlg.style == "sheet", let pop = ac.popoverPresentationController {
+                pop.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.maxY - 40, width: 1, height: 1)
+            }
+            alertVC = ac
+            alertId = dlg.id
+            mu_top.present(ac, animated: view.window != nil)
+        } else if let ac = alertVC {
+            alertVC = nil
+            alertId = nil
+            if ac.presentingViewController != nil { ac.dismiss(animated: true) }
+        }
+    }
+
+    // MARK: debug overlay
+
+    private func updateDebug() {
+        #if DEBUG
+        if let text = model.liveReloadToast {
+            let l = toast ?? {
+                let l = UILabel()
+                l.font = .preferredFont(forTextStyle: .caption1)
+                l.textColor = .white
+                l.backgroundColor = UIColor.black.withAlphaComponent(0.78)
+                l.textAlignment = .center
+                l.layer.masksToBounds = true
+                view.addSubview(l)
+                toast = l
+                return l
+            }()
+            l.text = "● " + text
+        } else { toast?.removeFromSuperview(); toast = nil }
+        if let latest = model.debugErrors.first {
+            let b = debugBanner ?? {
+                let b = UIControl()
+                b.backgroundColor = UIColor(red: 0.82, green: 0.12, blue: 0.14, alpha: 1)
+                b.layer.cornerRadius = 14
+                b.layer.cornerCurve = .continuous
+                let l = UILabel()
+                l.tag = 1
+                l.numberOfLines = 3
+                l.textColor = .white
+                l.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+                b.addSubview(l)
+                let x = UIButton(type: .close)
+                x.tag = 2
+                x.addAction(UIAction { [weak self] _ in self?.model.clearDebugErrors() }, for: .touchUpInside)
+                b.addSubview(x)
+                b.addAction(UIAction { [weak self] _ in self?.showLog() }, for: .touchUpInside)
+                view.addSubview(b)
+                debugBanner = b
+                return b
+            }()
+            (b.viewWithTag(1) as? UILabel)?.text = "Runtime Error (\(model.debugErrors.count))\n" + (latest.split(separator: "\n").first.map(String.init) ?? latest)
+            view.bringSubviewToFront(b)
+        } else { debugBanner?.removeFromSuperview(); debugBanner = nil }
+        view.setNeedsLayout()
+        #endif
+    }
+
+    private func layoutDebug() {
+        let top = view.safeAreaInsets.top + 6
+        if let b = debugBanner {
+            b.frame = CGRect(x: 12, y: top, width: view.bounds.width - 24, height: 62)
+            b.viewWithTag(1)?.frame = CGRect(x: 14, y: 6, width: b.bounds.width - 60, height: 50)
+            b.viewWithTag(2)?.frame = CGRect(x: b.bounds.width - 40, y: 16, width: 30, height: 30)
+        }
+        if let l = toast {
+            let w = l.intrinsicContentSize.width + 24
+            l.frame = CGRect(x: (view.bounds.width - w) / 2, y: top + (debugBanner == nil ? 0 : 68), width: w, height: 28)
+            l.layer.cornerRadius = 14
+        }
+    }
+
+    #if DEBUG
+    private func showLog() {
+        let vc = UIViewController()
+        let tv = UITextView()
+        tv.isEditable = false
+        tv.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        let n = model.debugErrors.count
+        tv.text = model.debugErrors.enumerated().map { "#\(n - $0)\n\($1)" }.joined(separator: "\n\n")
+        vc.view = tv
+        vc.navigationItem.title = "Match Runtime Errors"
+        vc.navigationItem.leftBarButtonItem = UIBarButtonItem(title: "Reset State", primaryAction: UIAction { [weak self, weak vc] _ in self?.model.resetAndReboot(); vc?.dismiss(animated: true) })
+        vc.navigationItem.leftBarButtonItem?.tintColor = .systemRed
+        vc.navigationItem.rightBarButtonItems = [
+            UIBarButtonItem(title: "Clear", primaryAction: UIAction { [weak self, weak vc] _ in self?.model.clearDebugErrors(); vc?.dismiss(animated: true) }),
+            UIBarButtonItem(title: "Copy", primaryAction: UIAction { [weak tv] _ in UIPasteboard.general.string = tv?.text }),
+        ]
+        let nav = UINavigationController(rootViewController: vc)
+        nav.sheetPresentationController?.detents = [.medium(), .large()]
+        mu_top.present(nav, animated: true)
+    }
+    #else
+    private func showLog() {}
+    #endif
+}
+
+// MARK: - App entry
+
+/// Entry point for an app whose whole UI is one Match bundle:
+///
+///     MUApp.run { MUAppHostController(bundleName: "showcase") }
+///
+/// The Info.plist needs a UIApplicationSceneManifest entry (it may be an empty dictionary).
+@MainActor public enum MUApp {
+    static var makeRoot: @MainActor () -> UIViewController = { UIViewController() }
+    /// Called with the window once it is on screen (dev harnesses hook in here).
+    public static var didShow: (UIWindow, UIViewController) -> Void = { _, _ in }
+
+    public nonisolated static func run(_ root: @escaping @MainActor () -> UIViewController) -> Never {
+        MainActor.assumeIsolated {
+            makeRoot = root
+            _ = UIApplicationMain(CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromClass(MUAppDelegate.self))
+        }
+        fatalError()
+    }
+}
+
+public final class MUAppDelegate: UIResponder, UIApplicationDelegate {
+    public func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        let cfg = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
+        cfg.delegateClass = MUSceneDelegate.self
+        return cfg
+    }
+}
+
+public final class MUSceneDelegate: UIResponder, UIWindowSceneDelegate {
+    public var window: UIWindow?
+
+    public func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
+        guard let ws = scene as? UIWindowScene else { return }
+        let w = UIWindow(windowScene: ws)
+        let root = MUApp.makeRoot()
+        w.rootViewController = root
+        w.makeKeyAndVisible()
+        window = w
+        MUApp.didShow(w, root)
+    }
+}

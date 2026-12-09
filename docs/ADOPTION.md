@@ -16,7 +16,7 @@ Keep **framework code** in `Match` and **app code** in your app repository:
 | Dev loop, studio, parity diff (`packages/dev`) | Prebuilt bundles (`Shared/match-bundles/*.js` + `manifest.json`) |
 | QuickJS-ng Rust engine (`crates/match-js`) | Fixtures & golden vectors (`Tests/match-fixtures/`, `Tests/match-ui-vectors/`) |
 | OTA bundle server helper (`packages/server`) | i18n catalog & baseline (`Shared/i18n/catalog.json`, `match-baseline.json`) |
-| — | Native renderers, theme tokens, host views, native slots (SwiftUI / Compose) |
+| — | Native renderers, theme tokens, host views, native slots (UIKit on iOS, see ADOPTION_GUIDE.md section 4 / Compose) |
 
 ---
 

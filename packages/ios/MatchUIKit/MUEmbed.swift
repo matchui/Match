@@ -1,0 +1,241 @@
+import UIKit
+
+// Embedding Match in an app that keeps its own screens: a fragment view that draws a list of nodes and
+// reports its height, and the theme an app gives it. No bundle, no navigation: the app owns the session
+// (JS or compiled) and hands over decoded screens.
+
+/// How one text style is drawn by a theme (fixed size: a themed style does not follow Dynamic Type).
+public struct MUTextStyle {
+    public var size: CGFloat
+    public var weight: UIFont.Weight
+    public var mono: Bool
+    /// The whole style is set in the monospaced design.
+    public var monospaced = false
+    public var caps: Bool
+    public var color: UIColor?
+
+    public init(size: CGFloat, weight: UIFont.Weight = .regular, mono: Bool = false, caps: Bool = false, color: UIColor? = nil) {
+        self.size = size; self.weight = weight; self.mono = mono; self.caps = caps; self.color = color
+    }
+}
+
+/// How a button of one style (or a menu label of one style) is drawn, when an app's own button rules
+/// replace the engine's. Colours are named: "pair" is the fill/ink pair of the button's tone, "tone" its
+/// tone colour, anything else a colour or tone name the theme knows.
+public struct MUButtonLook {
+    public var padH: CGFloat, padV: CGFloat
+    public var radius: CGFloat
+    public var labelSize: CGFloat, labelWeight: UIFont.Weight
+    public var iconSize: CGFloat, iconWeight: UIFont.Weight
+    public var gap: CGFloat
+    /// "pair", a colour name, "glass", or nil for no fill.
+    public var fill: String?
+    /// "pair", or "tone:<fallback colour name>".
+    public var ink: String
+    public var outline: String?
+    public var hidesLabel = false
+    public var minWidth: CGFloat = 0, minHeight: CGFloat = 0
+    /// Takes the offered width when it is not inside a row.
+    public var fillsWidth = false
+    public var fallbackIcon: String?
+
+    public init(padH: CGFloat, padV: CGFloat, radius: CGFloat, labelSize: CGFloat = 15, labelWeight: UIFont.Weight = .semibold,
+                iconSize: CGFloat = 15, iconWeight: UIFont.Weight = .semibold, gap: CGFloat = 6, fill: String? = nil, ink: String = "tone:ink", outline: String? = nil) {
+        self.padH = padH; self.padV = padV; self.radius = radius; self.labelSize = labelSize; self.labelWeight = labelWeight
+        self.iconSize = iconSize; self.iconWeight = iconWeight; self.gap = gap; self.fill = fill; self.ink = ink; self.outline = outline
+    }
+}
+
+/// An app's text field: its type, colours and padding, with the label drawn above the field.
+public struct MUInputLook {
+    public var fontSize: CGFloat = 15
+    public var weight: UIFont.Weight = .semibold
+    public var fill: String = "raised"
+    public var ink: String = "ink"
+    public var padV: CGFloat = 10
+    public var radius: CGFloat = 12
+    public var labelGap: CGFloat = 6
+    public init() {}
+}
+
+/// An app's palette and type scale. Several can be live at once (one per fragment); anything a theme
+/// leaves out falls back to the engine's defaults.
+@MainActor public final class MUTheme {
+    public static let standard = MUTheme()
+
+    /// Colours for tone names ("ink", "dim", "green", …) and for any other name the screens use as a colour.
+    public var tones: [String: UIColor] = [:] { didSet { dropCaches() } }
+    public var tint: UIColor? { didSet { dropCaches() } }
+    /// A filled button's background and the colour of the words on it, by tone name ("" = no tone).
+    public var fills: [String: (fill: UIColor, ink: UIColor)] = [:]
+    /// Fill by surface name ("default", "inset", "elevated", "line"), replacing the engine's.
+    public var surfaces: [String: UIColor] = [:] { didSet { dropCaches() } }
+    /// A hairline drawn round a stack with this surface unless its border says otherwise.
+    public var surfaceBorders: [String: UIColor] = [:]
+    /// A stack with a surface or a background takes the offered width unless it says `fill: false`.
+    public var surfaceFillsWidth = false
+    /// The app's button rules by style: "primary", "chip", "chip.lit", … and "" for any other; a button with
+    /// a menu looks up "menu.<menu style>" (plus ".compact"). Empty keeps the engine's own buttons.
+    public var buttonLooks: [String: MUButtonLook] = [:]
+    /// Text fields drawn the app's way; nil keeps the engine's.
+    public var inputLook: MUInputLook?
+    /// Avatar backgrounds, picked by the avatar's hue number; empty keeps the engine's hue wheel.
+    public var avatarColors: [UIColor] = []
+    /// An empty stack with `flex` takes an equal share of a row (as a flexible frame does) rather than only
+    /// what the other children leave.
+    public var flexSpacersShare = false
+    /// A toggle or field that is off is dimmed as a whole; false leaves that to the control's own disabled look.
+    public var dimsDisabledControls = true
+    /// Strength of the colour in a `glass-tint` surface.
+    public var glassTintAlpha: CGFloat = 0.55
+    /// Opacity of a button that is off.
+    public var disabledButtonAlpha: CGFloat = 0.45
+    /// Height of a bar chart that gives none.
+    public var barHeight: CGFloat = 8
+    /// A text marked `mono` uses the monospaced design, not only fixed-width digits.
+    public var monoIsMonospaced = false
+    /// Keyed by text style name ("body", "title", "caption", …).
+    public var textStyles: [String: MUTextStyle] = [:]
+    /// The app's icon names as SF Symbol names.
+    public var icon: ((String) -> String?)?
+    var colorCache: [String: UIColor] = [:]
+    var gradientCache: [String: MU.Backdrop] = [:]
+
+    public init() {}
+
+    private func dropCaches() {
+        colorCache.removeAll()
+        gradientCache.removeAll()
+    }
+}
+
+public extension UIView {
+    /// For an app's slot view: its intrinsic height changed, so the Match layout around it must run again.
+    @MainActor func muSlotSizeChanged() {
+        var v: UIView? = superview
+        while let x = v {
+            if let n = x as? MUNodeView { n.invalidateUp(); return }
+            v = x.superview
+        }
+    }
+}
+
+/// A run of Match nodes laid out top to bottom at the view's width.
+@MainActor public final class MUFragmentView: UIView {
+    public let theme: MUTheme
+    /// A tap on a node: its action and argument.
+    public var onTap: (String, String) -> Void = { _, _ in } { didSet { ctx.onTap = onTap } }
+    /// The app's own view for a slot node; nil shows a labelled placeholder.
+    public var slot: (MatchSlot) -> UIView? = { _ in nil } { didSet { ctx.slot = slot } }
+    /// Called when the height the content needs may have changed (a late image, a new screen).
+    public var onHeightChange: (() -> Void)?
+    public var spacing: CGFloat = 14 { didSet { column.spacing = spacing; contentChanged() } }
+    public var insets: UIEdgeInsets = .zero { didSet { column.insets = insets; contentChanged() } }
+
+    private let ctx = MUContext()
+    private var column: MUColumn!
+    private var laidWidth: CGFloat = -1
+    private var height: CGFloat = 0
+
+    public init(theme: MUTheme? = nil) {
+        let theme = theme ?? .standard
+        self.theme = theme
+        super.init(frame: .zero)
+        ctx.theme = theme
+        column = MUColumn(ctx: ctx, container: self)
+        ctx.invalidate = { [weak self] in self?.contentChanged() }
+    }
+
+    public required init?(coder: NSCoder) { fatalError("MUFragmentView is created in code") }
+
+    /// Everything that resolves a colour, font or icon runs after this, so two fragments can differ.
+    private func enter() {
+        MU.theme = theme
+        MU.traits = traitCollection
+        MU.scale = max(1, traitCollection.displayScale)
+    }
+
+    private func contentChanged() {
+        column.markDirty()
+        laidWidth = -1
+        invalidateIntrinsicContentSize()
+        setNeedsLayout()
+        onHeightChange?()
+    }
+
+    /// Replaces the nodes. Views of nodes that are still there (same id, or same place) are kept and updated.
+    public func set(_ nodes: [MatchNode], vectors: [String: MatchVector] = [:], animated: Bool = false) {
+        enter()
+        ctx.vectors = vectors
+        let animate = animated && window != nil
+        // Set before the diff so removed nodes play their exit transition.
+        ctx.animating = animate
+        guard column.set(nodes) else { ctx.animating = false; return }
+        if animate {
+            UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.9, initialSpringVelocity: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
+                self.contentChanged()
+                self.layoutIfNeeded()
+            } completion: { _ in self.ctx.animating = false }
+        } else {
+            contentChanged()
+        }
+    }
+
+    /// The height the content takes at a width; lays the content out at that width.
+    public func height(forWidth width: CGFloat) -> CGFloat {
+        if width == laidWidth, !column.dirty { return height }
+        enter()
+        laidWidth = width
+        height = column.layout(width: width)
+        return height
+    }
+
+    /// Re-resolves every text, colour and font without a new screen: call after the app's language,
+    /// units or theme values change (the nodes are the same, so `set` alone would change nothing).
+    public func refresh() {
+        enter()
+        MU.textCache.removeAll()
+        theme.colorCache.removeAll()
+        theme.gradientCache.removeAll()
+        column.refreshTraits()
+        contentChanged()
+    }
+
+    public override func sizeThatFits(_ size: CGSize) -> CGSize {
+        CGSize(width: size.width, height: height(forWidth: size.width))
+    }
+
+    public override var intrinsicContentSize: CGSize {
+        CGSize(width: UIView.noIntrinsicMetric, height: bounds.width > 0 ? height(forWidth: bounds.width) : UIView.noIntrinsicMetric)
+    }
+
+    public override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.width > 0 else { return }
+        let before = height
+        if height(forWidth: bounds.width) != before { invalidateIntrinsicContentSize(); onHeightChange?() }
+    }
+
+    public override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil else { return }
+        var r: UIResponder? = next
+        while let x = r, !(x is UIViewController) { r = x.next }
+        ctx.presenter = r as? UIViewController
+    }
+
+    public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        enter()
+        return super.hitTest(point, with: event)
+    }
+
+    public override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+        super.traitCollectionDidChange(previous)
+        guard previous?.userInterfaceStyle != traitCollection.userInterfaceStyle || previous?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory else { return }
+        enter()
+        MU.invalidateMetrics()
+        theme.colorCache.removeAll()
+        column.refreshTraits()
+        contentChanged()
+    }
+}
