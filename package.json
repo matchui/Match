@@ -2,6 +2,7 @@
   "name": "@matchui/monorepo",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "Match — cross-platform declarative native UI framework (JSX + wire schema + native SwiftUI/Compose renderers + OTA delivery)",
   "workspaces": [
