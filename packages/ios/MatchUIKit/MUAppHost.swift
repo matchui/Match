@@ -231,7 +231,7 @@ struct MUPageSpec: Equatable {
             if case .button(let b) = n.kind, (b.children ?? []).isEmpty, (b.holdMs ?? 0) == 0 {
                 let ctx = ctx
                 let tap = b.tap ?? n.tap
-                var img = MU.sfSymbol(b.icon).flatMap { UIImage(systemName: $0) }
+                var img = MU.image(MU.sfSymbol(b.icon))
                 // An explicit colour is baked into the symbol: the bar drops item tints while a search bar is attached.
                 if let c = b.tone == "red" ? UIColor.systemRed : MU.color(b.color) { img = img?.withTintColor(c, renderingMode: .alwaysOriginal) }
                 let action = UIAction(title: b.label?.renderedString ?? "", image: img) { _ in
@@ -717,7 +717,7 @@ struct MUPageSpec: Equatable {
                 guard let nav = navs[t.x] else { continue }
                 let item = nav.tabBarItem ?? UITabBarItem()
                 item.title = t.label.renderedString
-                item.image = UIImage(systemName: MU.sfSymbol(t.icon) ?? t.icon)
+                item.image = MU.image(MU.sfSymbol(t.icon) ?? t.icon, size: 22)
                 item.badgeValue = t.badge
                 item.tag = i
                 nav.tabBarItem = item

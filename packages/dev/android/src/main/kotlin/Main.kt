@@ -30,6 +30,8 @@ import androidx.compose.ui.use
 import com.onlytrails.ui.i18n.I18n
 import com.onlytrails.ui.match.MatchDialog
 import com.onlytrails.ui.match.MatchHost
+import com.onlytrails.ui.match.LocalMatchClipAudit
+import com.onlytrails.ui.match.MatchClipAudit
 import com.onlytrails.ui.match.MatchLeadView
 import com.onlytrails.ui.match.MatchNodes
 import com.onlytrails.ui.match.MatchPalettes
@@ -57,6 +59,7 @@ import java.io.File
 // <dir>/out/android/<seq>-<name>.png + done.json (same protocol as the iOS host).
 
 private const val SCALE = 2f
+private const val CANVAS_PX = 12000
 
 private val host = MatchHost(onTap = { _, _ -> }, slot = { name ->
     Box(
@@ -68,8 +71,9 @@ private val host = MatchHost(onTap = { _, _ -> }, slot = { name ->
 })
 
 @Composable
-private fun Screen(screen: MScreen, width: Int, dark: Boolean, cockpit: Boolean, big: Boolean, rtl: Boolean, onHeight: (Int) -> Unit) {
+private fun Screen(screen: MScreen, width: Int, dark: Boolean, cockpit: Boolean, big: Boolean, rtl: Boolean, audit: MatchClipAudit? = null, onHeight: (Int) -> Unit) {
     CompositionLocalProvider(
+        LocalMatchClipAudit provides audit,
         LocalOT provides (if (dark) darkOTColors else lightOTColors),
         LocalDensity provides Density(SCALE, if (big) 2f else 1f),
         LocalLayoutDirection provides (if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr),
@@ -98,11 +102,13 @@ private fun Screen(screen: MScreen, width: Int, dark: Boolean, cockpit: Boolean,
     }
 }
 
-private fun renderPng(screen: MScreen, width: Int, dark: Boolean, cockpit: Boolean, big: Boolean, rtl: Boolean): ByteArray {
+private fun renderPng(screen: MScreen, width: Int, dark: Boolean, cockpit: Boolean, big: Boolean, rtl: Boolean, audit: MatchClipAudit): ByteArray {
     val wPx = (width * SCALE).toInt()
     var h = 0
-    ImageComposeScene(wPx, 12000, Density(SCALE)) { Screen(screen, width, dark, cockpit, big, rtl) { h = it } }.use { it.render() }
-    val img = ImageComposeScene(wPx, h.coerceAtLeast(1), Density(SCALE)) { Screen(screen, width, dark, cockpit, big, rtl) {} }.use { it.render() }
+    ImageComposeScene(wPx, CANVAS_PX, Density(SCALE)) { Screen(screen, width, dark, cockpit, big, rtl) { h = it } }.use { it.render() }
+    // Taller than the canvas: what runs past it is squeezed to fit, which reads
+    // as clipping but is the host's limit, not the screen's.
+    val img = ImageComposeScene(wPx, h.coerceAtLeast(1), Density(SCALE)) { Screen(screen, width, dark, cockpit, big, rtl, audit.takeIf { h < CANVAS_PX }) {} }.use { it.render() }
     return img.encodeToData(EncodedImageFormat.PNG)!!.bytes
 }
 
@@ -125,6 +131,8 @@ fun main(args: Array<String>) {
         last = seq; lastUse = System.currentTimeMillis()
         val t0 = System.currentTimeMillis()
         val files = mutableListOf<String>()
+        // What each screen cut off by accident (MatchClipAudit), by file.
+        val issues = mutableListOf<Pair<String, List<String>>>()
         var error: String? = null
         try {
             I18n.code = r["locale"]?.jsonPrimitive?.content ?: "en"
@@ -138,8 +146,10 @@ fun main(args: Array<String>) {
                 val o = item.jsonObject
                 val name = o["name"]!!.jsonPrimitive.content.replace(Regex("[^A-Za-z0-9_-]"), "_")
                 val screen = MScreen.parse(o["screen"] as JsonObject)
-                File(out, "$seq-$name.png").writeBytes(renderPng(screen, width, dark, cockpit, big, rtl))
+                val audit = MatchClipAudit(SCALE)
+                File(out, "$seq-$name.png").writeBytes(renderPng(screen, width, dark, cockpit, big, rtl, audit))
                 files += "$seq-$name.png"
+                if (audit.issues.isNotEmpty()) issues += "$seq-$name.png" to audit.issues.toList()
             }
         } catch (e: Throwable) {
             error = e.toString() + "\n" + e.stackTrace.take(8).joinToString("\n")
@@ -147,6 +157,7 @@ fun main(args: Array<String>) {
         val ms = System.currentTimeMillis() - t0
         val esc = { s: String -> kotlinx.serialization.json.JsonPrimitive(s).toString() }
         val done = "{\"seq\":$seq,\"ms\":$ms,\"files\":[" + files.joinToString(",") { esc(it) } + "]" +
+            ",\"issues\":{" + issues.joinToString(",") { (f, l) -> esc(f) + ":[" + l.joinToString(",") { esc(it) } + "]" } + "}" +
             (error?.let { ",\"error\":" + esc(it) } ?: "") + "}"
         File(out, "done.json.tmp").writeText(done)
         File(out, "done.json.tmp").renameTo(File(out, "done.json"))

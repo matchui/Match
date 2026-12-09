@@ -231,7 +231,7 @@ final class MUMapContent: MUBoxContent, MKMapViewDelegate {
             v.image = UIGraphicsImageRenderer(size: CGSize(width: size, height: size)).image { _ in
                 pin.color.setFill()
                 UIBezierPath(ovalIn: CGRect(x: 0, y: 0, width: size, height: size)).fill()
-                if let sym = UIImage(systemName: MU.sfSymbol(icon) ?? icon, withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .bold))?.withTintColor(.white, renderingMode: .alwaysOriginal) {
+                if let sym = MU.symbol(MU.sfSymbol(icon) ?? icon, size: 13, weight: .bold)?.withTintColor(.white, renderingMode: .alwaysOriginal) {
                     sym.draw(at: CGPoint(x: (size - sym.size.width) / 2, y: (size - sym.size.height) / 2))
                 }
             }

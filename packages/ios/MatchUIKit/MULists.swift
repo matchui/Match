@@ -339,7 +339,7 @@ final class MUTableCell: UITableViewCell {
                 if let t = b.tap { ctx.onTap(t.action, t.arg) }
                 done(true)
             }
-            if let name = MU.sfSymbol(b.icon) { a.image = UIImage(systemName: name) }
+            if let name = MU.sfSymbol(b.icon) { a.image = MU.image(name) }
             if b.tone != "red", let c = MU.tone(b.tone) { a.backgroundColor = c }
             return a
         }

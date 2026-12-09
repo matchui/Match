@@ -165,9 +165,32 @@ import UIKit
     }
 
     static var symbolCache: [String: UIImage] = [:]
+
+    /// A host's `icon` hook may answer `asset:<Name>`: the app's own drawing (an image asset, a
+    /// 24-point square with a 2-point margin), drawn as a template in the square a symbol of
+    /// `size` points fills.
+    static let ownPrefix = "asset:"
+    static func own(_ name: String, size: CGFloat) -> UIImage? {
+        guard let art = UIImage(named: String(name.dropFirst(ownPrefix.count))) else { return nil }
+        let side = (size * 1.4).rounded()
+        return UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in
+            art.draw(in: CGRect(x: 0, y: 0, width: side, height: side))
+        }.withRenderingMode(.alwaysTemplate)
+    }
+
+    /// A symbol or one of the app's own drawings, at the platform's default size (menus, bars).
+    static func image(_ name: String?, size: CGFloat = 17) -> UIImage? {
+        guard let name else { return nil }
+        return name.hasPrefix(ownPrefix) ? symbol(name, size: size, weight: .regular) : UIImage(systemName: name)
+    }
     static func symbol(_ name: String, size: CGFloat, weight: UIFont.Weight, variable: Double? = nil) -> UIImage? {
         let key = "\(name)|\(size)|\(weight.rawValue)|\(variable ?? -1)"
         if let i = symbolCache[key] { return i }
+        if name.hasPrefix(ownPrefix) {
+            let img = own(name, size: size)
+            if let img { symbolCache[key] = img }
+            return img
+        }
         let w: UIImage.SymbolWeight
         switch weight {
         case .ultraLight: w = .ultraLight
@@ -359,7 +382,7 @@ import UIKit
         var groups: [[UIMenuElement]] = [[]]
         for item in items {
             if item.style == "divider" || (item.label == nil && item.icon == nil) { groups.append([]); continue }
-            let img = sfSymbol(item.icon).flatMap { UIImage(systemName: $0) }
+            let img = image(sfSymbol(item.icon))
             var attrs: UIMenuElement.Attributes = []
             if item.tone == "red" { attrs.insert(.destructive) }
             if item.off ?? false { attrs.insert(.disabled) }

@@ -907,7 +907,10 @@ final class MUButtonContent: MURowContent {
             if let name = iconName {
                 let iv = icon ?? UIImageView()
                 if icon == nil { iv.contentMode = .center; host.addSubview(iv); icon = iv }
-                iv.image = MU.symbol(name, size: look.iconSize, weight: look.iconWeight)
+                // A button sized smaller than its style fits its glyph inside
+                // that size (as Android): an owned glyph is drawn in a 1.4x square.
+                let cap = [node.w, node.h].compactMap { $0 }.min().map { CGFloat($0) / 1.4 }
+                iv.image = MU.symbol(name, size: min(look.iconSize, cap ?? look.iconSize), weight: look.iconWeight)
                 iv.tintColor = fg
                 iconSize = iv.image?.size ?? .zero
             } else if busy {

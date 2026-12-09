@@ -221,7 +221,7 @@ export function buildIos() {
   const key = hashFiles(srcs, 'v2-uikit' + mods.key)
   const stamp = path.join(cache, 'ios/build.key')
   const exe = path.join(iosApp, 'Contents/MacOS/MatchDevHost')
-  const strings = buildIosStrings()
+  const strings = buildIosStrings() + buildIosIcons()
   if (fs.existsSync(exe) && fs.existsSync(stamp) && fs.readFileSync(stamp, 'utf8') === key + strings) return { built: false, ms: 0, key }
   // Build a fresh bundle beside the old one and swap it in: macOS caches a
   // binary's code signature per file, so overwriting an executable that has
@@ -241,6 +241,7 @@ export function buildIos() {
   }
   fs.writeFileSync(path.join(next, 'Contents/Info.plist'), plist())
   fs.cpSync(path.join(cache, 'ios/strings'), path.join(next, 'Contents/Resources'), { recursive: true })
+  if (fs.existsSync(path.join(cache, 'ios/icons/Assets.car'))) fs.cpSync(path.join(cache, 'ios/icons/Assets.car'), path.join(next, 'Contents/Resources/Assets.car'))
   run('codesign', ['-f', '-s', '-', next])
   const pid = readPid('ios.pid')
   if (pid && alive(pid)) process.kill(pid)
@@ -248,6 +249,27 @@ export function buildIos() {
   fs.renameSync(next, iosApp)
   fs.writeFileSync(stamp, key + strings)
   return { built: true, ms: Date.now() - t, key }
+}
+
+/** The app's own icon drawings (`*Icon.imageset`, what a host's `asset:` icon names), compiled to an Assets.car. */
+function buildIosIcons() {
+  const catalog = path.join(root, 'OnlyTrails/Assets.xcassets')
+  if (!fs.existsSync(catalog)) return ''
+  const sets = fs.readdirSync(catalog).filter((f) => f.endsWith('Icon.imageset')).sort()
+  const files = sets.flatMap((d) => fs.readdirSync(path.join(catalog, d)).map((f) => path.join(catalog, d, f)))
+  const key = hashFiles(files)
+  const dir = path.join(cache, 'ios/icons')
+  const stamp = path.join(cache, 'ios/icons.key')
+  if (fs.existsSync(stamp) && fs.readFileSync(stamp, 'utf8') === key) return key
+  const src = path.join(dir, 'src/Icons.xcassets')
+  fs.rmSync(dir, { recursive: true, force: true })
+  fs.mkdirSync(src, { recursive: true })
+  fs.writeFileSync(path.join(src, 'Contents.json'), JSON.stringify({ info: { author: 'xcode', version: 1 } }))
+  for (const d of sets) fs.cpSync(path.join(catalog, d), path.join(src, d), { recursive: true })
+  const r = run('xcrun', ['actool', '--compile', dir, '--platform', 'macosx', '--minimum-deployment-target', '15.0', '--ui-framework-family', 'uikit', '--target-device', 'mac', '--output-format', 'human-readable-text', src], { allowFail: true })
+  if (r.status !== 0 || !fs.existsSync(path.join(dir, 'Assets.car'))) throw new Error('icon catalog does not compile:\n' + (r.stdout + r.stderr).slice(-2000))
+  fs.writeFileSync(stamp, key)
+  return key
 }
 
 /** The app's real Localizable.xcstrings (generated as the build does), compiled to .lproj. */
@@ -368,7 +390,13 @@ async function renderLocked(items, opts, which, timeoutMs) {
       try {
         const d = JSON.parse(fs.readFileSync(done, 'utf8'))
         if (d.seq === req.seq) {
-          out[lane] = { ...d, files: d.files.map((f) => path.join(work, 'out', lane, f)), wallMs: Date.now() - t }
+          out[lane] = {
+            ...d,
+            files: d.files.map((f) => path.join(work, 'out', lane, f)),
+            // Accidental clipping the renderer reported (Android: MatchClipAudit), by full path.
+            issues: Object.fromEntries(Object.entries(d.issues || {}).map(([f, l]) => [path.join(work, 'out', lane, f), l])),
+            wallMs: Date.now() - t,
+          }
           return
         }
       } catch {}
@@ -410,7 +438,7 @@ const androidSrc = path.join(cache, 'android/real-src')
 function androidSources() {
   const a = (p) => path.join(root, 'android/app/src/main/java/com/onlytrails', p)
   return [
-    a('ui/match/MatchRenderer.kt'), a('ui/match/MatchIcons.kt'), a('ui/match/MatchMenu.kt'), a('ui/match/MatchInteractivePrimitives.kt'),
+    a('ui/match/MatchRenderer.kt'), a('ui/match/MatchClipAudit.kt'), a('ui/match/MatchIcons.kt'), a('ui/match/OwnedIcons.kt'), a('ui/match/MatchVectorImage.kt'), a('ui/match/MatchMenu.kt'), a('ui/match/MatchInteractivePrimitives.kt'),
     path.join(genKt, 'MatchIconVectors.kt'), path.join(genKt, 'MatchSchema.kt'),
     a('ui/theme/Tokens.kt'), a('ui/theme/Type.kt'), a('ui/nav/NavCockpitParts.kt'),
     ...fs.readdirSync(path.join(root, 'android/match-schema/src/main/java/com/onlytrails/ui/match'))
@@ -793,6 +821,7 @@ async function main() {
     const rows = baseItems.map((b) => ({ name: b.name, lanes: {} }))
     const stats = {}
     let driftCount = 0
+    let clipCount = 0
     for (const lane of lanesToRun) {
       const lr = natRes[lane]
       if (lr.error) {
@@ -807,10 +836,14 @@ async function main() {
         const diff = comparePngs(fastFile, natFile)
         sH += diff.heightDiffPct; sM += diff.maePct; sS += diff.ssim
         if (diff.heightDiffPct > maxHdiff) driftCount++
-        rows[i].lanes[lane] = { fastFile, nativeFile: natFile, diff }
+        const clips = lr.issues?.[natFile] || []
+        rows[i].lanes[lane] = { fastFile, nativeFile: natFile, diff, clips }
         console.log(
           `[${lane.padEnd(7)}] ${baseItems[i].name.padEnd(36)} hDiff=${String(diff.heightDiffPct).padStart(5)}%  mae=${String(diff.maePct).padStart(5)}%  ssim=${diff.ssim.toFixed(4)}`,
         )
+        // A screenshot diff can't see a cut every lane makes alike; the renderer reports it.
+        for (const c of clips) console.error(`  CLIPPED [${lane}] ${baseItems[i].name}: ${c}`)
+        clipCount += clips.length
       }
       const n = Math.max(1, baseItems.length)
       stats[lane] = { avgHdiff: Number((sH / n).toFixed(1)), avgMae: Number((sM / n).toFixed(2)), avgSsim: Number((sS / n).toFixed(4)), nativeMs: lr.ms }
@@ -826,6 +859,10 @@ async function main() {
     log('gallery:', path.join(outDir, 'index.html'))
     if (driftCount > 0) {
       log(`warning: ${driftCount} screen(s) exceeded --max-hdiff ${maxHdiff}%`)
+    }
+    if (clipCount > 0) {
+      console.error(`verify FAIL: ${clipCount} clipping issue(s) (content cut off by its container), see CLIPPED above`)
+      process.exitCode = 1
     }
   } else if (cmd === 'inspect') {
     const names = (screen || '').split(',').map((s) => s.trim()).filter(Boolean)
@@ -865,7 +902,12 @@ async function main() {
     const res = await render(items, { locale: o.locale, dark: o.dark, big: o.big, width: o.width && Number(o.width), cockpit: o.cockpit }, which)
     for (const [lane, r] of Object.entries(res)) {
       if (r.error) console.log(lane + ': ' + r.error)
-      for (const f of r.files || []) console.log(f)
+      for (const f of r.files || []) {
+        console.log(f)
+        for (const issue of r.issues?.[f] || []) console.log('  ' + issue)
+      }
+      const clipped = Object.values(r.issues || {}).flat().length
+      if (clipped) log(lane + ': ' + clipped + ' clipping issue(s), listed under their screens')
       if (r.ms != null) log(lane + ': ' + r.files.length + ' screens rendered in ' + r.ms + ' ms')
     }
     log('total', secs(t))
