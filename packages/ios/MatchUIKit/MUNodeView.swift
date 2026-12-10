@@ -28,7 +28,7 @@ struct MUEnv: Equatable {
     var invalidate: () -> Void = {}
     /// The palette of this host. Node views make it current before they resolve a colour, font or icon,
     /// so hosts with different themes can live side by side.
-    var theme = MUTheme.standard
+    public var theme = MUTheme.standard
 
     func tap(_ t: MatchTap?) { if let t { onTap(t.action, t.arg) } }
 }

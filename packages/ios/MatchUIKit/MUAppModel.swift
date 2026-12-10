@@ -8,6 +8,9 @@ import CoreText
 public final class MUAppModel {
     /// Called after any published value changed.
     public var onChange: (() -> Void)?
+    /// The app's own commands (`emitCommand` names the engine does not know). Return true when handled;
+    /// a request (`_rid`) is then answered ok, otherwise it is refused as unsupported.
+    public var onCommand: ((_ name: String, _ command: [String: Any]) -> Bool)?
     public private(set) var screen: MatchScreen?
     public private(set) var errorMessage: String? { didSet { if oldValue != errorMessage { onChange?() } } }
     public private(set) var debugErrors: [String] = [] { didSet { onChange?() } }
@@ -209,6 +212,14 @@ public final class MUAppModel {
         publishScreen()
     }
 
+    /// New facts from the app (its own state: what is selected, what is recording), rendered at once.
+    public func update(factsJson: String) {
+        syncClock()
+        guard let runtime else { return }
+        runtime.update(factsJson: factsJson)
+        publishScreen()
+    }
+
     public func event(json: String) {
         syncClock()
         guard let runtime else { return }
@@ -350,7 +361,11 @@ public final class MUAppModel {
                 let seconds = Double(cmd["seconds"] as? String ?? "5") ?? 5
                 scheduleNotification(title: title, body: body, seconds: max(1, seconds), rid: rid)
             default:
-                if rid != nil { reply(id: rid, ok: false, error: "Unsupported command: \(name)") }
+                if onCommand?(name, cmd) == true {
+                    reply(id: rid, ok: true, data: true)
+                } else if rid != nil {
+                    reply(id: rid, ok: false, error: "Unsupported command: \(name)")
+                }
             }
         }
     }

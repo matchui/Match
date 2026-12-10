@@ -464,6 +464,12 @@ struct MUPageSpec: Equatable {
     private let backgroundScrollable: Bool
 
     private var tabBar: UITabBarController?
+    /// The tab bar, once the screen declares tabs: for what only the app knows to put there
+    /// (a bottom accessory, hiding the bar under a full-screen page).
+    public var tabs: UITabBarController? { tabBar }
+    private let tabRoot: (String) -> UIViewController?
+    /// Tabs whose root is the app's own controller (`tabRoot`), by key.
+    private var nativeRoots: [String: UIViewController] = [:]
     private var navs: [String: UINavigationController] = [:]
     private var roots: [String: MUScreenController] = [:]
     private var tabKeys: [String] = []
@@ -487,13 +493,17 @@ struct MUPageSpec: Equatable {
         liveReloadURL: URL? = nil,
         backgroundScrollable: Bool = true,
         background: (() -> UIView)? = nil,
+        theme: MUTheme? = nil,
+        tabRoot: @escaping (String) -> UIViewController? = { _ in nil },
         slot: @escaping (MatchSlot) -> UIView? = { _ in nil }
     ) {
         model = MUAppModel(bundleName: bundleName, initialFactsJson: initialFactsJson, liveReloadURL: liveReloadURL)
         self.sheetBg = sheetBg
         self.makeBackground = background
         self.backgroundScrollable = backgroundScrollable
+        self.tabRoot = tabRoot
         super.init(nibName: nil, bundle: nil)
+        if let theme { ctx.theme = theme }
         ctx.slot = slot
         ctx.presenter = self
         ctx.onTap = { [weak self] a, b in self?.model.tap(a, b) }
@@ -698,14 +708,19 @@ struct MUPageSpec: Equatable {
         let keys = tabs.isEmpty ? ["_root"] : tabs.map(\.x)
         if keys != tabKeys || shell == nil {
             tabKeys = keys
-            navs = [:]; roots = [:]; pageIds = [:]
+            navs = [:]; roots = [:]; pageIds = [:]; nativeRoots = [:]
             if tabs.isEmpty {
                 tabBar = nil
                 setShell(makeNav("_root"))
             } else {
                 let tb = UITabBarController()
                 tb.delegate = self
-                tb.viewControllers = keys.map { makeNav($0) }
+                // A tab the app draws itself (a map, a feed it already has) is its own controller, with no
+                // navigation controller around it: it keeps its own navigation.
+                tb.viewControllers = keys.map { key in
+                    if let vc = tabRoot(key) { nativeRoots[key] = vc; return vc }
+                    return makeNav(key)
+                }
                 tabBar = tb
                 setShell(tb)
             }
@@ -713,8 +728,9 @@ struct MUPageSpec: Equatable {
         var active = "_root"
         if let tb = tabBar {
             active = screen.tab ?? tabs.first?.x ?? ""
+            if MU.theme !== ctx.theme { MU.theme = ctx.theme }
             for (i, t) in tabs.enumerated() {
-                guard let nav = navs[t.x] else { continue }
+                guard let nav: UIViewController = navs[t.x] ?? nativeRoots[t.x] else { continue }
                 let item = nav.tabBarItem ?? UITabBarItem()
                 item.title = t.label.renderedString
                 item.image = MU.image(MU.sfSymbol(t.icon) ?? t.icon, size: 22)
@@ -724,6 +740,7 @@ struct MUPageSpec: Equatable {
             }
             if let i = keys.firstIndex(of: active), tb.selectedIndex != i { tb.selectedIndex = i }
         }
+        if nativeRoots[active] != nil { return }
         guard let nav = navs[active], let root = roots[active] else { return }
         let pages = screen.pages ?? []
         let needsNav = screen.title != nil || screen.toolbar != nil || screen.search != nil || !pages.isEmpty
@@ -919,26 +936,50 @@ struct MUPageSpec: Equatable {
 ///
 ///     MUApp.run { MUAppHostController(bundleName: "showcase") }
 ///
+/// An app with its own application delegate (push, analytics) passes it as `delegate`; it asks
+/// `MUApp.sceneConfiguration(for:)` for its scenes (or subclasses `MUAppDelegate`). Links and
+/// handed-over web pages reach `openURL` and `continueActivity`, at launch and while running.
 /// The Info.plist needs a UIApplicationSceneManifest entry (it may be an empty dictionary).
 @MainActor public enum MUApp {
     static var makeRoot: @MainActor () -> UIViewController = { UIViewController() }
     /// Called with the window once it is on screen (dev harnesses hook in here).
     public static var didShow: (UIWindow, UIViewController) -> Void = { _, _ in }
+    /// A URL the app was opened with (a custom scheme, a file, a sign-in callback).
+    public static var openURL: (URL) -> Void = { _ in }
+    /// A handed-over activity (a universal link arrives as `NSUserActivityTypeBrowsingWeb`).
+    public static var continueActivity: (NSUserActivity) -> Void = { _ in }
+    private static var adopter: NSObjectProtocol?
 
-    public nonisolated static func run(_ root: @escaping @MainActor () -> UIViewController) -> Never {
+    public nonisolated static func run(delegate: AnyClass = MUAppDelegate.self, _ root: @escaping @MainActor () -> UIViewController) -> Never {
         MainActor.assumeIsolated {
             makeRoot = root
-            _ = UIApplicationMain(CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromClass(MUAppDelegate.self))
+            // A scene session restored from an earlier launch keeps the configuration it was made with
+            // (another host's, such as SwiftUI's, or none): it is not offered to the delegate again, and comes
+            // up with no window. Such a scene gets Match's scene delegate here.
+            adopter = NotificationCenter.default.addObserver(forName: UIScene.willConnectNotification, object: nil, queue: .main) { note in
+                MainActor.assumeIsolated {
+                    guard let ws = note.object as? UIWindowScene, !(ws.delegate is MUSceneDelegate) else { return }
+                    let delegate = MUSceneDelegate()
+                    ws.delegate = delegate
+                    delegate.connect(ws, urls: [], activities: [])
+                }
+            }
+            _ = UIApplicationMain(CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromClass(delegate))
         }
         fatalError()
     }
-}
 
-public final class MUAppDelegate: UIResponder, UIApplicationDelegate {
-    public func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
-        let cfg = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
+    /// The scene configuration that puts `run`'s root in a window, for an app's own delegate.
+    public nonisolated static func sceneConfiguration(for session: UISceneSession) -> UISceneConfiguration {
+        let cfg = UISceneConfiguration(name: nil, sessionRole: session.role)
         cfg.delegateClass = MUSceneDelegate.self
         return cfg
+    }
+}
+
+open class MUAppDelegate: UIResponder, UIApplicationDelegate {
+    open func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        MUApp.sceneConfiguration(for: connectingSceneSession)
     }
 }
 
@@ -947,11 +988,26 @@ public final class MUSceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     public func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let ws = scene as? UIWindowScene else { return }
+        connect(ws, urls: connectionOptions.urlContexts.map(\.url), activities: Array(connectionOptions.userActivities))
+    }
+
+    func connect(_ ws: UIWindowScene, urls: [URL], activities: [NSUserActivity]) {
+        guard window == nil else { return }
         let w = UIWindow(windowScene: ws)
         let root = MUApp.makeRoot()
         w.rootViewController = root
         w.makeKeyAndVisible()
         window = w
         MUApp.didShow(w, root)
+        urls.forEach(MUApp.openURL)
+        activities.forEach(MUApp.continueActivity)
+    }
+
+    public func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+        for context in URLContexts { MUApp.openURL(context.url) }
+    }
+
+    public func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+        MUApp.continueActivity(userActivity)
     }
 }

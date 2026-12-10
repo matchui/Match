@@ -74,7 +74,7 @@ Match has two iOS hosts. `MatchUIKit` (`packages/ios/MatchUIKit`, entry `MUAppHo
 
 ### Embedding Match inside your own screens
 
-An app that keeps its own navigation and sessions (onlyTrails) does not use `MUAppHostController`. It builds the engine as a module, decodes each screen its session produces, and hands the nodes to an `MUFragmentView`: a plain `UIView` that lays them out at its width and reports its height (`height(forWidth:)`, `sizeThatFits`, `onHeightChange`). A SwiftUI shell uses `MUFragment` from `packages/ios/MatchUIKitSwiftUI` (a separate module, so the engine links no SwiftUI): the representable, SwiftUI slot views hosted in the UIKit tree with the surrounding environment, and a refresh when the language changes. How popups, confirmations and glass should look is in [NATIVE_UX.md](NATIVE_UX.md).
+An app that keeps its own navigation and sessions builds the engine as a module, decodes each screen its session produces, and hands the nodes to an `MUFragmentView`: a plain `UIView` that lays them out at its width and reports its height (`height(forWidth:)`, `sizeThatFits`, `onHeightChange`). A SwiftUI shell uses `MUFragment` from `packages/ios/MatchUIKitSwiftUI` (a separate module, so the engine links no SwiftUI): the representable, SwiftUI slot views hosted in the UIKit tree with the surrounding environment, and a refresh when the language changes. How popups, confirmations and glass should look is in [NATIVE_UX.md](NATIVE_UX.md).
 
 ```swift
 import MatchUIKit
@@ -147,3 +147,13 @@ Rules for a slot view:
 On the SwiftUI host the same extension point is `MatchAppHost(bundleName:, slot: { slot in … })` returning a SwiftUI view; wrap a UIKit view there with `UIViewRepresentable`.
 
 The UIKit host owns the tab bar, navigation stack, sheets and alerts itself (real `UITabBarController`, `UINavigationController`, `UISheetPresentationController`, `UIAlertController`) from what the JSX screen declares, so the shell in section 3 shrinks to the `MUApp.run` call above.
+
+### An existing app on the UIKit host
+
+An app with years of native screens moves its shell first and its pages later. onlyTrails is the worked example (`OnlyTrails/Shell/` in that repo, switched on with `ot_shell_uikit`):
+
+- **The tabs are a JSX screen with no body** (`app_shell`): names, icons and which one is open. Each tab's page is the app's own controller, from `MUAppHostController(…, tabRoot: { key in … })`; that tab gets no navigation controller around it, so a page keeps its own navigation.
+- **The app owns the selection.** A tap on a tab runs the screen's `onTab`, which emits a command (`emitCommand('tab', { tab })`); the app handles it in `host.model.onCommand` and answers with new facts (`host.model.update(factsJson:)`). Anything else in the app that opens a tab sets the same state.
+- **What only the app knows goes on the real tab bar:** `host.tabs` is the `UITabBarController` (a bottom accessory for a player, `setTabBarHidden` under a full-screen page).
+- **The app keeps its own application delegate** (push, analytics): `MUApp.run(delegate: MyDelegate.self) { … }`, the delegate answering `MUApp.sceneConfiguration(for:)`. Links and handed-over web pages arrive at `MUApp.openURL` and `MUApp.continueActivity`, at launch and while running. A scene restored from a launch under another host (SwiftUI's lifecycle included) is adopted by Match's scene delegate, so moving between hosts never shows a black window.
+- **The host's theme** (`theme:`) decides the tab icons: map the screen's icon names to the symbols the app used before.
