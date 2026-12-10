@@ -166,11 +166,15 @@ object MV {
 
     // ---- text layout cache: single lines via BoringLayout, the rest StaticLayout ----
 
-    // spans: a key for the attributed runs of a rich text (0 for a plain string).
-    private class TextKey(val s: String, val sizePx: Float, val weight: Int, val spans: Int, val w: Int, val lines: Int, val align: Int) {
-        override fun equals(o: Any?) = o is TextKey && o.s == s && o.sizePx == sizePx && o.weight == weight && o.spans == spans && o.w == w && o.lines == lines && o.align == align
-        override fun hashCode() = 31 * s.hashCode() + w * 7 + lines * 13 + sizePx.toInt() + weight + align * 31 + spans
+    // spans: a key for the attributed runs of a rich text (0 for a plain string). ink: the paint's
+    // colour and decorations, which a layout draws with, so two colours of one string never share one.
+    private class TextKey(val s: String, val sizePx: Float, val weight: Int, val spans: Int, val w: Int, val lines: Int, val align: Int, val ink: Long) {
+        override fun equals(o: Any?) = o is TextKey && o.s == s && o.sizePx == sizePx && o.weight == weight && o.spans == spans && o.w == w && o.lines == lines && o.align == align && o.ink == ink
+        override fun hashCode() = 31 * s.hashCode() + w * 7 + lines * 13 + sizePx.toInt() + weight + align * 31 + spans + ink.hashCode()
     }
+
+    private fun key(s: CharSequence, p: TextPaint, width: Int, lines: Int, align: Int, spans: Int) =
+        TextKey(s.toString(), p.textSize, faceKey(p), spans, width, lines, align, (p.color.toLong() shl 2) or (if (p.isUnderlineText) 1L else 0L) or (if (p.isStrikeThruText) 2L else 0L))
 
     private class Entry(val layout: Layout, val width: Float, val height: Float)
 
@@ -180,8 +184,11 @@ object MV {
 
     fun invalidateMetrics() { textCache.evictAll(); typefaceCache.clear() }
 
-    private fun makeLayout(s: CharSequence, paint: TextPaint, width: Int, lines: Int, alignI: Int = 0): Layout {
+    // A cached layout is shared by every view showing the same text, and a layout draws with the paint it
+    // was made with: it gets its own copy, so a view that later restyles its paint can't restyle it.
+    private fun makeLayout(s: CharSequence, viewPaint: TextPaint, width: Int, lines: Int, alignI: Int = 0): Layout {
         cTextLayouts++
+        val paint = TextPaint(viewPaint)
         val align = when (alignI) {
             1 -> Layout.Alignment.ALIGN_CENTER
             2 -> Layout.Alignment.ALIGN_OPPOSITE
@@ -209,7 +216,7 @@ object MV {
 
     /** A layout of [s], cached by (string, paint key, width, lines). width <= 0 means unconstrained. */
     fun textLayout(s: CharSequence, paint: TextPaint, width: Int, lines: Int, align: Int = 0, spans: Int = 0): Layout {
-        val key = TextKey(s.toString(), paint.textSize, faceKey(paint), spans, width, lines, align)
+        val key = key(s, paint, width, lines, align, spans)
         textCache.get(key)?.let { return it.layout }
         val l = makeLayout(s, paint, width, lines, align)
         textCache.put(key, Entry(l, 0f, 0f))
@@ -218,7 +225,7 @@ object MV {
 
     /** Measured size of [s] at [width] (px; 0 or negative = unconstrained), cached. */
     fun textSize(s: CharSequence, paint: TextPaint, width: Int, lines: Int, align: Int = 0, spans: Int = 0): FloatArray {
-        val key = TextKey(s.toString(), paint.textSize, faceKey(paint), spans, width, lines, align)
+        val key = key(s, paint, width, lines, align, spans)
         textCache.get(key)?.let { return floatArrayOf(it.width, it.height) }
         if (s.isEmpty()) {
             val r = floatArrayOf(0f, paint.textSize * 1.3f)

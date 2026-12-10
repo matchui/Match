@@ -937,6 +937,7 @@ class MVTextContent(host: MVNodeView) : MVContent(host) {
         else {
             // Each run in its own style, size, weight and colour (compose's AnnotatedString of t.spans).
             val b = android.text.SpannableStringBuilder()
+            var inks = 0 // the runs' resolved colours: one text under two themes is two layouts
             for (sp in spans) {
                 val start = b.length
                 b.append(MV.cased(ctx.theme, sp))
@@ -945,9 +946,10 @@ class MVTextContent(host: MVNodeView) : MVContent(host) {
                 b.setSpan(MVFontSpan(MV.sp(sp.size?.toFloat() ?: st.size), face), start, b.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 val fg = MV.color(ctx.theme, sp.color) ?: MV.tone(ctx.theme, sp.tone ?: node.tone) ?: MV.textColor(ctx.theme, sp.copy(tone = null), null)
                 b.setSpan(android.text.style.ForegroundColorSpan(fg), start, b.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                inks = inks * 31 + fg
             }
             string = b
-            spanKey = t.hashCode() or 1
+            spanKey = (t.hashCode() * 31 + inks) or 1
         }
         // Screen readers read the drawn text (compose's Text semantics); a11y labels on the node win.
         view.contentDescription = node.a11yLabel ?: string.toString()
