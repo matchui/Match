@@ -125,8 +125,9 @@ function auditNode(node, where, ctx) {
       const a = node.c[i];
       const b = node.c[i + 1];
       if (a?.t === 'text' && b?.t === 'text') {
-        const ta = resolveText(a, catalog).trim().toLowerCase();
-        const tb = resolveText(b, catalog).trim().toLowerCase();
+        // A pattern ("%1$@ · %2$@") is only the same text when what fills it is too.
+        const ta = (resolveText(a, catalog) + JSON.stringify(a.args ?? [])).trim().toLowerCase();
+        const tb = (resolveText(b, catalog) + JSON.stringify(b.args ?? [])).trim().toLowerCase();
         if (ta && ta === tb) {
           add('duplicate-adjacent-heading', `${where}.c[${i}]`, `Duplicate adjacent text "${resolveText(a, catalog)}" repeated twice.`);
         }
