@@ -153,6 +153,8 @@ export const Screen = '__screen__' as unknown as Primitive<{
   head?: Child;
   onScrollY?: (y: number) => void;
   scrollStep?: number;
+  /** The title bar floats over the body, transparent at the top and opaque after this many dp of scroll. */
+  barOver?: number;
   // P4: native screen chrome
   title?: TextProp;
   titleMode?: 'large' | 'inline';

@@ -736,6 +736,7 @@ export function renderMatchScreen(
     const out = renderNodeInner(n)
     if (out && out.nodeType === 1 && n && typeof n === 'object') {
       if (n.id) out.dataset.matchId = n.id
+      if (n.se) out.dataset.scrollFx = n.se
       out.dataset.matchType = n.t || ''
       if (n.w !== undefined) out.dataset.matchW = String(n.w)
       if (n.h !== undefined) out.dataset.matchH = String(n.h)
@@ -1457,8 +1458,10 @@ export function renderMatchScreen(
   // A screen with its own back (`ba`) is a pushed page: an inline title, as the hosts draw it.
   const navMode = activePage ? (activePage.tm || 'inline') : (screen.tm || (screen.ba ? 'inline' : 'large'))
   const navToolbar = activePage ? activePage.tb : screen.tb
+  let navBarEl = null
   if (activePage || navTitle || navToolbar || screen.sr || screen.ba) {
     const navBar = el('div', 'm-navbar')
+    navBarEl = navBar
     navBar.style.cssText = 'display:flex;flex-direction:column;gap:8px;padding:4px 0 8px'
     const topRow = el('div', '')
     topRow.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:32px'
@@ -1617,6 +1620,74 @@ export function renderMatchScreen(
 
   container.append(root)
   applyFitStack(root)
+
+  // Scroll-linked chrome, a visual approximation of the native engines: nodes carrying `se`
+  // transform with the scroll of the nearest scrolling ancestor; `bo` makes the nav bar float.
+  {
+    const fxEls = [...root.querySelectorAll('[data-scroll-fx]')]
+    const barOver = Number(screen.bo) > 0 ? Number(screen.bo) : 0
+    if (fxEls.length || barOver) {
+      if (container._mFxCleanup) { container._mFxCleanup(); container._mFxCleanup = null }
+      let scroller = container.parentElement
+      while (scroller && scroller !== document.body) {
+        const oy = getComputedStyle(scroller).overflowY
+        if (oy === 'auto' || oy === 'scroll') break
+        scroller = scroller.parentElement
+      }
+      if (!scroller || scroller === document.body) scroller = window
+      if (barOver && navBarEl) {
+        navBarEl.style.position = 'sticky'
+        navBarEl.style.top = '0'
+        navBarEl.style.zIndex = '6'
+        navBarEl.style.margin = '0 -4px'
+        navBarEl.style.padding = '4px'
+        navBarEl.style.borderRadius = '10px'
+      }
+      const fxState = new WeakMap()
+      const applyFx = () => {
+        const isWin = scroller === window
+        const vpH = isWin ? window.innerHeight : scroller.clientHeight
+        const vpTop = isWin ? 0 : scroller.getBoundingClientRect().top
+        const sy = isWin ? window.scrollY : scroller.scrollTop
+        for (const fx of fxEls) {
+          let st = fxState.get(fx)
+          if (!st) {
+            st = { base: fx.style.transform || '', op: parseFloat(fx.style.opacity || '1'), ty: 0 }
+            fxState.set(fx, st)
+          }
+          const kind = fx.dataset.scrollFx
+          const r = fx.getBoundingClientRect()
+          const top = r.top - st.ty - vpTop
+          const h = r.height
+          let a = 1, sc = 1, ty = 0
+          if (kind === 'fade' || kind === 'scale') {
+            const vis = h <= 0 || vpH <= 0 ? 1 : Math.min(Math.max((Math.min(top + h, vpH) - Math.max(top, 0)) / h, 0), 1)
+            if (kind === 'fade') a = 0.25 + 0.75 * vis
+            else { sc = 0.9 + 0.1 * vis; a = 0.65 + 0.35 * vis }
+          } else if (kind === 'parallax') ty = Math.min(40, Math.max(-40, -0.15 * top))
+          else if (kind === 'hero') ty = sy > 0 ? sy * 0.5 : 0
+          st.ty = ty
+          const parts = []
+          if (st.base) parts.push(st.base)
+          if (ty) parts.push(`translateY(${ty}px)`)
+          if (sc !== 1) parts.push(`scale(${sc})`)
+          fx.style.transform = parts.join(' ')
+          fx.style.opacity = String(st.op * a)
+        }
+        if (barOver && navBarEl) {
+          const f = Math.min(Math.max(sy / barOver, 0), 1)
+          const rgb = getComputedStyle(root).backgroundColor.match(/[\d.]+/g) || [0, 0, 0]
+          navBarEl.style.backgroundColor = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${f})`
+          const inlineTitle = navBarEl.querySelector('.m-t-lead')
+          if (inlineTitle) inlineTitle.style.opacity = String(f)
+        }
+      }
+      const target = scroller === window ? window : scroller
+      target.addEventListener('scroll', applyFx, { passive: true })
+      container._mFxCleanup = () => target.removeEventListener('scroll', applyFx)
+      requestAnimationFrame(applyFx)
+    }
+  }
   const warnings = []
   let resolveWarnings
   const warningsPromise = new Promise((resolve) => { resolveWarnings = resolve })

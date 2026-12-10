@@ -237,6 +237,8 @@ public extension UIView {
         let answered = measuredWidth == bounds.width ? measuredHeight : nil
         #endif
         if height(forWidth: bounds.width) != before { invalidateIntrinsicContentSize(); onHeightChange?() }
+        // Fresh positions after every pass, so a laid-out screen is right before any scroll.
+        if !ctx.fxNodes.isEmpty { ctx.applyScrollFx(root: self) }
         #if DEBUG
         if let answered, abs(answered - height) > 0.5 {
             NSLog("[MatchUIKit] measure/place mismatch: measured %.1f, placed %.1f at width %.1f (%@)",
@@ -244,6 +246,14 @@ public extension UIView {
             MUFragmentView.onMeasureMismatch?(answered, height)
         }
         #endif
+    }
+
+    /// The scroll source feeding this fragment's scroll effects, when it is embedded in a scrolling
+    /// container the app owns; never called in a fixed embed, effects then stay identity.
+    public func applyScroll(y: CGFloat, viewportHeight: CGFloat) {
+        ctx.fxScrollY = y
+        ctx.fxViewportH = viewportHeight
+        ctx.applyScrollFx(root: self)
     }
 
     public override func didMoveToWindow() {

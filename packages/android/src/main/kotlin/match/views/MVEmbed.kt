@@ -139,6 +139,51 @@ class MVContext {
     var invalidate: () -> Unit = {}
     var theme: MVTheme = MVTheme.standard
     fun tap(t: match.MatchTap?) { if (t != null) onTap(t.action, t.arg) }
+
+    // Scroll effects (wire `se`): nodes with an effect register here; a scroll source (MVPage's body)
+    // feeds [fxScrollY]/[fxViewportH] through MVFragmentView.applyScroll, NaN meaning no source yet.
+    val fxNodes = ArrayList<MVNodeView>()
+    var fxScrollY = Float.NaN
+    var fxViewportH = 0f
+
+    fun registerFx(v: MVNodeView) { if (!fxNodes.contains(v)) fxNodes.add(v) }
+    fun unregisterFx(v: MVNodeView) { fxNodes.remove(v) }
+
+    /** Applies the registered scroll effects, positions accumulated in px up to [root] (the fragment). */
+    fun applyScrollFx(root: View) {
+        val sy = fxScrollY
+        if (sy.isNaN() || fxNodes.isEmpty()) return
+        val vp = fxViewportH
+        val parallaxLim = MV.dp(40f)
+        val it = fxNodes.iterator()
+        while (it.hasNext()) {
+            val v = it.next()
+            val se = v.node.scrollEffect
+            if (se == null) { v.resetFx(); it.remove(); continue }
+            var acc = 0f
+            var cur: View? = v
+            var inside = false
+            while (cur != null) {
+                if (cur === root) { inside = true; break }
+                acc += cur.top.toFloat()
+                cur = cur.parent as? View
+            }
+            if (!inside) { v.resetFx(); it.remove(); continue }
+            val h = v.height.toFloat()
+            var a = 1f; var sc = 1f; var ty = 0f
+            if (se == "fade" || se == "scale") {
+                val vis = if (h <= 0f || vp <= 0f) 1f
+                else ((minOf(acc + h, sy + vp) - maxOf(acc, sy)) / h).coerceIn(0f, 1f)
+                if (se == "fade") a = 0.25f + 0.75f * vis
+                else { sc = 0.9f + 0.1f * vis; a = 0.65f + 0.35f * vis }
+            } else if (se == "parallax") {
+                ty = (-0.15f * (acc - sy)).coerceIn(-parallaxLim, parallaxLim)
+            } else if (se == "hero") {
+                ty = if (sy > 0f) sy * 0.5f else 0f
+            }
+            v.setFx(a, sc, ty)
+        }
+    }
 }
 
 /** A run of Match nodes laid out top to bottom at the view's width. */
@@ -247,6 +292,15 @@ class MVFragmentView(context: Context, val theme: MVTheme = MVTheme.standard) : 
         if (w <= 0) return
         column.originX = paddingLeft.toFloat(); column.originY = paddingTop.toFloat()
         column.layout(w.toFloat())
+        // Fresh positions after every pass, so a laid-out screen is right before any scroll.
+        if (ctx.fxNodes.isNotEmpty()) ctx.applyScrollFx(this)
+    }
+
+    /** The scroll source feeding this fragment's scroll effects (MVPage's body); never called in a fixed embed. */
+    fun applyScroll(y: Int, viewportHeight: Int) {
+        ctx.fxScrollY = y.toFloat()
+        ctx.fxViewportH = viewportHeight.toFloat()
+        ctx.applyScrollFx(this)
     }
 }
 

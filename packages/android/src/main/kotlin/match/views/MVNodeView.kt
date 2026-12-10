@@ -123,6 +123,12 @@ class MVNodeView(context: Context, var node: MatchNode, var env: MVEnv, val ctx:
     var priority = 0.0; private set
     private var tapAction: String? = null
     private var tapArg: String? = null
+    // Modifier/fx transform state: the wire rotate/scale/opacity are the base a scroll effect multiplies.
+    private var fxBaseAlpha = 1f
+    private var modScale = 1f
+    private var fxA = 1f
+    private var fxS = 1f
+    private var fxTy = 0f
     private val bg = GradientDrawable()
     /** This node cuts off what its children draw outside it (the clip audit checks against it). */
     var clips = false; private set
@@ -322,7 +328,14 @@ class MVNodeView(context: Context, var node: MatchNode, var env: MVEnv, val ctx:
         else if (kind == MVKind.Button || kind == MVKind.HoldButton) ctx.theme.disabledButtonAlpha
         else if ((kind == MVKind.Toggle || kind == MVKind.Input) && !ctx.theme.dimsDisabledControls) 1f
         else 0.45f
-        alpha = ((n.opacity ?: 1.0) * (if (n.hidden == true) 0.0 else 1.0)).toFloat() * off
+        fxBaseAlpha = ((n.opacity ?: 1.0) * (if (n.hidden == true) 0.0 else 1.0)).toFloat() * off
+        alpha = fxBaseAlpha * fxA
+        // Wire rotate/scale, degrees/factor around the centre (the View pivot default), as MUNodeView applies them.
+        rotation = (n.rotate ?: 0.0).toFloat()
+        modScale = (n.scale ?: 1.0).toFloat()
+        val msc = modScale * fxS
+        scaleX = msc; scaleY = msc
+        if (n.scrollEffect != null) ctx.registerFx(this) else ctx.unregisterFx(this)
         val interactive = n.hitTest != false && n.disabled != true && !buttonOff
         if (n.tap != null && !content.handlesTap) {
             tapAction = n.tap?.action; tapArg = n.tap?.arg
@@ -340,6 +353,23 @@ class MVNodeView(context: Context, var node: MatchNode, var env: MVEnv, val ctx:
 
         greedyW = computeGreedyW()
         greedyH = fixedH == null && content.greedyH
+    }
+
+    /** The scroll effect's values over the modifier base: [a] multiplies opacity, [s] scale, [ty] is the px translate. */
+    fun setFx(a: Float, s: Float, ty: Float) {
+        fxA = a; fxS = s; fxTy = ty
+        alpha = fxBaseAlpha * a
+        val sc = modScale * s
+        scaleX = sc; scaleY = sc
+        translationY = ty
+    }
+
+    fun resetFx() {
+        if (fxA == 1f && fxS == 1f && fxTy == 0f) return
+        fxA = 1f; fxS = 1f; fxTy = 0f
+        alpha = fxBaseAlpha
+        scaleX = modScale; scaleY = modScale
+        translationY = 0f
     }
 
     private fun computeGreedyW(): Boolean {

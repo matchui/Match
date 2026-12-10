@@ -121,7 +121,7 @@ class MatchWireDecoder {
                 "v", "lead", "peek", "body", "foot", "vecs", "dialog", "sheet", "bg",
                 "footFloat", "anim", "bleed", "scheme", "tint", "back", "fit", "lay",
                 "head", "sy", "ss", "tt", "tm", "ba", "tb", "sr", "rf", "pg", "tabs",
-                "tab", "ta",
+                "tab", "ta", "bo",
             ),
             "node" to nodeBaseKeys,
             "stack" to (nodeBaseKeys + stackKeys),
@@ -2055,6 +2055,7 @@ class MatchWireDecoder {
         var head: List<MatchNode> = emptyList()
         var scrollYAction: String? = null
         var scrollStep: Double? = null
+        var barOver: Double? = null
         var title: MatchText? = null
         var titleMode: String? = null
         var backAction: String? = null
@@ -2096,6 +2097,7 @@ class MatchWireDecoder {
                 "head" -> head = parseNodeListOrNull() ?: emptyList()
                 "sy" -> scrollYAction = strOrNull()
                 "ss" -> scrollStep = numOrNull()
+                "bo" -> barOver = numOrNull()
                 "tt" -> title = parseText()
                 "tm" -> titleMode = strOrNull()
                 "ba" -> backAction = strOrNull()
@@ -2126,7 +2128,7 @@ class MatchWireDecoder {
             dialog = dialog, sheet = sheet, bg = bg, footFloat = footFloat, anim = anim,
             bleed = bleed, scheme = scheme, tint = tint, back = back, fit = fit,
             layout = layout, head = head, scrollYAction = scrollYAction, scrollStep = scrollStep,
-            title = title, titleMode = titleMode, backAction = backAction, toolbar = toolbar,
+            barOver = barOver, title = title, titleMode = titleMode, backAction = backAction, toolbar = toolbar,
             search = search, refreshAction = refreshAction, pages = pages, tabs = tabs,
             tab = tab, tabAction = tabAction,
         )

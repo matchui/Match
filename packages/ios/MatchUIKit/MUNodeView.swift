@@ -31,6 +31,48 @@ struct MUEnv: Equatable {
     public var theme = MUTheme.standard
 
     func tap(_ t: MatchTap?) { if let t { onTap(t.action, t.arg) } }
+
+    // Scroll effects (wire `se`): nodes with an effect register here; a scroll source (the screen's
+    // scroll view, or an embedder through MUFragmentView.applyScroll) feeds fxScrollY/fxViewportH.
+    var fxNodes: [MUNodeView] = []
+    var fxScrollY: CGFloat?
+    var fxViewportH: CGFloat = 0
+
+    func registerFx(_ v: MUNodeView) { if !fxNodes.contains(where: { $0 === v }) { fxNodes.append(v) } }
+    func unregisterFx(_ v: MUNodeView) { fxNodes.removeAll { $0 === v } }
+
+    /// Applies the registered scroll effects, positions accumulated up to [root] (the scroll content space).
+    /// centre/bounds, never frame: a frame lies once the view carries a transform, which these effects apply.
+    func applyScrollFx(root: UIView) {
+        guard let sy = fxScrollY, !fxNodes.isEmpty else { return }
+        let vp = fxViewportH
+        var keep: [MUNodeView] = []
+        for v in fxNodes {
+            guard let se = v.node.scrollEffect else { v.resetFx(); continue }
+            var acc: CGFloat = 0
+            var cur: UIView? = v
+            var inside = false
+            while let c = cur {
+                if c === root { inside = true; break }
+                acc += c.center.y - c.bounds.height / 2
+                cur = c.superview
+            }
+            if !inside { v.resetFx(); continue }
+            keep.append(v)
+            let h = v.bounds.height
+            var a: CGFloat = 1, sc: CGFloat = 1, ty: CGFloat = 0
+            if se == "fade" || se == "scale" {
+                let vis: CGFloat = (h <= 0 || vp <= 0) ? 1 : min(max((min(acc + h, sy + vp) - max(acc, sy)) / h, 0), 1)
+                if se == "fade" { a = 0.25 + 0.75 * vis } else { sc = 0.9 + 0.1 * vis; a = 0.65 + 0.35 * vis }
+            } else if se == "parallax" {
+                ty = min(40, max(-40, -0.15 * (acc - sy)))
+            } else if se == "hero" {
+                ty = sy > 0 ? sy * 0.5 : 0
+            }
+            v.setFx(alpha: a, scale: sc, ty: ty)
+        }
+        fxNodes = keep
+    }
 }
 
 enum MUKind {
@@ -185,6 +227,12 @@ struct MUChromeDefaults {
     private(set) var priority: Double = 0
     private var extras: MUExtras?
     private var tapTarget: MatchTap?
+    // Modifier/fx transform state: the wire rotate/scale are the base a scroll effect multiplies.
+    private var modRotate: CGFloat = 0
+    private var modScale: CGFloat = 1
+    private var fxA: CGFloat = 1
+    private var fxS: CGFloat = 1
+    private var fxTy: CGFloat = 0
     private var highlights = false
 
     private var sizeCache: [(MUProposal, CGSize)] = []
@@ -429,14 +477,12 @@ struct MUChromeDefaults {
         let th = ctx.theme
         let off: CGFloat = n.disabled != true ? 1 : (kind == .button ? th.disabledButtonAlpha : ((kind == .toggle || kind == .input) && !th.dimsDisabledControls ? 1 : 0.45))
         baseAlpha = CGFloat((n.opacity ?? 1) * (n.hidden == true ? 0 : 1)) * off
-        if alpha != baseAlpha && !fresh { alpha = baseAlpha }
-        if fresh { alpha = baseAlpha }
-        if n.rotate != nil || n.scale != nil {
-            let s = CGFloat(n.scale ?? 1)
-            transform = CGAffineTransform(rotationAngle: CGFloat(n.rotate ?? 0) * .pi / 180).scaledBy(x: s, y: s)
-        } else if !transform.isIdentity {
-            transform = .identity
-        }
+        if alpha != baseAlpha * fxA && !fresh { alpha = baseAlpha * fxA }
+        if fresh { alpha = baseAlpha * fxA }
+        modRotate = CGFloat(n.rotate ?? 0) * .pi / 180
+        modScale = CGFloat(n.scale ?? 1)
+        composeTransform()
+        if n.scrollEffect != nil { ctx.registerFx(self) } else { ctx.unregisterFx(self) }
         if let z = n.z { layer.zPosition = CGFloat(z) } else if layer.zPosition != 0 { layer.zPosition = 0 }
         let interactive = n.hitTest != false && n.disabled != true
         if isUserInteractionEnabled != interactive { isUserInteractionEnabled = interactive }
@@ -549,6 +595,27 @@ struct MUChromeDefaults {
             l.removeFromSuperview(); e.badge = nil
         }
         applyLoop()
+    }
+
+    /// rotate/scale in the node's own space, the scroll-effect translate in the parent's.
+    private func composeTransform() {
+        let rs = CGAffineTransform(rotationAngle: modRotate).scaledBy(x: modScale * fxS, y: modScale * fxS)
+        let t = fxTy == 0 ? rs : CGAffineTransform(translationX: 0, y: fxTy).concatenating(rs)
+        if transform != t { transform = t }
+    }
+
+    /// The scroll effect's values over the modifier base: `a` multiplies opacity, `s` scale, `ty` the translate.
+    func setFx(alpha a: CGFloat, scale sc: CGFloat, ty: CGFloat) {
+        fxA = a; fxS = sc; fxTy = ty
+        alpha = baseAlpha * a
+        composeTransform()
+    }
+
+    func resetFx() {
+        guard fxA != 1 || fxS != 1 || fxTy != 0 else { return }
+        fxA = 1; fxS = 1; fxTy = 0
+        alpha = baseAlpha
+        composeTransform()
     }
 
     private func applyLoop() {

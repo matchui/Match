@@ -30,7 +30,7 @@ export type ListStyle = 'plain' | 'inset' | 'grouped';
 export type SheetDetent = 'medium' | 'large' | number;
 export type SafeAreaEdges = 'all' | 'top' | 'bottom';
 export type ScreenLayout = 'scroll' | 'list' | 'form' | 'fit';
-export type ScrollEffect = 'fade' | 'scale' | 'parallax';
+export type ScrollEffect = 'fade' | 'scale' | 'parallax' | 'hero';
 export type SensoryKind = 'impact' | 'success' | 'warning' | 'error' | 'selection';
 export type EdgeInsets4 = number | [number, number, number, number];
 export type BlendModeKind = 'multiply' | 'screen' | 'overlay' | 'darken' | 'lighten' | 'plusLighter';
@@ -320,6 +320,8 @@ export interface MatchScreenWire {
   tabs?: MatchTabItemWire[];
   tab?: string;
   ta?: string;
+  /** dp of scroll over which the floating title bar fades in; absent or 0 keeps the bar inline. */
+  bo?: number;
 }
 
 export interface MatchCommandWire {

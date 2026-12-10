@@ -22,6 +22,8 @@ struct MUPageSpec: Equatable {
     var refresh: String?
     var scrollY: String?
     var scrollStep: Double = 16
+    /// dp of scroll over which the floating bar fades in (wire `bo`); nil keeps the bar inline.
+    var barOver: Double?
     var customBackground = false
     /// SwiftUI's scrolling root never expanded its large title (its top safe-area inset blocked the tracking).
     var inlineTitleOnly = false
@@ -42,6 +44,7 @@ struct MUPageSpec: Equatable {
         p.refresh = s.refreshAction
         p.scrollY = s.scrollYAction
         p.scrollStep = max(1, s.scrollStep ?? 16)
+        p.barOver = s.barOver
         p.customBackground = customBackground
         p.inlineTitleOnly = !(s.layout == "form" || s.layout == "list" || s.fit == true || s.layout == "fit")
         if customBackground && !backgroundScrollable { p.mode = .pinned } else if s.layout == "form" { p.mode = .form } else if s.layout == "list" { p.mode = .list } else if s.fit == true || s.layout == "fit" { p.mode = .fit }
@@ -263,6 +266,15 @@ struct MUPageSpec: Equatable {
     private func applyChrome() {
         let s = spec
         if navigationItem.title != s.title { navigationItem.title = s.title }
+        if let bo = s.barOver, bo > 0 {
+            if navigationItem.scrollEdgeAppearance == nil {
+                let edge = UINavigationBarAppearance()
+                edge.configureWithTransparentBackground()
+                navigationItem.scrollEdgeAppearance = edge
+            }
+        } else if navigationItem.scrollEdgeAppearance != nil {
+            navigationItem.scrollEdgeAppearance = nil
+        }
         navigationItem.largeTitleDisplayMode = s.largeTitle && !s.inlineTitleOnly ? .always : .never
         let tracked: UIScrollView? = isList ? table?.table : (s.mode == .scroll ? scroll : nil)
         setContentScrollView(tracked)
@@ -336,6 +348,13 @@ struct MUPageSpec: Equatable {
             let h = scrollCol.layout(width: b.width, visible: scroll.bounds)
             let size = CGSize(width: b.width, height: h)
             if scroll.contentSize != size { scroll.contentSize = size }
+            if !ctx.fxNodes.isEmpty {
+                if ctx.fxScrollY == nil {
+                    ctx.fxScrollY = scroll.contentOffset.y + scroll.adjustedContentInset.top
+                    ctx.fxViewportH = scroll.bounds.height
+                }
+                ctx.applyScrollFx(root: scroll)
+            }
         case .fit:
             fitBox.frame = b.inset(by: safe)
             fitCol.layout(width: b.width, height: fitBox.bounds.height)
@@ -349,6 +368,11 @@ struct MUPageSpec: Equatable {
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         if scrollCol.hasPending { scrollCol.markDirty(); layoutContent() }
+        if scrollView === scroll {
+            ctx.fxScrollY = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+            ctx.fxViewportH = scrollView.bounds.height
+            ctx.applyScrollFx(root: scrollView)
+        }
         guard let action = spec.scrollY else { return }
         let y = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
         let bucket = Int(floor(max(0, y) / spec.scrollStep))

@@ -1278,6 +1278,8 @@ public struct MatchScreen: Codable, Equatable, Sendable {
     public let head: [MatchNode]
     public let scrollYAction: String?
     public let scrollStep: Double?
+    /// dp of scroll over which the floating title bar fades in; nil keeps the bar inline.
+    public let barOver: Double?
     public let title: MatchText?
     public let titleMode: String?
     /// The screen's way back (`<Screen onBack>`): a tap action the host's bar sends.
@@ -1296,7 +1298,7 @@ public struct MatchScreen: Codable, Equatable, Sendable {
         sheet: MatchSheet? = nil, bg: String? = nil, footFloat: Bool? = nil, anim: Bool? = nil,
         bleed: Bool? = nil, scheme: String? = nil, tint: String? = nil, back: MatchNode? = nil,
         fit: Bool? = nil, layout: String? = nil, head: [MatchNode] = [], scrollYAction: String? = nil,
-        scrollStep: Double? = nil, title: MatchText? = nil, titleMode: String? = nil,
+        scrollStep: Double? = nil, barOver: Double? = nil, title: MatchText? = nil, titleMode: String? = nil,
         toolbar: MatchToolbar? = nil, search: MatchSearch? = nil, refreshAction: String? = nil,
         pages: [MatchPage]? = nil, tabs: [MatchTabItem]? = nil, tab: String? = nil, tabAction: String? = nil
     ) {
@@ -1304,14 +1306,14 @@ public struct MatchScreen: Codable, Equatable, Sendable {
         self.vecs = vecs; self.dialog = dialog; self.sheet = sheet; self.bg = bg
         self.footFloat = footFloat; self.anim = anim; self.bleed = bleed; self.scheme = scheme
         self.tint = tint; self.back = back; self.fit = fit; self.layout = layout; self.head = head
-        self.scrollYAction = scrollYAction; self.scrollStep = scrollStep; self.title = title
+        self.scrollYAction = scrollYAction; self.scrollStep = scrollStep; self.barOver = barOver; self.title = title
         self.titleMode = titleMode; self.toolbar = toolbar; self.search = search
         self.refreshAction = refreshAction; self.pages = pages; self.tabs = tabs
         self.tab = tab; self.tabAction = tabAction
     }
 
     enum CodingKeys: String, CodingKey {
-        case v, lead, peek, body, foot, vecs, dialog, sheet, bg, footFloat, anim, bleed, scheme, tint, back, fit, layout = "lay", head, scrollYAction = "sy", scrollStep = "ss"
+        case v, lead, peek, body, foot, vecs, dialog, sheet, bg, footFloat, anim, bleed, scheme, tint, back, fit, layout = "lay", head, scrollYAction = "sy", scrollStep = "ss", barOver = "bo"
         case title = "tt", titleMode = "tm", backAction = "ba", toolbar = "tb", search = "sr", refreshAction = "rf", pages = "pg", tabs, tab, tabAction = "ta"
     }
 
@@ -1352,6 +1354,7 @@ public struct MatchScreen: Codable, Equatable, Sendable {
         head = try c.decodeIfPresent([MatchNode].self, forKey: .head) ?? []
         scrollYAction = try c.decodeIfPresent(String.self, forKey: .scrollYAction)
         scrollStep = try c.decodeIfPresent(Double.self, forKey: .scrollStep)
+        barOver = try c.decodeIfPresent(Double.self, forKey: .barOver)
         title = try c.decodeIfPresent(MatchText.self, forKey: .title)
         titleMode = try c.decodeIfPresent(String.self, forKey: .titleMode)
         backAction = try c.decodeIfPresent(String.self, forKey: .backAction)
@@ -1381,5 +1384,6 @@ public struct MatchScreen: Codable, Equatable, Sendable {
         try c.encodeIfPresent(scheme, forKey: .scheme)
         try c.encodeIfPresent(back, forKey: .back)
         try c.encodeIfPresent(fit, forKey: .fit)
+        try c.encodeIfPresent(barOver, forKey: .barOver)
     }
 }

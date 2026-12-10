@@ -643,6 +643,8 @@ data class MatchScreen(
     val head: List<MatchNode> = emptyList(),
     val scrollYAction: String? = null,
     val scrollStep: Double? = null,
+    /** dp of scroll over which the floating title bar fades in; null keeps the bar inline. */
+    val barOver: Double? = null,
     val title: MatchText? = null,
     val titleMode: String? = null,
     /** The screen's way back (`<Screen onBack>`): a tap action the host's bar sends. */

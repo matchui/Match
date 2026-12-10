@@ -1439,7 +1439,7 @@ private enum MatchJSCDecoder {
         var sheet: MatchSheet?; var bg: String?; var footFloat: Bool?; var anim: Bool?
         var bleed: Bool?; var scheme: String?; var tint: String?; var back: MatchNode?
         var fit: Bool?; var layout: String?; var head: [MatchNode] = []; var scrollYAction: String?
-        var scrollStep: Double?; var title: MatchText?; var titleMode: String?
+        var scrollStep: Double?; var barOver: Double?; var title: MatchText?; var titleMode: String?
         var toolbar: MatchToolbar?; var search: MatchSearch?; var refreshAction: String?
         var pages: [MatchPage]?; var tabs: [MatchTabItem]?; var tab: String?; var tabAction: String?
 
@@ -1467,6 +1467,7 @@ private enum MatchJSCDecoder {
             case k("head"): head = decodeNodeArray(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
             case k("sy"): scrollYAction = jsString(ctx, pv)
             case k("ss"): scrollStep = jsDouble(ctx, pv)
+            case k("bo"): barOver = jsDouble(ctx, pv)
             case k("tt"): title = decodeText(ctx, pv)
             case k("tm"): titleMode = jsString(ctx, pv)
             case k("tb"): toolbar = decodeToolbar(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
@@ -1486,7 +1487,7 @@ private enum MatchJSCDecoder {
             v: v, lead: lead, peek: peek, body: body, foot: foot, vecs: vecs, dialog: dialog,
             sheet: sheet, bg: bg, footFloat: footFloat, anim: anim, bleed: bleed, scheme: scheme,
             tint: tint, back: back, fit: fit, layout: layout, head: head, scrollYAction: scrollYAction,
-            scrollStep: scrollStep, title: title, titleMode: titleMode, toolbar: toolbar,
+            scrollStep: scrollStep, barOver: barOver, title: title, titleMode: titleMode, toolbar: toolbar,
             search: search, refreshAction: refreshAction, pages: pages, tabs: tabs, tab: tab,
             tabAction: tabAction
         )

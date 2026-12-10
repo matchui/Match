@@ -2059,6 +2059,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
           const head: MatchNodeWire[] = [];
           let scrollStep: number | undefined;
           let scrollAction: string | undefined;
+          let barOver: number | undefined;
           let title: MatchTextWire | undefined;
           let titleMode: 'large' | 'inline' | undefined;
           let toolbar: MatchToolbarWire | undefined;
@@ -2081,6 +2082,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
             if (out.props.foot) flattenChildren(out.props.foot, ctx, foot);
             if (out.props.head) flattenChildren(out.props.head, ctx, head);
             if (out.props.scrollStep !== undefined) scrollStep = out.props.scrollStep;
+            if (out.props.barOver !== undefined) barOver = out.props.barOver;
             if (out.props.onScrollY) scrollAction = registerTap(ctx, (arg) => out.props.onScrollY(Number(arg)), '__scrollY');
             if (out.props.dialog) dialog = renderDialog(out.props.dialog, ctx);
             if (out.props.sheet) sheet = renderSheet(out.props.sheet, ctx);
@@ -2151,6 +2153,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
           if (head.length) screen.head = head;
           if (scrollAction) screen.sy = scrollAction;
           if (scrollStep !== undefined) screen.ss = scrollStep;
+          if (barOver !== undefined) screen.bo = barOver;
           if (title) screen.tt = title;
           if (titleMode) screen.tm = titleMode;
           if (backAction) screen.ba = backAction;
