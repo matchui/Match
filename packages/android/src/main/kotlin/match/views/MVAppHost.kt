@@ -50,8 +50,8 @@ class MVNativePage(override val view: View, private val padsInsets: Boolean = fa
 }
 
 /** A Match page: [MVPage] fed by a [MVPageSource], started while it is in a back stack. */
-class MVMatchPage(context: Context, theme: MVTheme, private val source: MVPageSource, onPop: () -> Unit) : MVHostPage {
-    private val page = MVPage(context, theme)
+class MVMatchPage(context: Context, theme: MVTheme, private val source: MVPageSource, title: MatchText? = null, onPop: () -> Unit) : MVHostPage {
+    private val page = MVPage(context, theme).apply { fallbackTitle = title }
     override val view: View get() = page
     private var started = false
 
@@ -86,6 +86,8 @@ class MVPage(context: Context, val theme: MVTheme) : ViewGroup(context) {
     var canPop = false
         set(v) { if (field != v) { field = v; screen?.let { applyBar(it) } } }
     var screen: MatchScreen? = null; private set
+    /** The bar's title when the screen has none (the host names the page). */
+    var fallbackTitle: MatchText? = null
 
     private val backdrop = View(context)
     private val scroll = ScrollView(context).apply { isVerticalScrollBarEnabled = false; clipToPadding = false; overScrollMode = OVER_SCROLL_IF_CONTENT_SCROLLS }
@@ -158,7 +160,7 @@ class MVPage(context: Context, val theme: MVTheme) : ViewGroup(context) {
             MatchNodeKind.Button(MatchButton(action = backAction, icon = "arrow-left", style = "plain", w = 44.0, h = 44.0)),
             modifiers = match.MatchNodeModifiers(a11yLabel = MatchText(key = "common.back_button").renderedString),
         )
-        val title = s.title
+        val title = s.title ?: fallbackTitle
         if (title != null) nodes += MatchNode(MatchNodeKind.Text(title.copy(style = title.style ?: "title", maxLines = 2, align = "leading")))
         nodes.addAll(s.toolbar?.trail.orEmpty())
         val pad = MV.dp(if (backAction != null) 8f else 16f).toInt()
