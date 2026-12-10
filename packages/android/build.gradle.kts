@@ -26,3 +26,12 @@ kotlin {
 application {
     mainClass.set("match.MatchBenchKt")
 }
+
+// The desktop bench draws with the same renderer the Android app compiles from
+// src/main/kotlin; the stores and the feedback SDK need android.* and stay out of it.
+sourceSets {
+    main {
+        kotlin.srcDir("src/bench/kotlin")
+        kotlin.exclude("**/*Store.kt", "app/**")
+    }
+}
