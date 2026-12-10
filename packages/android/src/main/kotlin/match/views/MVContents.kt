@@ -1032,8 +1032,8 @@ class MVUrlImageContent(host: MVNodeView) : MVContent(host) {
             view.background = null
             val d = view.drawable
             if (d != null) intrinsic = d.intrinsicWidth.toFloat() to d.intrinsicHeight.toFloat()
-            // Only a layout-affecting arrival re-lays out: fixed w/h/ratio sizes never change.
-            if (fixedW == null && fixedH == null && ratio == null) host.requestLayout()
+            // Only a layout-affecting arrival re-lays out: a fixed height or ratio never changes.
+            if (fixedH == null && ratio == null) host.invalidateUp()
             else host.invalidate()
         }
     }
@@ -1068,10 +1068,12 @@ class MVUrlImageContent(host: MVNodeView) : MVContent(host) {
         val r = ratio
         val pw = w ?: p.w
         if (r != null && pw != null) return pw to pw / r.toFloat()
-        if (w != null) return w to (h ?: intrinsic.second.takeIf { it > 0 }?.let { it * w / max(1f, intrinsic.first) } ?: w)
-        if (h != null) return (w ?: h) to h
-        if (loaded && intrinsic.first > 0) return intrinsic
-        return (p.w ?: 0f) to 0f
+        // As MUURLImageContent: the picture's own aspect once it is in, else a 0.6 placeholder.
+        val natural = if (loaded && intrinsic.first > 0 && intrinsic.second > 0) intrinsic.first / intrinsic.second else null
+        if (h != null) return (pw ?: natural?.let { h * it } ?: h) to h
+        val ww = pw ?: MV.dp(120f)
+        if (natural != null) return ww to ww / natural
+        return ww to (p.h ?: ww * 0.6f)
     }
 
     override fun layout(x: Float, y: Float, w: Float, h: Float, innerW: Float, innerH: Float) {

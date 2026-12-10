@@ -334,16 +334,21 @@ class MVAppHost(context: Context) : ViewGroup(context) {
         requestLayout(); onChange()
     }
 
-    fun push(page: MVHostPage) {
+    /** Pushes [page] on the selected tab; [replaceTop] takes the current top page out once it is covered. */
+    fun push(page: MVHostPage, replaceTop: Boolean = false) {
         val stack = stacks[selected] ?: return
         val below = stack.last()
+        val replaces = replaceTop && stack.size > 1
+        if (replaces) stack.removeAt(stack.size - 1)
         (page as? MVMatchPage)?.canPop = true
         stack += page
         addView(page.view, indexOfChild(tabBar).takeIf { it >= 0 } ?: childCount)
         page.shown()
         val dx = width * 0.25f
         page.view.alpha = 0f; page.view.translationX = dx
-        page.view.animate().alpha(1f).translationX(0f).setDuration(240).withEndAction { below.view.visibility = GONE; below.hidden() }.start()
+        page.view.animate().alpha(1f).translationX(0f).setDuration(240).withEndAction {
+            if (replaces) { removeView(below.view); below.destroyed() } else { below.view.visibility = GONE; below.hidden() }
+        }.start()
         requestLayout(); onChange()
     }
 
