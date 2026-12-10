@@ -103,7 +103,9 @@ export function renderJsxFixture(id, fixtureText, only = []) {
   for (const c of rootObj.cases || []) {
     const name = c.name
     if (typeof name !== 'string') throw new Error(`${id}: case without a name`)
-    if (only.length && !only.includes(name)) continue
+    // `--case a,b` is split on commas, but a case name may hold commas itself ("hub, no fix"):
+    // a case is picked when its whole name is one comma-delimited stretch of what was asked.
+    if (only.length && !(',' + only.join(',') + ',').includes(',' + name + ',')) continue
     const part = typeof c.part === 'string' ? c.part : ''
     if (!('facts' in c)) throw new Error(`${id}/${name}: no facts object`)
     const factsJson = writeJson(c.facts)
