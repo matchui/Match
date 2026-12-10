@@ -1,6 +1,6 @@
 # Match JSX — Declarative, OTA-Updatable Native UI
 
-Match JSX extends OnlyTrails' [Match UI Architecture](MATCH_UI_ARCHITECTURE.md) with a React-like TypeScript/JSX authoring layer and a PWA-style **prebuilt + server-cached OTA** delivery pipeline — while rendering **100% natively** through the existing `MatchViews.swift` (SwiftUI) and `MatchRenderer.kt` (Jetpack Compose) renderers.
+Match JSX extends OnlyTrails' [Match UI Architecture](MATCH_UI_ARCHITECTURE.md) with a React-like TypeScript/JSX authoring layer and a PWA-style **prebuilt + server-cached OTA** delivery pipeline — while rendering **100% natively** through the existing `MatchViews.swift` (SwiftUI/UIKit) and Android Views (`match.views`, in progress) renderers.
 
 ---
 
@@ -19,11 +19,11 @@ Shared/match-bundles/<id>.js + manifest.json
 Native Host (MatchHostView.swift / MatchScreenHost.kt)
         ├── iOS:     MatchJSXCore (built-in JavaScriptCore, 0 KB binary overhead)
         ├── Android: quickjs-ng 0.18 embedded in libnavcore.so (rust/match-js; 32 MB / 256 KB stack / 250 ms per-call guards)
-        └── Emits standard Match UI v1 JSON -> existing SwiftUI / Compose renderers
+        └── Emits standard Match UI v1 JSON -> existing iOS / Android renderers
 ```
 
 ### Shared Primitives & Native Liquid Glass
-Because SwiftUI and Compose already diff the `MatchScreen` tree natively, the JS runtime does not need a React Native-style imperative host bridge. Intrinsic primitives (`Col`, `Row`, `Grid`, `Card`, `Box`, `Image`, `Text`, `Num`, `Button`, `Switch`, `Choice`, `Tabs`, `Input`, `Avatar`, `Menu`, `Lead`, `List`, `HScroll`, `Section`, `Chip`, `Stat`, `Icon`, `Tile`, `Slot`, `Bar`, `Stars`, `Dot`, `Spacer`, `Divider`, plus `Screen` `dialog`/`sheet`, `Dialog`, `ErrorDialog`, `Sheet`, and composable kit helpers `GlassCard`, `GlassPill`, `AvatarStack`, `SplitMetrics`, `Badge`) lower directly to Match UI v1 wire JSON in a single pass (~0.14–0.26 ms) — sharing the exact same wire format and native Liquid Glass (`surface="glass"` / `"glass-tint"` / `"inset"` / `"solid"`, `Button style="glass"` / `"glass-prominent"`, `Tabs style="scroll"` / `"glass"`) as `rust/nav-core`.
+Because the native renderers already diff the `MatchScreen` tree, the JS runtime does not need a React Native-style imperative host bridge. Intrinsic primitives (`Col`, `Row`, `Grid`, `Card`, `Box`, `Image`, `Text`, `Num`, `Button`, `Switch`, `Choice`, `Tabs`, `Input`, `Avatar`, `Menu`, `Lead`, `List`, `HScroll`, `Section`, `Chip`, `Stat`, `Icon`, `Tile`, `Slot`, `Bar`, `Stars`, `Dot`, `Spacer`, `Divider`, plus `Screen` `dialog`/`sheet`, `Dialog`, `ErrorDialog`, `Sheet`, and composable kit helpers `GlassCard`, `GlassPill`, `AvatarStack`, `SplitMetrics`, `Badge`) lower directly to Match UI v1 wire JSON in a single pass (~0.14–0.26 ms) — sharing the exact same wire format and native Liquid Glass (`surface="glass"` / `"glass-tint"` / `"inset"` / `"solid"`, `Button style="glass"` / `"glass-prominent"`, `Tabs style="scroll"` / `"glass"`) as `rust/nav-core`.
 
 ### 2-Tier JSX-Only Delivery (Zero Rust Fallback)
 Every screen implemented in Match JSX uses `match_jsx_screen!` in `rust/nav-core` (keeping only its wire schema tables for Swift/Kotlin codegen — no duplicated Rust UI or session fallback). Both iOS and Android (`MatchJSXCore.makeWithFallback`) cascade:

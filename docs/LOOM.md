@@ -87,7 +87,7 @@ Size: `explore_list/index.tsx` went from 1043 to 817 lines. The help files stay 
   - Verified full `cargo test -p nav-core -p match-js`, `node --test match-jsx/test/*.test.mjs`, `node tools/match-ui/build.mjs check`, `node scripts/lint/repo-rules.mjs`, iOS Bazel build, and Android Kotlin compile.
 - **Shared Expressive & Native Liquid Glass Primitives** (Rust Match UI + Match JSX + SwiftUI + Compose):
   - Added `surface` (`default`, `glass`, `glass-tint`, `elevated`, `inset`, `solid`, `soft`), `valign` (`top`, `center`, `bottom`), `ButtonStyle` (`glass`, `glass-prominent`) + `trailingIcon`, `Tabs` (`scroll`, `glass`), `Row` `valign` / `pad` / negative `gap`, `Card` `pad` / `gap`, `Box` `fill`, and vertical `Divider`.
-  - Wired native iOS 26 `.otGlassEffect` / `OTGlassEffectContainer` (iOS 18 `.ultraThinMaterial` fallback) in `MatchViews.swift` and Compose parity in `MatchRenderer.kt`.
+  - Wired native iOS 26 `.otGlassEffect` / `OTGlassEffectContainer` (iOS 18 `.ultraThinMaterial` fallback) in `MatchViews.swift`.
   - Added ergonomic kit helpers in both `rust/nav-core/src/ui.rs` (`glass_card`, `inset_box`, `vdivider`, `aligned_row`, `solid_chip`, `glass_chip`, `scroll_tabs`, `glass_tabs`) and `match-jsx/runtime/components.ts` (`GlassCard`, `GlassPill`, `AvatarStack`, `SplitMetrics`, `Badge`).
 
 ## Remaining optional cleanups

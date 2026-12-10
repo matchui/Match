@@ -1,6 +1,6 @@
 # Match UI Architecture — Why, When, What, and How
 
-Match is OnlyTrails' cross-platform logic + UI architecture: **one `#![no_std]` / `#![forbid(unsafe_code)]` Rust core (`rust/nav-core`)** owns the state machine, invariants, and screen tree, while iOS (SwiftUI) and Android (Jetpack Compose) each keep one generic renderer (`MatchViews.swift`, `MatchRenderer.kt`), a thin facts adapter, a command dispatcher, and native I/O.
+Match is OnlyTrails' cross-platform logic + UI architecture: **one `#![no_std]` / `#![forbid(unsafe_code)]` Rust core (`rust/nav-core`)** owns the state machine, invariants, and screen tree, while iOS (UIKit/SwiftUI) and Android (plain Android Views) each keep one generic renderer (`MatchViews.swift` / MatchUIKit, `match.views` — in progress), a thin facts adapter, a command dispatcher, and native I/O.
 
 ---
 
@@ -91,17 +91,18 @@ Do **not** migrate if it's a tiny pure-math helper (<100 LOC, where FFI shims do
 
 ## 5. Fast loop & batch native verification
 
-Create, iterate, and audit Match screens in batch with **zero native compiles** using the calibrated shared web render engine, then verify native SwiftUI + Compose in one batch pass only after the dev UI passes:
+Create, iterate, and audit Match screens in batch with **zero native compiles** using the calibrated shared web render engine, then verify the native iOS and Android engines in one batch pass only after the dev UI passes:
 
 ```sh
 node tools/match-dev/match-dev.mjs batch-new <id1> <id2>              # scaffold JSX screens + their Rust schema + fixtures in batch
 node tools/match-dev/match-dev.mjs fast <ids|--all|--json p> --matrix # headless batch render + i18n/icon/overflow audit (~0.2s/screen)
-node tools/match-dev/match-dev.mjs verify <ids|--all>                 # gate on fast, then batch-render SwiftUI + Compose + parity diff
-node tools/match-dev/match-dev.mjs shot help --locale th --dark       # PNGs from SwiftUI + Compose, ~1–2 s
+node tools/match-dev/match-dev.mjs verify <ids|--all>                 # gate on fast, then batch-render iOS + Android (layoutlib) + parity diff
+node tools/match-dev/match-dev.mjs shot help --locale th --dark       # PNGs from the iOS and Android engines, ~1–2 s
 ```
 
 Vectors come from the JSX bundles (`packages/dev/jsx-dump.mjs`, no cargo).
 Each native lane compiles only what it draws: the iOS renderer files alone as
-a hidden Mac Catalyst app, the Compose renderer files alone on Compose Desktop. The
+a hidden Mac Catalyst app. Android's renderer is the Views engine (`match.views`,
+the counterpart of MatchUIKit), in progress. The
 how-to, including what each lane cannot show, is the `match-ui` skill
 (`.claude/skills/match-ui/SKILL.md`).

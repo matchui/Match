@@ -14,10 +14,11 @@
 //   node tools/match-dev/match-dev.mjs stop                              stop the resident render hosts
 //
 // Screens are Match JSX bundles; their vectors come from jsx-dump.mjs (no
-// cargo). Each native lane compiles only what it draws: the iOS renderer files
-// alone (swiftc → a hidden Mac Catalyst app), the Compose renderer files alone
-// (Compose Desktop). The render hosts stay resident and re-render on each
-// request, so after the first build an edit reaches pixels in about two seconds.
+// cargo). Each native lane draws with the real engine: the iOS renderer files
+// alone (swiftc → a hidden Mac Catalyst app), and the Android views engine in
+// layoutlib through the app's bridge (Paparazzi, a resident :app unit test). The
+// render hosts stay resident and re-render on each request, so after the first
+// build an edit reaches pixels in seconds.
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -420,7 +421,7 @@ async function renderLocked(items, opts, which, timeoutMs) {
           out[lane] = {
             ...d,
             files: d.files.map((f) => path.join(work, 'out', lane, f)),
-            // Accidental clipping the renderer reported (Android: MatchClipAudit), by full path.
+            // Accidental clipping the renderer reported (Android: MVClipAudit), by full path.
             issues: Object.fromEntries(Object.entries(d.issues || {}).map(([f, l]) => [path.join(work, 'out', lane, f), l])),
             wallMs: Date.now() - t,
           }
@@ -456,126 +457,64 @@ function killStrayIosHosts() {
   run('pkill', ['-f', `MatchDevHost.app/Contents/MacOS/MatchDevHost --dir ${work}$`], { allowFail: true })
 }
 
-// ── Android (Compose Desktop) ───────────────────────────────────────────
+// ── Android (layoutlib) ─────────────────────────────────────────────────
 
-const androidDir = path.join(here, 'android')
-const androidSrc = path.join(cache, 'android/real-src')
+// The app's stock views engine, drawn by layoutlib (Paparazzi) on the JVM through the app's own
+// bridge: a resident JUnit test in :app (src/matchDevLane) serving req.json. Its Gradle build runs
+// on JDK 21+ (the plugin's floor) and only under -DmatchDevLane, so app builds never see it.
 
-/** The real Compose renderer files, plus single declarations from files that need :app. */
-function androidSources() {
-  const a = (p) => path.join(root, 'android/app/src/main/java/com/onlytrails', p)
-  return [
-    a('ui/match/MatchRenderer.kt'), a('ui/match/MatchClipAudit.kt'), a('ui/match/MatchIcons.kt'), a('ui/match/OwnedIcons.kt'), a('ui/match/MatchVectorImage.kt'), a('ui/match/MatchMenu.kt'), a('ui/match/MatchInteractivePrimitives.kt'),
-    path.join(genKt, 'MatchIconVectors.kt'), path.join(genKt, 'MatchSchema.kt'),
-    a('ui/theme/Tokens.kt'), a('ui/theme/Type.kt'), a('ui/nav/NavCockpitParts.kt'),
-    ...fs.readdirSync(path.join(root, 'android/match-schema/src/main/java/com/onlytrails/ui/match'))
-      .filter((f) => f.endsWith('.kt')).map((f) => path.join(root, 'android/match-schema/src/main/java/com/onlytrails/ui/match', f)),
-  ]
-}
-
-function java() {
-  for (const c of [process.env.JAVA_HOME, '/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home', '/opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home']) {
+function jdk21() {
+  for (const c of [process.env.MATCH_DEV_JDK, '/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home', '/opt/homebrew/opt/openjdk@21']) {
     if (c && fs.existsSync(path.join(c, 'bin/java'))) return c
   }
-  throw new Error('no JDK 17 found (brew install openjdk@17)')
+  throw new Error('the Android lane needs JDK 21 (brew install openjdk@21, or set MATCH_DEV_JDK)')
 }
 
-/** An app that draws its screens with Match's own Compose renderer (no app renderer of its own, as onlyTrails has):
- *  the Android lane compiles packages/android's MatchWire + MatchRenderer with the generic host in dev/android-generic. */
-const genericAndroid = !fs.existsSync(path.join(root, 'android/app/src/main/java/com/onlytrails/ui/match/MatchRenderer.kt'))
-const genericAndroidDir = path.join(here, 'android-generic')
-
-function gradlew() {
-  for (const c of [path.join(root, 'android/gradlew'), path.join(root, 'gradlew')]) if (fs.existsSync(c)) return c
-  throw new Error('no gradlew in android/ or the app root: the Android lane runs Gradle through the app\'s wrapper')
+/** What the Android host draws with: the engine, the app's bridge and host files, the lane, the build. */
+function androidKey() {
+  const dirFiles = (d) => fs.existsSync(d) ? fs.readdirSync(d, { recursive: true }).map((f) => path.join(d, String(f))).filter((f) => f.endsWith('.kt')) : []
+  return hashFiles([
+    ...dirFiles(path.join(root, 'match/packages/android/src/main/kotlin')),
+    ...dirFiles(path.join(root, 'android/app/src/main/java/com/onlytrails/ui/match')),
+    ...dirFiles(path.join(root, 'android/app/src/matchDevLane')),
+    path.join(root, 'android/app/build.gradle.kts'), path.join(root, 'android/build.gradle.kts'),
+  ].sort())
 }
 
-function buildGenericAndroid() {
-  const t = Date.now()
-  const engine = path.resolve(here, '../android/src/main/kotlin/match')
-  const real = ['MatchWire.kt', 'MatchRenderer.kt'].map((f) => path.join(engine, f))
-  fs.rmSync(androidSrc, { recursive: true, force: true })
-  fs.mkdirSync(androidSrc, { recursive: true })
-  real.forEach((f) => fs.copyFileSync(f, path.join(androidSrc, path.basename(f))))
-  const own = fs.readdirSync(path.join(genericAndroidDir, 'src/main/kotlin')).map((f) => path.join(genericAndroidDir, 'src/main/kotlin', f))
-  const key = hashFiles([...real, ...own, path.join(genericAndroidDir, 'build.gradle.kts')], 'generic')
-  const stamp = path.join(cache, 'android/build.key')
-  const bin = path.join(genericAndroidDir, 'build/install/match-dev-android-generic/bin/match-dev-android-generic')
-  if (fs.existsSync(bin) && fs.existsSync(stamp) && fs.readFileSync(stamp, 'utf8') === key) return { built: false, ms: 0, key, bin }
-  const r = run(gradlew(), ['-q', '-p', genericAndroidDir, 'installDist', '-PrealSrc=' + androidSrc, '--console=plain'],
-    { env: { ...process.env, JAVA_HOME: java() }, allowFail: true })
-  if (r.status !== 0) {
-    const out = r.stderr + r.stdout
-    const errs = out.split('\n').filter((l) => l.startsWith('e: '))
-    throw new Error('Android renderer does not compile:\n' + (errs.length ? errs.join('\n') : out.slice(-4000)))
-  }
-  fs.mkdirSync(path.dirname(stamp), { recursive: true })
-  fs.writeFileSync(stamp, key)
-  return { built: true, ms: Date.now() - t, key, bin }
-}
-
-/** Compile the Compose renderer alone (Gradle, only when a source changed). */
-export function buildAndroid() {
-  if (genericAndroid) return buildGenericAndroid()
-  const t = Date.now()
-  const real = androidSources()
-  fs.rmSync(androidSrc, { recursive: true, force: true })
-  fs.mkdirSync(androidSrc, { recursive: true })
-  real.forEach((f, i) => fs.copyFileSync(f, path.join(androidSrc, i + '-' + path.basename(f))))
-  const nav = 'android/app/src/main/java/com/onlytrails/ui/nav/NavSheetV2.kt'
-  const navImports = fs.readFileSync(path.join(root, nav), 'utf8').split('\n').filter((l) => l.startsWith('import androidx.')).join('\n')
-  fs.writeFileSync(path.join(androidSrc, 'NavGlass.kt'), fs.readFileSync(extracted('android/NavGlass.kt', 'package com.onlytrails.ui.nav\n' + navImports + '\n', [
-    [nav, 'object NavGlass {'],
-    [nav, 'fun navSwitchColors()'],
-  ]), 'utf8'))
-  fs.writeFileSync(path.join(androidSrc, 'I18nFormat.kt'), fs.readFileSync(extracted('android/I18nFormat.kt', 'package com.onlytrails.i18n\n', [
-    ['android/shared/src/main/java/com/onlytrails/i18n/NativeStrings.kt', 'object I18nFormat {'],
-  ]), 'utf8'))
-  // The app's Material colour schemes (OnlyTrailsTheme), so Material components (text fields,
-  // menus) draw with the app's outline and surfaces rather than Material's baseline lavender.
-  const th = 'android/app/src/main/java/com/onlytrails/ui/theme/Theme.kt'
-  fs.writeFileSync(path.join(androidSrc, 'AppColorSchemes.kt'), fs.readFileSync(extracted('android/AppColorSchemes.kt',
-    'package com.onlytrails.ui.theme\nimport androidx.compose.material3.darkColorScheme\nimport androidx.compose.material3.lightColorScheme\nimport androidx.compose.ui.graphics.Color\n', [
-      [th, 'private val LightColors = lightColorScheme('],
-      [th, 'private val DarkColors = darkColorScheme('],
-    ]), 'utf8').replace(/^private val /gm, 'internal val '))
-  const ds = 'android/app/src/main/java/com/onlytrails/ui/components/OtDesignSystem.kt'
-  const dsImports = fs.readFileSync(path.join(root, ds), 'utf8').split('\n').filter((l) => l.startsWith('import androidx.')).join('\n')
-  fs.writeFileSync(path.join(androidSrc, 'OtIconButton.kt'), fs.readFileSync(extracted('android/OtIconButton.kt',
-    'package com.onlytrails.ui.components\n' + dsImports + '\nimport com.onlytrails.ui.theme.ot\n', [[ds, 'fun OtIconButton(']]), 'utf8'))
-  const own = fs.readdirSync(path.join(androidDir, 'src/main/kotlin')).map((f) => path.join(androidDir, 'src/main/kotlin', f))
-  const key = hashFiles([...fs.readdirSync(androidSrc).map((f) => path.join(androidSrc, f)), ...own, path.join(androidDir, 'build.gradle.kts')])
-  const stamp = path.join(cache, 'android/build.key')
-  const bin = path.join(androidDir, 'build/install/match-dev-android/bin/match-dev-android')
-  if (fs.existsSync(bin) && fs.existsSync(stamp) && fs.readFileSync(stamp, 'utf8') === key) return { built: false, ms: 0, key }
-  const r = run(path.join(root, 'android/gradlew'), ['-q', '-p', androidDir, 'installDist', '-PrealSrc=' + androidSrc, '--console=plain'],
-    { env: { ...process.env, JAVA_HOME: java() }, allowFail: true })
-  if (r.status !== 0) {
-    const out = r.stderr + r.stdout
-    const errs = out.split('\n').filter((l) => l.startsWith('e: '))
-    throw new Error('Android renderer does not compile:\n' + (errs.length ? errs.join('\n') : out.slice(-4000)))
-  }
-  fs.writeFileSync(stamp, key)
-  return { built: true, ms: Date.now() - t, key }
-}
-
+/** Start the Android host (building what changed), and wait until it serves. */
 export function ensureAndroid() {
-  const b = buildAndroid()
+  // The lane renders through the app's own bridge (android/app/src/matchDevLane); an app without one
+  // has no Android lane yet (the Compose renderer the generic lane drew with is gone).
+  if (!fs.existsSync(path.join(root, 'android/app/src/matchDevLane'))) {
+    throw new Error('no Android lane for this app: it needs a views-engine bridge and android/app/src/matchDevLane (see OnlyTrails)')
+  }
+  const key = androidKey()
   const pid = readPid('android.pid')
-  const keyFile = path.join(work, 'android.key')
-  const runningKey = fs.existsSync(keyFile) ? fs.readFileSync(keyFile, 'utf8') : ''
-  if (pid && alive(pid) && runningKey === b.key) return { ...b, started: false }
-  if (pid && alive(pid)) process.kill(pid)
-  fs.rmSync(path.join(work, 'android.pid'), { force: true })
-  const bin = b.bin ?? path.join(androidDir, 'build/install/match-dev-android/bin/match-dev-android')
-  const child = spawn(bin, ['--dir', work, '--repo', root], {
-    detached: true, stdio: ['ignore', fs.openSync(path.join(work, 'android.log'), 'a'), fs.openSync(path.join(work, 'android.log'), 'a')],
-    env: { ...process.env, JAVA_HOME: java(), JAVA_OPTS: '-Djava.awt.headless=true -Xmx1g' },
+  const ready = path.join(work, 'android.ready')
+  const runningKey = fs.existsSync(ready) ? fs.readFileSync(ready, 'utf8') : ''
+  if (pid && alive(pid) && runningKey === key) return { built: false, started: false, key }
+  if (pid && alive(pid)) try { process.kill(pid) } catch {}
+  for (const f of ['android.pid', 'android.ready']) fs.rmSync(path.join(work, f), { force: true })
+  const t = Date.now()
+  const log = path.join(work, 'android.log')
+  fs.writeFileSync(log, '')
+  const child = spawn(path.join(root, 'android/gradlew'), ['-p', path.join(root, 'android'), ':app:testDebugUnitTest',
+    '-DmatchDevLane=1', '-PmatchDevLane', '-PmatchDevDir=' + work, '-PmatchDevKey=' + key, '-PGOOGLE_MAPS_KEY=', '--console=plain'], {
+    detached: true, stdio: ['ignore', fs.openSync(log, 'a'), fs.openSync(log, 'a')],
+    env: { ...process.env, JAVA_HOME: jdk21() },
   })
   child.unref()
-  fs.writeFileSync(path.join(work, 'android.pid'), String(child.pid))
-  fs.writeFileSync(keyFile, b.key)
-  return { ...b, started: true }
+  // The first start compiles :app's sources and unpacks layoutlib; later ones only what changed.
+  for (;;) {
+    if (fs.existsSync(ready) && fs.readFileSync(ready, 'utf8') === key) return { built: true, started: true, ms: Date.now() - t, key }
+    const out = fs.readFileSync(log, 'utf8')
+    if (/BUILD (FAILED|SUCCESSFUL)/.test(out)) {
+      const errs = out.split('\n').filter((l) => l.startsWith('e: ') || l.includes('What went wrong'))
+      throw new Error('the Android render host did not start:\n' + (errs.length ? errs.join('\n') : out.slice(-4000)))
+    }
+    if (Date.now() - t > 900000) throw new Error('the Android render host took over 15 minutes to start (see .match-dev/android.log)')
+    spawnSync('sleep', ['0.5'])
+  }
 }
 
 // ── Review: what a lane checks before handing a screen back ─────────────

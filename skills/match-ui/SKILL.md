@@ -1,13 +1,13 @@
 ---
 name: match-ui
-description: Write, test and iterate on a Match screen (a Match JSX bundle drawn natively by the iOS UIKit/SwiftUI and Android Compose renderers), check iOS/Android/web parity, and drive real devices with live reload and shake feedback. Use when adding or changing a Match screen, moving a twin iOS/Android feature to Match, previewing a screen on the real renderers, checking parity, or iterating on a phone without rebuilding.
+description: Write, test and iterate on a Match screen (a Match JSX bundle drawn natively by the iOS UIKit engine and the Android views engine), check iOS/Android/web parity, and drive real devices with live reload and shake feedback. Use when adding or changing a Match screen, moving a twin iOS/Android feature to Match, previewing a screen on the real renderers, checking parity, or iterating on a phone without rebuilding.
 ---
 
 # Match screens: write, test, iterate fast
 
 A Match screen is a JSX bundle that turns facts into a screen tree (the wire). Each platform has one generic renderer that draws it:
 - **iOS**: the MatchUIKit engine.
-- **Android**: the Compose `MatchRenderer`.
+- **Android**: the stock views engine (`packages/android/.../match/views`), the counterpart of MatchUIKit.
 - **Web**: `packages/dev/web/renderer.js`, used by the fast loop and Match Canvas.
 
 The app only feeds facts in and performs the commands that come out (share, clipboard, network, OS pickers).
@@ -62,8 +62,8 @@ What each stage does:
   - Edit a screen file in its own style. Running a formatter over a file that never followed it turns a ten-line change into a whole-file diff.
 - **`verify` / `shot`** use resident native hosts, not a simulator:
   - The iOS lane compiles the app's real MatchUIKit engine (`Packages/MatchUIKit`) and its SwiftUI bridge into a hidden Mac Catalyst app. It uses the iPad idiom, avatars draw their initials and slots draw their name.
-  - The Android lane runs the real `MatchRenderer` on Compose Desktop (JVM Skia). System fonts stand in for the app's, so wrap points can differ slightly.
-  - Declarations lifted from app files are listed in `extracted()` in `match-dev.mjs`. If a lane stops compiling after an app refactor, fix that list.
+  - The iOS lane's declarations lifted from app files are listed in `extracted()` in `match-dev.mjs`. If it stops compiling after an app refactor, fix that list.
+  - The Android lane draws the real views engine in layoutlib (Paparazzi) through the app's own bridge: a resident `:app` unit test (`android/app/src/matchDevLane`) built only under `-DmatchDevLane`, on JDK 21 (`brew install openjdk@21`). Its first start compiles `:app`; it reports accidental clipping (`MVClipAudit`).
 - **`review`**: run it only when a screen's rendered output changed. A refactor whose vectors stay byte-identical needs no render; the vectors prove it. Read every sheet and fix what's wrong.
 - **Match Canvas** ([`matchui/MatchCanvas`](https://github.com/matchui/MatchCanvas), sibling checkout):
   - `node src/server.mjs --project <app> --port 4190` shows every screen and case on web, iOS and Android side by side.

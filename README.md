@@ -1,12 +1,12 @@
 # Match
 
-**Match** is a cross-platform declarative UI framework that renders **100% natively** on iOS (SwiftUI) and Android (Jetpack Compose) from a shared, typed, OTA-updatable screen definition.
+**Match** is a cross-platform declarative UI framework that renders **100% natively** on iOS (UIKit) and Android (Views) from a shared, typed, OTA-updatable screen definition.
 
 - **One wire contract (`MatchScreen` v1 JSON):** zero prose, zero hardcoded pixels — semantic nodes, tones, icons, catalog keys, and rounded `Num` tuples.
 - **Declarative JSX + Loom hooks (`@matchui/jsx`):** author screens in TypeScript/JSX (`useState`, `useMemo`, `useRef`, closure `onTap`, typed catalog keys, typed config decoders) and compile to ~20–40 KB ES2019 bundles.
 - **Zero-fallback OTA delivery (`@matchui/server` + `crates/match-js`):** apps ship compiled-in bundles for instant offline cold start and refresh over the air with ETag / SHA-256 verification and runtime fault quarantine. iOS executes bundles in built-in JavaScriptCore; Android embeds QuickJS-ng via `crates/match-js`.
 - **Compile-time schema codegen (`@matchui/codegen`):** generates exhaustive Swift and Kotlin types from your app's `match-ui-schema.json`.
-- **Fast dev loop (`@matchui/dev`):** calibrated headless web renderer + live studio + native SwiftUI/Compose screenshot & parity diffing without rebuilding full apps.
+- **Fast dev loop (`@matchui/dev`):** calibrated headless web renderer + live studio + native iOS/Android screenshot & parity diffing without rebuilding full apps.
 - **Match Lab ([`matchui/MatchLab`](https://github.com/matchui/MatchLab)):** standalone iPad visual studio & AI design agent for authoring and inspecting Match screens on device.
 
 ## Monorepo Layout
