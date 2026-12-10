@@ -360,18 +360,25 @@ open class MVRowContent(host: MVNodeView) : MVContent(host) {
 fun showButtonMenu(anchor: View, items: List<match.MatchButton>, ctx: MVContext) {
     val popup = android.widget.PopupMenu(anchor.context, anchor)
     val size = MV.dp(24f).toInt()
+    // The popup is drawn by the system in its own theme, not on the screen's surface: an untoned icon
+    // takes the popup's text colour, not the screen's ink (light ink on a dark sheet).
+    val a = anchor.context.obtainStyledAttributes(intArrayOf(android.R.attr.textColorPrimary))
+    val menuInk = a.getColor(0, Color.BLACK)
+    a.recycle()
     items.forEachIndexed { i, item ->
-        val tone = MV.tone(ctx.theme, item.tone)
+        val on = !(item.off ?: false)
+        val tone = MV.tone(ctx.theme, item.tone)?.takeIf { on }
         val label = item.label?.renderedString ?: ""
         val title: CharSequence = if (tone == null) label else android.text.SpannableString(label).also {
             it.setSpan(android.text.style.ForegroundColorSpan(tone), 0, label.length, 0)
         }
         val mi = popup.menu.add(0, i, i, title)
-        mi.isEnabled = !(item.off ?: false)
+        mi.isEnabled = on
         item.icon?.let { ctx.theme.icon(it) }?.let { path ->
             mi.icon = android.graphics.drawable.ShapeDrawable(android.graphics.drawable.shapes.PathShape(path, 24f, 24f)).apply {
                 intrinsicWidth = size; intrinsicHeight = size
-                paint.color = tone ?: MV.tone(ctx.theme, "ink") ?: Color.BLACK
+                paint.color = tone ?: menuInk
+                if (!on) alpha = 97 // the system's disabled 0.38
             }
         }
     }
@@ -1103,7 +1110,8 @@ class MVIconContent(host: MVNodeView) : MVContent(host) {
         val name = i.icon ?: i.sfSymbol ?: "question"
         val p = ctx.theme.icon(name)
         path.reset()
-        if (p != null) path.addPath(p)
+        // addPath keeps the outline but not the fill rule: an icon's cut-outs need it.
+        if (p != null) { path.addPath(p); path.fillType = p.fillType }
         val side = MV.dp((i.size ?: 18).toFloat())
         size = side to side
         view.tint = MV.color(ctx.theme, i.color) ?: MV.tone(ctx.theme, node.tone) ?: Color.BLACK

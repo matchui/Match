@@ -1389,9 +1389,13 @@ function renderIntrinsic(
         if (props.surface) base.sf = props.surface;
         return base;
       }
+      // On a solid fill the words and icon take the fill's own ink (`on:<tone>`), not the tone itself:
+      // green on green would leave an empty capsule.
+      const ink = props.surface === 'solid' ? { color: 'on:' + (props.tone ?? '') } : props.tone ? { tone: props.tone } : {};
       const c: MatchNodeWire[] = [];
-      if (props.icon) c.push({ t: 'image', i: props.icon, sz: 11, ...(props.tone ? { tone: props.tone } : {}) });
-      c.push(renderTextProp(props.label, 'badge')!);
+      if (props.icon) c.push({ t: 'image', i: props.icon, sz: 11, ...ink });
+      const label = renderTextProp(props.label, 'badge')!;
+      c.push(props.surface === 'solid' ? { ...label, color: 'on:' + (props.tone ?? '') } : label);
       return {
         ...base,
         t: 'row',

@@ -695,11 +695,13 @@ export function renderMatchScreen(
   const isAndroid = platform === 'android'
   const ctx = { ...fmt, onTap: onTap || (() => {}), measures, platform, slotMode }
 
+  // `on:<tone>`: the ink on a solid fill of that tone (a solid badge's words), white on the web.
+  const cssColor = (c) => (c.startsWith('on:') ? 'var(--m-on-fill, #fff)' : c)
   const styleTextEl = (e, t, fallbackTone) => {
     addTone(e, t.tone || fallbackTone, !!(t.tone || fallbackTone))
     // Native text never takes a parent's tone: a badge without its own is green.
     if (t.s === 'badge' && !(t.tone || fallbackTone)) e.style.setProperty('--m-tone', 'initial')
-    if (t.color) e.style.color = t.color
+    if (t.color) e.style.color = cssColor(t.color)
     if (t.sz) e.style.fontSize = t.sz + 'px'
     if (t.wt && WEIGHT_MAP[t.wt]) e.style.fontWeight = String(WEIGHT_MAP[t.wt])
     if (t.mono) e.style.fontVariantNumeric = 'tabular-nums'
@@ -1230,7 +1232,7 @@ export function renderMatchScreen(
           return av
         }
         const ic = createIcon(n.i || 'info', { rot: n.rot, tone: n.tone, size: n.sz ?? 18, weight: n.wt || 'semibold' })
-        if (n.color) ic.style.color = n.color
+        if (n.color) ic.style.color = cssColor(n.color)
         if (n.a) { ic.style.cursor = 'pointer'; ic.onclick = () => ctx.onTap(n.a, n.x || '') }
         return ic
       }

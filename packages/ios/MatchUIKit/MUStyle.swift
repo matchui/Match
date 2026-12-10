@@ -60,6 +60,8 @@ import UIKit
 
     private static func parseColor(_ s: String) -> UIColor? {
         if let t = tone(s) { return t }
+        // `on:<tone>`: the ink on that tone's solid fill (a solid badge's words).
+        if s.hasPrefix("on:") { return (theme.fills[String(s.dropFirst(3))] ?? theme.fills[""])?.ink ?? .white }
         if s == "transparent" || s == "clear" { return .clear }
         if s == "line" { return UIColor.label.withAlphaComponent(0.14) }
         if s.hasPrefix("rgba("), s.hasSuffix(")") {

@@ -89,6 +89,8 @@ object MV {
 
     private fun parseColor(theme: MVTheme, s: String): Int? {
         tone(theme, s)?.let { return it }
+        // `on:<tone>`: the ink on that tone's solid fill (a solid badge's words).
+        if (s.startsWith("on:")) return (theme.fills[s.drop(3)] ?: theme.fills[""])?.second ?: Color.WHITE
         if (s == "transparent" || s == "clear") return Color.TRANSPARENT
         if (s == "line") return Color.argb(36, 128, 128, 128)
         if (s.startsWith("rgba(") && s.endsWith(")")) {

@@ -518,6 +518,8 @@ class MVColumn(val ctx: MVContext, val container: ViewGroup) {
                 next.add(it)
             } else {
                 changed = true
+                // Same key, another kind (a slot replaced by a card at its place): its view goes too.
+                it?.view?.let { v -> container.removeView(v) }
                 next.add(Item(key, n, null, null))
             }
         }
