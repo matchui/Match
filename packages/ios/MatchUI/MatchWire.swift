@@ -44,6 +44,8 @@ public struct MatchText: Codable, Equatable, Hashable, Sendable {
     public let timer: Double?
     public let timerStyle: String?
     public let gradient: String?
+    /// One line that scrolls when it doesn't fit: rests, scrolls to its end, rests, starts again.
+    public let marquee: Bool?
     /// A number the app formats in its own units and locale: `[kind, value, decimals, unit]`.
     public let num: [Double]?
     /// Values for the placeholders of `key`'s template.
@@ -79,6 +81,7 @@ public struct MatchText: Codable, Equatable, Hashable, Sendable {
         timer: Double? = nil,
         timerStyle: String? = nil,
         gradient: String? = nil,
+        marquee: Bool? = nil,
         num: [Double]? = nil,
         args: [MatchTextArg]? = nil,
         fallback: String? = nil
@@ -91,11 +94,12 @@ public struct MatchText: Codable, Equatable, Hashable, Sendable {
         self.strike = strike; self.contentTransition = contentTransition
         self.minScale = minScale; self.selectable = selectable; self.markdown = markdown
         self.timer = timer; self.timerStyle = timerStyle; self.gradient = gradient
+        self.marquee = marquee
         self.num = num; self.args = args; self.fallback = fallback
     }
 
     enum CodingKeys: String, CodingKey {
-        case key = "k", literal = "v", spans, style = "s", tone, color, align, maxLines = "ml", size = "sz", weight = "wt", mono, fontFamily = "ff", italic = "it", tracking = "tk", leading = "ld", casing = "cs", background = "bg", radius = "r", underline = "ul", strike = "st", contentTransition = "ct", minScale = "ms", selectable = "sel", markdown = "md", timer = "tm", timerStyle = "ts", gradient = "gr"
+        case key = "k", literal = "v", spans, style = "s", tone, color, align, maxLines = "ml", size = "sz", weight = "wt", mono, fontFamily = "ff", italic = "it", tracking = "tk", leading = "ld", casing = "cs", background = "bg", radius = "r", underline = "ul", strike = "st", contentTransition = "ct", minScale = "ms", selectable = "sel", markdown = "md", timer = "tm", timerStyle = "ts", gradient = "gr", marquee = "mq"
         case num = "n", args, fallback = "d"
     }
 

@@ -935,7 +935,13 @@ export function renderMatchScreen(
         styleTextEl(e, n, n.tone)
         if (n.align === 'center') { e.style.textAlign = 'center'; e.style.width = '100%' }
         else if (n.align === 'trailing') { e.style.textAlign = 'right'; e.style.width = '100%' }
-        if (n.ml) {
+        if (n.mq) {
+          // A still frame of the scroll: the native lanes animate it, the gallery shows its start.
+          e.style.whiteSpace = 'nowrap'
+          e.style.overflow = 'hidden'
+          e.style.textOverflow = 'clip'
+          e.style.minWidth = '0'
+        } else if (n.ml) {
           e.style.display = '-webkit-box'
           e.style.webkitLineClamp = String(n.ml)
           e.style.webkitBoxOrient = 'vertical'

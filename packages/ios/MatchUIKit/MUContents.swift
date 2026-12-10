@@ -464,6 +464,10 @@ final class MUTextContent: MUContent {
     private var fill = false
     private var alignX: CGFloat = 0
     private var configured = false
+    /// One line that scrolls when it doesn't fit (`mq`): the label rides in a clipping view.
+    private var marquee = false
+    private var clip: UIView?
+    private var marqueeOver: CGFloat = 0
 
     override init(host: MUNodeView) {
         super.init(host: host)
@@ -480,8 +484,10 @@ final class MUTextContent: MUContent {
         let changed = configured && s != string
         string = s
         font = f
-        lines = t.maxLines ?? 0
+        marquee = t.marquee == true
+        lines = marquee ? 1 : (t.maxLines ?? 0)
         fill = t.align != nil
+        setMarqueeHost(marquee)
         alignX = t.align == "center" ? 0.5 : (t.align == "trailing" ? 1 : 0)
         if changed && t.contentTransition == "num" && label.window != nil {
             let tr = CATransition()
@@ -529,7 +535,63 @@ final class MUTextContent: MUContent {
     }
 
     override func layout(_ rect: CGRect, inner: CGRect) {
-        label.frame = CGRect(x: MU.px(rect.minX), y: MU.px(rect.minY), width: rect.width, height: rect.height)
+        let frame = CGRect(x: MU.px(rect.minX), y: MU.px(rect.minY), width: rect.width, height: rect.height)
+        guard let clip else {
+            label.frame = frame
+            return
+        }
+        clip.frame = frame
+        let ideal = MU.textSize(string, font: font, width: nil, lines: 1).width
+        let over = UIAccessibility.isReduceMotionEnabled ? 0 : ceil(ideal - frame.width)
+        label.frame = CGRect(x: 0, y: 0, width: over > 1 ? ceil(ideal) : frame.width, height: frame.height)
+        runMarquee(over: over > 1 ? over : 0)
+    }
+
+    private func setMarqueeHost(_ on: Bool) {
+        if on, clip == nil {
+            let c = UIView()
+            c.clipsToBounds = true
+            c.isUserInteractionEnabled = false
+            c.backgroundColor = .clear
+            label.removeFromSuperview()
+            c.addSubview(label)
+            host.addSubview(c)
+            clip = c
+        } else if !on, let c = clip {
+            label.layer.removeAnimation(forKey: "mu.marquee")
+            label.removeFromSuperview()
+            c.removeFromSuperview()
+            host.addSubview(label)
+            clip = nil
+            marqueeOver = 0
+            label.lineBreakMode = .byTruncatingTail
+        }
+    }
+
+    /// Rests at the start, scrolls the hidden part into view at a reading pace, rests at
+    /// the end, then starts over. Text that fits stays still and truncates as usual.
+    private func runMarquee(over: CGFloat) {
+        let key = "mu.marquee"
+        guard over > 0 else {
+            label.layer.removeAnimation(forKey: key)
+            label.lineBreakMode = .byTruncatingTail
+            marqueeOver = 0
+            return
+        }
+        label.lineBreakMode = .byClipping
+        if over == marqueeOver, label.layer.animation(forKey: key) != nil { return }
+        marqueeOver = over
+        let rest: CFTimeInterval = 2, endRest: CFTimeInterval = 1.5
+        let scroll = CFTimeInterval(over / 30)
+        let total = rest + scroll + endRest
+        let a = CAKeyframeAnimation(keyPath: "transform.translation.x")
+        a.values = [0, 0, -over, -over]
+        a.keyTimes = [0, NSNumber(value: rest / total), NSNumber(value: (rest + scroll) / total), 1]
+        a.timingFunctions = [CAMediaTimingFunction(name: .linear), CAMediaTimingFunction(name: .easeInEaseOut), CAMediaTimingFunction(name: .linear)]
+        a.duration = total
+        a.repeatCount = .infinity
+        a.isRemovedOnCompletion = false
+        label.layer.add(a, forKey: key)
     }
 }
 

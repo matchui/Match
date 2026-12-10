@@ -849,6 +849,11 @@ function applyTextWireProps(out: MatchNodeWire, props: Record<string, any>, span
   if (props.tracking !== undefined) out.tk = props.tracking;
   if (!span && props.leading !== undefined) out.ld = props.leading;
   if (props.casing) out.cs = props.casing === 'uppercase' ? 'upper' : props.casing === 'lowercase' ? 'lower' : props.casing;
+  // One line, scrolled by the renderer when it doesn't fit; a renderer without it truncates.
+  if (!span && props.marquee) {
+    out.mq = true;
+    out.ml = 1;
+  }
   if (span) {
     if (props.bg) out.bg = props.bg;
     if (props.radius !== undefined) out.r = props.radius;

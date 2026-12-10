@@ -201,6 +201,8 @@ export interface MatchTextWire extends MatchNodeWire {
   ul?: boolean;
   st?: boolean;
   ms?: number;
+  /** One line that scrolls when it doesn't fit. */
+  mq?: boolean;
   sel?: boolean;
   md?: boolean;
   tm?: number;

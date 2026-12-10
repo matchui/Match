@@ -486,7 +486,7 @@ private enum MatchJSCDecoder {
         var casing: String?; var background: String?; var radius: Double?
         var underline: Bool?; var strike: Bool?; var contentTransition: String?
         var minScale: Double?; var selectable: Bool?; var markdown: Bool?
-        var timer: Double?; var timerStyle: String?; var gradient: String?
+        var timer: Double?; var timerStyle: String?; var gradient: String?; var marquee: Bool?
 
         for i in 0..<count {
             let keyRef = JSPropertyNameArrayGetNameAtIndex(names, i)!
@@ -518,6 +518,7 @@ private enum MatchJSCDecoder {
             case k("tm"): timer = jsDouble(ctx, pv)
             case k("ts"): timerStyle = jsString(ctx, pv)
             case k("gr"): gradient = jsString(ctx, pv)
+            case k("mq"): marquee = jsBool(ctx, pv)
             case k("spans"):
                 if JSValueIsArray(ctx, pv), let arr = JSValueToObject(ctx, pv, nil) {
                     let n = arrayLength(ctx, arr)
@@ -538,7 +539,7 @@ private enum MatchJSCDecoder {
             casing: casing, background: background, radius: radius, underline: underline,
             strike: strike, contentTransition: contentTransition,
             minScale: minScale, selectable: selectable, markdown: markdown,
-            timer: timer, timerStyle: timerStyle, gradient: gradient
+            timer: timer, timerStyle: timerStyle, gradient: gradient, marquee: marquee
         )
     }
 
@@ -1099,7 +1100,7 @@ private enum MatchJSCDecoder {
         var fontFamily: String?; var italic: Bool?; var tracking: Double?; var leading: Double?
         var casing: String?; var underline: Bool?; var strikeOrSticky: Bool?; var contentTransition: String?
         var minScale: Double?; var selectable: Bool?; var markdown: Bool?
-        var timer: Double?; var timerStyle: String?; var gradient: String?
+        var timer: Double?; var timerStyle: String?; var gradient: String?; var marquee: Bool?
         // button / input / toggle / image / list / chart / slot
         var label: MatchText?; var icon: String?; var trailingIcon: String?
         var lit: Bool?; var busy: Bool?; var compact: Bool?; var href: String?
@@ -1238,6 +1239,7 @@ private enum MatchJSCDecoder {
             case k("tm"): timer = jsDouble(ctx, pv)
             case k("ts"): timerStyle = jsString(ctx, pv)
             case k("gr"): gradient = jsString(ctx, pv)
+            case k("mq"): marquee = jsBool(ctx, pv)
             case k("ac"): autoCorrect = jsBool(ctx, pv)
             case k("cap"): autoCap = jsString(ctx, pv)
             case k("kd"): keyboardDone = jsBool(ctx, pv)
@@ -1347,7 +1349,7 @@ private enum MatchJSCDecoder {
                 casing: casing, background: bg, radius: radius, underline: underline,
                 strike: strikeOrSticky, contentTransition: contentTransition,
                 minScale: minScale, selectable: selectable, markdown: markdown,
-                timer: timer, timerStyle: timerStyle, gradient: gradient
+                timer: timer, timerStyle: timerStyle, gradient: gradient, marquee: marquee
             ))
         case "stack":
             kind = .stack(MatchStack(

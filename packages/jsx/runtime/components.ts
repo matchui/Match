@@ -529,6 +529,8 @@ export const Text = 'text' as unknown as <K extends Key>(props: VisualProps & Ty
   mono?: boolean;
   numericTransition?: boolean;
   minScale?: number;
+  /** One line; when it doesn't fit it rests, scrolls to its end, rests, and starts again. */
+  marquee?: boolean;
   selectable?: boolean;
   markdown?: boolean;
   timer?: number;
