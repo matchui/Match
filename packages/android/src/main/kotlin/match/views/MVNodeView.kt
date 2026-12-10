@@ -442,6 +442,7 @@ class MVNodeView(context: Context, var node: MatchNode, var env: MVEnv, val ctx:
     // The engine measures with its own cache, so View.measure never runs inside the tree and never
     // turns a layout request into "layout required": a node updated in place at the same frame (a
     // fill-width count) would keep its old text. A requested layout runs whatever the frame.
+    @android.annotation.SuppressLint("WrongCall")
     fun layoutNode(l: Int, t: Int, r: Int, b: Int) {
         val requested = isLayoutRequested
         laidOut = false

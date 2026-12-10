@@ -138,7 +138,10 @@ object MV {
     fun typeface(weight: Int, mono: Boolean): Typeface {
         val key = "$weight|$mono"
         return typefaceCache.getOrPut(key) {
-            if (mono) Typeface.MONOSPACE else Typeface.create(Typeface.DEFAULT, weight, false)
+            if (mono) Typeface.MONOSPACE
+            else if (android.os.Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.DEFAULT, weight, false)
+            // Android 8.x has only regular and bold.
+            else Typeface.create(Typeface.DEFAULT, if (weight >= 600) Typeface.BOLD else Typeface.NORMAL)
         }
     }
 
@@ -186,6 +189,8 @@ object MV {
 
     // A cached layout is shared by every view showing the same text, and a layout draws with the paint it
     // was made with: it gets its own copy, so a view that later restyles its paint can't restyle it.
+    // WrongConstant: Layout.BREAK_STRATEGY_SIMPLE is LineBreaker's value, which needs API 29.
+    @android.annotation.SuppressLint("WrongConstant")
     private fun makeLayout(s: CharSequence, viewPaint: TextPaint, width: Int, lines: Int, alignI: Int = 0): Layout {
         cTextLayouts++
         val paint = TextPaint(viewPaint)
