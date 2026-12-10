@@ -114,6 +114,7 @@ class MVNodeView(context: Context, var node: MatchNode, var env: MVEnv, val ctx:
     private var fillW = false
     private var marginH = 0f; private var marginT = 0f; private var marginB = 0f
     private var radius = 0f
+    private var cornerPath: List<Float>? = null
     private var alignX = 0.5f; private var alignY = 0.5f
     private var offsetX = 0f; private var offsetY = 0f
     var greedyW = false; private set
@@ -216,7 +217,7 @@ class MVNodeView(context: Context, var node: MatchNode, var env: MVEnv, val ctx:
         alignX = d.alignX; alignY = d.alignY
         radius = if (surface) MV.dp((n.radius ?: d.radius.toDouble()).toFloat()) else 0f
 
-        // fill/border, one reusable GradientDrawable (TODO(port): glass effect, backdrops, shadows, dashed)
+        // fill/border, one reusable GradientDrawable (TODO(port): glass effect, backdrops)
         if (surface) {
             val sf = d.surface ?: n.surface
             val bgc = d.bg ?: n.bg
@@ -245,7 +246,10 @@ class MVNodeView(context: Context, var node: MatchNode, var env: MVEnv, val ctx:
             if (n.border != null && n.border != "none") stroke = MV.color(ctx.theme, n.border)
             else if (d.outline != null) stroke = d.outline
             else if ((kind == MVKind.VStack || kind == MVKind.ZStack) && n.border != "none") stroke = ctx.theme.surfaceBorders[sf ?: ""]
-            if (fill != null || stroke != null || radius > 0 || gradient != null) {
+            // Uneven corners (topLeading, topTrailing, bottomTrailing, bottomLeading), in dp.
+            val rc = n.radiusCorners?.takeIf { it.size == 4 }?.map { MV.dp(it.toFloat()) }
+            cornerPath = rc
+            if (fill != null || stroke != null || radius > 0 || gradient != null || rc != null) {
                 val g = gradient
                 if (g != null) {
                     bg.colors = g.colors
@@ -255,15 +259,22 @@ class MVNodeView(context: Context, var node: MatchNode, var env: MVEnv, val ctx:
                         else -> GradientDrawable.Orientation.TL_BR
                     }
                 } else bg.setColor(fill ?: android.graphics.Color.TRANSPARENT)
-                bg.cornerRadius = if (radius >= 999) 10000f else radius
-                if (stroke != null) bg.setStroke(max(1, MV.dp(1f).toInt()), stroke)
+                if (rc != null) {
+                    val rtl = layoutDirection == View.LAYOUT_DIRECTION_RTL
+                    val (tl, tr, br, bl) = if (rtl) listOf(rc[1], rc[0], rc[3], rc[2]) else rc
+                    bg.cornerRadii = floatArrayOf(tl, tl, tr, tr, br, br, bl, bl)
+                } else bg.cornerRadius = if (radius >= 999) 10000f else radius
+                val sw = max(1, MV.dp((n.borderWidth ?: 1.0).toFloat()).toInt())
+                if (stroke == null) bg.setStroke(0, android.graphics.Color.TRANSPARENT)
+                else if (n.dashed == true) bg.setStroke(sw, stroke, MV.dp(5f), MV.dp(4f)) // iOS's [5, 4] dash
+                else bg.setStroke(sw, stroke)
                 background = bg
                 bgUsed = true
                 // Compose's MatchStack rule: a stack with corners, a fill or a border clips its
                 // children (a photo bleeding to the card edge); a plain stack doesn't, so a
                 // child's shadow or an offset badge stays whole.
                 val stackClip = (kind == MVKind.VStack || kind == MVKind.ZStack) &&
-                    ((n.radius ?: 0.0) != 0.0 || n.bg != null || n.surface != null || stroke != null)
+                    ((n.radius ?: 0.0) != 0.0 || rc != null || n.bg != null || n.surface != null || stroke != null)
                 clips = d.clip || n.clip == true || stackClip
             } else {
                 clips = d.clip || n.clip == true
@@ -279,7 +290,17 @@ class MVNodeView(context: Context, var node: MatchNode, var env: MVEnv, val ctx:
         // One shared outline provider for clipping and shadows, keyed on the node's radius.
         outlineProvider = object : android.view.ViewOutlineProvider() {
             override fun getOutline(view: View, outline: android.graphics.Outline) {
-                if (radius > 0) outline.setRoundRect(0, 0, view.width, view.height, if (radius >= 999) view.height / 2f else radius)
+                val rc = cornerPath
+                if (rc != null) {
+                    // A path outline clips only from API 33; earlier the node keeps its square outline.
+                    if (android.os.Build.VERSION.SDK_INT >= 33) {
+                        val rtl = view.layoutDirection == View.LAYOUT_DIRECTION_RTL
+                        val (tl, tr, br, bl) = if (rtl) listOf(rc[1], rc[0], rc[3], rc[2]) else rc
+                        outline.setPath(android.graphics.Path().apply {
+                            addRoundRect(0f, 0f, view.width.toFloat(), view.height.toFloat(), floatArrayOf(tl, tl, tr, tr, br, br, bl, bl), android.graphics.Path.Direction.CW)
+                        })
+                    } else outline.setRect(0, 0, view.width, view.height)
+                } else if (radius > 0) outline.setRoundRect(0, 0, view.width, view.height, if (radius >= 999) view.height / 2f else radius)
                 else outline.setRect(0, 0, view.width, view.height)
             }
         }
