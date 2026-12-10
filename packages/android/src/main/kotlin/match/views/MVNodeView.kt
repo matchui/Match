@@ -516,6 +516,9 @@ class MVColumn(val ctx: MVContext, val container: ViewGroup) {
     private class Item(var key: String, var node: MatchNode, var view: MVNodeView?, var height: Float?)
     var spacing = MV.dp(14f)
     var alignX = 0f
+    /** Where the column starts in its container (the container's padding), px. */
+    var originX = 0f
+    var originY = 0f
     private val items = ArrayList<Item>()
     var dirty = true; private set
     private var env = MVEnv()
@@ -572,7 +575,7 @@ class MVColumn(val ctx: MVContext, val container: ViewGroup) {
         for (i in items.indices) {
             val v = materialize(i)
             val s = v.measureNode(MVProposal(width, null))
-            v.place((width - s.first) * alignX, y, s.first, s.second)
+            v.place(originX + (width - s.first) * alignX, originY + y, s.first, s.second)
             items[i].height = s.second
             y += s.second + spacing
         }

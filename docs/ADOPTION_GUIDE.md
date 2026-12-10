@@ -59,6 +59,8 @@ TabView {
 
 ## 4. Native extensions on iOS: write them in UIKit
 
+On Android, `MVAppHost` (`packages/android/.../match/views/MVAppHost.kt`) is the app frame with the app's own routes: one back stack per tab, the app's tab bar, and pages that are either a Match screen fed by an `MVPageSource` (the app's core and facts; title bar, pinned head and foot, sheet and dialog drawn by the views engine) or any native view.
+
 Match has two iOS hosts. `MatchUIKit` (`packages/ios/MatchUIKit`, entry `MUAppHostController`) renders everything with UIKit and links no SwiftUI. `MatchUI` (`MatchAppHost`) is the older SwiftUI host and stays until every app has moved.
 
 ### Before writing native code: the order to try things

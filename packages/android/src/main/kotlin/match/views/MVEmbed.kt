@@ -169,6 +169,14 @@ class MVFragmentView(context: Context, val theme: MVTheme = MVTheme.standard) : 
     }
 
     private var laidW = -1
+
+    override fun setPadding(left: Int, top: Int, right: Int, bottom: Int) {
+        if (left == paddingLeft && top == paddingTop && right == paddingRight && bottom == paddingBottom) return
+        super.setPadding(left, top, right, bottom)
+        laidW = -1
+        @Suppress("SENSELESS_COMPARISON") // the View constructor may set padding before column exists
+        if (column != null) column.markDirty()
+    }
     private var laidH = -1
 
     private fun dirtyLayout() {
@@ -222,7 +230,8 @@ class MVFragmentView(context: Context, val theme: MVTheme = MVTheme.standard) : 
         val w = MeasureSpec.getSize(widthMeasureSpec)
         if (w != laidW || column.dirty) {
             laidW = w
-            laidH = column.measureHeight(w.toFloat()).toInt()
+            // An empty fragment takes no room, padding or not.
+            laidH = if (column.isEmpty) 0 else column.measureHeight((w - paddingLeft - paddingRight).toFloat()).toInt() + paddingTop + paddingBottom
         }
         val hMode = MeasureSpec.getMode(heightMeasureSpec)
         val h = when (hMode) {
@@ -234,8 +243,9 @@ class MVFragmentView(context: Context, val theme: MVTheme = MVTheme.standard) : 
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-        val w = r - l
+        val w = r - l - paddingLeft - paddingRight
         if (w <= 0) return
+        column.originX = paddingLeft.toFloat(); column.originY = paddingTop.toFloat()
         column.layout(w.toFloat())
     }
 }

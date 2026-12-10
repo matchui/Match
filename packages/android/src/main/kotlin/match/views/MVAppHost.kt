@@ -1,0 +1,387 @@
+package match.views
+
+import android.app.AlertDialog
+import android.app.Dialog
+import android.content.Context
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ScrollView
+import match.MatchButton
+import match.MatchNode
+import match.MatchNodeKind
+import match.MatchRow
+import match.MatchScreen
+import match.MatchSheet
+import match.MatchSlot
+import match.MatchText
+
+// The app host for Android, the counterpart of MUAppHost on iOS with the app's own routes: a tab bar,
+// one back stack per tab, and pages. A Match page draws a screen its source keeps current (the app's
+// own core and facts) with no Compose in between: title bar, pinned head and foot, a scrolling or fitted
+// body, the screen's sheet and dialog. A native page is any view (a map, a camera), drawn as is.
+
+/** A Match page's screen: the app's core for that route. [start] pushes every new screen through `show`. */
+interface MVPageSource {
+    fun start(show: (MatchScreen) -> Unit)
+    fun tap(action: String, arg: String)
+    fun stop() {}
+    /** The app's view for a slot; `old` is the one it gave last time, to reuse. */
+    fun slot(s: MatchSlot, old: View?): View? = null
+}
+
+/** One entry of a back stack. */
+interface MVHostPage {
+    val view: View
+    /** Space the page keeps clear (px): the status bar above; the navigation bar, keyboard and tab bar below. */
+    fun setInsets(top: Int, bottom: Int) {}
+    fun shown() {}
+    fun hidden() {}
+    fun destroyed() {}
+    /** The system back, before the host pops this page: true when the page used it. */
+    fun back(): Boolean = false
+}
+
+/** A native page: the app's view, given the insets as padding. */
+class MVNativePage(override val view: View, private val padsInsets: Boolean = false) : MVHostPage {
+    override fun setInsets(top: Int, bottom: Int) { if (padsInsets) view.setPadding(view.paddingLeft, top, view.paddingRight, bottom) }
+}
+
+/** A Match page: [MVPage] fed by a [MVPageSource], started while it is in a back stack. */
+class MVMatchPage(context: Context, theme: MVTheme, private val source: MVPageSource, onPop: () -> Unit) : MVHostPage {
+    private val page = MVPage(context, theme)
+    override val view: View get() = page
+    private var started = false
+
+    init {
+        page.onTap = { a, x -> source.tap(a, x) }
+        page.slot = { s, old -> source.slot(s, old) }
+        page.onBackWithoutAction = onPop
+    }
+
+    override fun setInsets(top: Int, bottom: Int) = page.setInsets(top, bottom)
+    override fun shown() { if (!started) { started = true; source.start { page.set(it) } } }
+    override fun destroyed() { page.dismissPresented(); if (started) source.stop() }
+    override fun back(): Boolean {
+        val s = page.screen ?: return false
+        s.sheet?.let { if (it.dismissDisabled != true) source.tap(it.dismiss, ""); return true }
+        s.backAction?.let { source.tap(it, ""); return true }
+        return false
+    }
+    var canPop: Boolean
+        get() = page.canPop
+        set(v) { page.canPop = v }
+}
+
+/** One page of a Match screen: title bar, pinned head, a scrolling (or fitted) body, a pinned foot. */
+class MVPage(context: Context, val theme: MVTheme) : ViewGroup(context) {
+    var onTap: (String, String) -> Unit = { _, _ -> }
+        set(v) { field = v; all.forEach { it.onTap = v } }
+    var slot: (MatchSlot, View?) -> View? = { _, _ -> null }
+        set(v) { field = v; all.forEach { it.slot = v } }
+    /** A page pushed by the host shows a back arrow even when its screen has no `onBack`; it calls this. */
+    var onBackWithoutAction: () -> Unit = {}
+    var canPop = false
+        set(v) { if (field != v) { field = v; screen?.let { applyBar(it) } } }
+    var screen: MatchScreen? = null; private set
+
+    private val backdrop = View(context)
+    private val scroll = ScrollView(context).apply { isVerticalScrollBarEnabled = false; clipToPadding = false; overScrollMode = OVER_SCROLL_IF_CONTENT_SCROLLS }
+    private val body = MVFragmentView(context, theme)
+    private val fit = MVFragmentView(context, theme)
+    private val head = MVFragmentView(context, theme).apply { spacing = 10f }
+    private val foot = MVFragmentView(context, theme).apply { spacing = 8f }
+    private val bar = MVFragmentView(context, theme)
+    private val all = listOf(body, fit, head, foot, bar)
+    private var insetTop = 0
+    private var insetBottom = 0
+    private var mode = "scroll"
+    private var scrollBucket = -1
+    private val presented = MVPresented(context)
+
+    init {
+        addView(backdrop)
+        scroll.addView(body, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        addView(scroll); addView(fit); addView(head); addView(foot); addView(bar)
+        backdrop.background = ColorDrawable(MV.tone(theme, "background") ?: theme.surfaces["page"] ?: 0)
+        scroll.setOnScrollChangeListener { _, _, y, _, _ ->
+            val s = screen ?: return@setOnScrollChangeListener
+            val action = s.scrollYAction ?: return@setOnScrollChangeListener
+            val step = (s.scrollStep ?: 16.0).coerceAtLeast(1.0)
+            val bucket = (y / MV.density / step).toInt()
+            if (bucket != scrollBucket) { scrollBucket = bucket; onTap(action, (bucket * step).toString()) }
+        }
+    }
+
+    fun setInsets(top: Int, bottom: Int) {
+        if (top == insetTop && bottom == insetBottom) return
+        insetTop = top; insetBottom = bottom
+        requestLayout()
+    }
+
+    fun set(s: MatchScreen) {
+        val first = screen == null
+        screen = s
+        mode = if (s.fit == true || s.layout == "fit") "fit" else "scroll"
+        val pad = if (s.bleed == true) 0 else MV.dp(16f).toInt()
+        val content = listOfNotNull(s.lead) + s.peek + s.body
+        val v = s.vecs ?: emptyMap()
+        body.setPadding(pad, MV.dp(8f).toInt(), pad, MV.dp(24f).toInt())
+        fit.setPadding(pad, MV.dp(8f).toInt(), pad, 0)
+        head.setPadding(pad, 0, pad, 0)
+        foot.setPadding(pad, 0, pad, MV.dp(8f).toInt())
+        body.set(if (mode == "scroll") content else emptyList(), v, s.anim == true && !first)
+        fit.set(if (mode == "fit") content else emptyList(), v, s.anim == true && !first)
+        head.set(s.head, v); foot.set(s.foot, v)
+        scroll.visibility = if (mode == "scroll") VISIBLE else GONE
+        fit.visibility = if (mode == "fit") VISIBLE else GONE
+        val bg = s.bg?.let { MV.color(theme, it) }
+        if (bg != null) backdrop.background = ColorDrawable(bg)
+        else s.bg?.let { MV.backdrop(theme, it) }?.let { g ->
+            backdrop.background = GradientDrawable(if (g.kind == MVBackdrop.HORIZONTAL) GradientDrawable.Orientation.LEFT_RIGHT else GradientDrawable.Orientation.TOP_BOTTOM, g.colors)
+        }
+        applyBar(s)
+        presented.sync(s, theme, onTap, slot)
+        requestLayout()
+    }
+
+    fun dismissPresented() = presented.dismissAll()
+
+    /** The title bar as Match nodes: back, the title (filling the row), then the toolbar's trailing items. */
+    private fun applyBar(s: MatchScreen) {
+        val nodes = ArrayList<MatchNode>()
+        val backAction = s.backAction ?: if (canPop) BACK else null
+        nodes.addAll(s.toolbar?.lead.orEmpty())
+        if (backAction != null) nodes += MatchNode(
+            MatchNodeKind.Button(MatchButton(action = backAction, icon = "arrow-left", style = "plain", w = 44.0, h = 44.0)),
+            modifiers = match.MatchNodeModifiers(a11yLabel = MatchText(key = "common.back_button").renderedString),
+        )
+        val title = s.title
+        if (title != null) nodes += MatchNode(MatchNodeKind.Text(title.copy(style = title.style ?: "title", maxLines = 2, align = "leading")))
+        nodes.addAll(s.toolbar?.trail.orEmpty())
+        val pad = MV.dp(if (backAction != null) 8f else 16f).toInt()
+        bar.setPadding(pad, MV.dp(4f).toInt(), MV.dp(16f).toInt(), MV.dp(8f).toInt())
+        bar.set(if (nodes.isEmpty()) emptyList() else listOf(MatchNode(MatchNodeKind.Row(MatchRow(gap = 8.0, valign = "center", children = nodes)))))
+        bar.onTap = { a, x -> if (a == BACK) onBackWithoutAction() else onTap(a, x) }
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val w = MeasureSpec.getSize(widthMeasureSpec)
+        val h = MeasureSpec.getSize(heightMeasureSpec)
+        setMeasuredDimension(w, h)
+        val exactW = MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY)
+        val any = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        bar.measure(exactW, any); head.measure(exactW, any); foot.measure(exactW, any)
+        val top = insetTop + bar.measuredHeight + head.measuredHeight
+        val bottom = insetBottom + foot.measuredHeight
+        val bodyH = MeasureSpec.makeMeasureSpec((h - top - bottom).coerceAtLeast(0), MeasureSpec.EXACTLY)
+        scroll.measure(exactW, bodyH)
+        fit.measure(exactW, bodyH)
+        backdrop.measure(exactW, MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY))
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        val w = r - l; val h = b - t
+        backdrop.layout(0, 0, w, h)
+        var y = insetTop
+        bar.layout(0, y, w, y + bar.measuredHeight); y += bar.measuredHeight
+        head.layout(0, y, w, y + head.measuredHeight); y += head.measuredHeight
+        val footTop = h - insetBottom - foot.measuredHeight
+        scroll.layout(0, y, w, footTop)
+        fit.layout(0, y, w, footTop)
+        foot.layout(0, footTop, w, footTop + foot.measuredHeight)
+    }
+
+    private companion object { const val BACK = "\u0000back" }
+}
+
+/** A screen's sheet and dialog as Android presents them: a bottom-sheet window and an alert. */
+class MVPresented(private val context: Context) {
+    private var sheet: Dialog? = null
+    private var sheetId: String? = null
+    private var sheetFrag: MVFragmentView? = null
+    private var alert: AlertDialog? = null
+    private var alertId: String? = null
+
+    fun sync(s: MatchScreen, theme: MVTheme, onTap: (String, String) -> Unit, slot: (MatchSlot, View?) -> View?) {
+        syncSheet(s.sheet, s.vecs ?: emptyMap(), theme, onTap, slot)
+        val d = s.dialog
+        if (d == null) { alertId = null; alert?.let { alert = null; it.setOnDismissListener(null); it.dismiss() }; return }
+        if (d.id == alertId && alert?.isShowing == true) return
+        alert?.let { it.setOnDismissListener(null); it.dismiss() }
+        alertId = d.id
+        var tapped = false
+        fun press(b: MatchButton) { tapped = true; b.tap?.let { onTap(it.action, it.arg) } }
+        val acts = d.actions
+        val builder = AlertDialog.Builder(context).setTitle(d.title.renderedString).setMessage(d.body?.renderedString)
+        acts.lastOrNull()?.let { b -> builder.setPositiveButton(b.label?.renderedString ?: "") { _, _ -> press(b) } }
+        acts.getOrNull(acts.size - 2)?.let { b -> builder.setNegativeButton(b.label?.renderedString ?: "") { _, _ -> press(b) } }
+        acts.getOrNull(acts.size - 3)?.let { b -> builder.setNeutralButton(b.label?.renderedString ?: "") { _, _ -> press(b) } }
+        alert = builder.create().also { a ->
+            a.setOnDismissListener { if (!tapped && alert === a) onTap(d.dismiss, "") }
+            a.show()
+            acts.forEachIndexed { i, b ->
+                val which = when (acts.size - 1 - i) { 0 -> AlertDialog.BUTTON_POSITIVE; 1 -> AlertDialog.BUTTON_NEGATIVE; else -> AlertDialog.BUTTON_NEUTRAL }
+                a.getButton(which)?.let { btn ->
+                    btn.isEnabled = b.off != true
+                    if (b.tone != null) MV.tone(theme, b.tone)?.let { btn.setTextColor(it) }
+                }
+            }
+        }
+    }
+
+    private fun syncSheet(s: MatchSheet?, vecs: Map<String, match.MatchVector>, theme: MVTheme, onTap: (String, String) -> Unit, slot: (MatchSlot, View?) -> View?) {
+        if (s == null) { sheetId = null; sheet?.let { sheet = null; it.setOnDismissListener(null); it.dismiss() }; return }
+        val nodes = listOfNotNull(s.title?.let { MatchNode(MatchNodeKind.Text(it.copy(style = it.style ?: "title"))) }) + s.body + s.foot
+        if (s.id == sheetId && sheet?.isShowing == true) { sheetFrag?.set(nodes, vecs); return }
+        sheet?.let { it.setOnDismissListener(null); it.dismiss() }
+        sheetId = s.id
+        val frag = MVFragmentView(context, theme).apply {
+            spacing = 16f
+            this.onTap = onTap; this.slot = slot
+            val pad = if (s.bleed == true) 0 else MV.dp(18f).toInt()
+            setPadding(pad, pad, pad, pad)
+        }
+        sheetFrag = frag
+        frag.set(nodes, vecs)
+        val scroll = ScrollView(context).apply { isVerticalScrollBarEnabled = false; addView(frag, ViewGroup.LayoutParams(-1, -2)) }
+        val radius = MV.dp((s.cornerRadius ?: 24.0).toFloat())
+        scroll.background = GradientDrawable().apply {
+            setColor(s.bg?.let { MV.color(theme, it) } ?: theme.surfaces["sheet"] ?: theme.surfaces["raised"] ?: android.graphics.Color.WHITE)
+            cornerRadii = if (s.cover == true) null else floatArrayOf(radius, radius, radius, radius, 0f, 0f, 0f, 0f)
+        }
+        scroll.clipToOutline = true
+        val d = Dialog(context, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar)
+        d.setContentView(scroll)
+        d.setCancelable(s.dismissDisabled != true)
+        d.setCanceledOnTouchOutside(s.dismissDisabled != true)
+        d.window?.let { w ->
+            w.setBackgroundDrawable(ColorDrawable(0))
+            w.setGravity(Gravity.BOTTOM)
+            w.setWindowAnimations(android.R.style.Animation_InputMethod)
+            val screenH = context.resources.displayMetrics.heightPixels
+            val frac = s.detents?.maxOfOrNull { detentFraction(it) } ?: 0.92
+            val h = if (s.cover == true) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, h)
+            scroll.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                val max = (screenH * frac).toInt()
+                if (v.height > max) w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, max)
+            }
+        }
+        d.setOnDismissListener { if (sheet === d) { sheet = null; sheetId = null; onTap(s.dismiss, "") } }
+        sheet = d
+        d.show()
+    }
+
+    private fun detentFraction(d: match.MatchSheetDetent): Double = when (d) {
+        is match.MatchSheetDetent.Fraction -> d.v.coerceIn(0.15, 1.0)
+        match.MatchSheetDetent.Medium -> 0.5
+        match.MatchSheetDetent.Large -> 0.92
+    }
+
+    fun dismissAll() {
+        sheet?.let { sheet = null; it.setOnDismissListener(null); it.dismiss() }
+        alert?.let { alert = null; it.setOnDismissListener(null); it.dismiss() }
+        sheetId = null; alertId = null
+    }
+}
+
+/**
+ * The app's frame: one back stack per tab, the app's tab bar over the bottom while a tab's root is on
+ * screen, and the system back (call [back] from the activity's back callback). Pages get the window's
+ * insets, plus the tab bar's height on a root.
+ */
+class MVAppHost(context: Context) : ViewGroup(context) {
+    private val stacks = LinkedHashMap<String, ArrayList<MVHostPage>>()
+    var selected: String = ""; private set
+    /** The app's tab bar; it lays itself out at the bottom and is hidden on pushed pages. */
+    var tabBar: View? = null
+        set(v) { field?.let { removeView(it) }; field = v; v?.let { addView(it) }; requestLayout() }
+    /** Told after every change of what is on screen (tab or stack). */
+    var onChange: () -> Unit = {}
+    private var sysTop = 0
+    private var sysBottom = 0
+
+    init {
+        setOnApplyWindowInsetsListener { _, ins ->
+            @Suppress("DEPRECATION")
+            val top = ins.systemWindowInsetTop
+            @Suppress("DEPRECATION")
+            val bottom = ins.systemWindowInsetBottom
+            if (top != sysTop || bottom != sysBottom) { sysTop = top; sysBottom = bottom; requestLayout() }
+            ins
+        }
+    }
+
+    val top: MVHostPage? get() = stacks[selected]?.lastOrNull()
+    val depth: Int get() = stacks[selected]?.size ?: 0
+
+    /** Adds a tab with its root page; the first tab added is selected. */
+    fun addTab(key: String, root: MVHostPage) {
+        stacks[key] = arrayListOf(root)
+        root.view.visibility = GONE
+        addView(root.view, 0)
+        if (selected.isEmpty()) select(key)
+    }
+
+    fun select(key: String) {
+        if (key == selected || stacks[key] == null) return
+        top?.let { it.view.visibility = GONE; it.hidden() }
+        selected = key
+        top?.let { it.view.visibility = VISIBLE; it.shown() }
+        requestLayout(); onChange()
+    }
+
+    fun push(page: MVHostPage) {
+        val stack = stacks[selected] ?: return
+        val below = stack.last()
+        (page as? MVMatchPage)?.canPop = true
+        stack += page
+        addView(page.view, indexOfChild(tabBar).takeIf { it >= 0 } ?: childCount)
+        page.shown()
+        val dx = width * 0.25f
+        page.view.alpha = 0f; page.view.translationX = dx
+        page.view.animate().alpha(1f).translationX(0f).setDuration(240).withEndAction { below.view.visibility = GONE; below.hidden() }.start()
+        requestLayout(); onChange()
+    }
+
+    /** Pops the top page of the selected tab; false at its root. */
+    fun pop(): Boolean {
+        val stack = stacks[selected] ?: return false
+        if (stack.size <= 1) return false
+        val gone = stack.removeAt(stack.size - 1)
+        val now = stack.last()
+        now.view.visibility = VISIBLE; now.shown()
+        gone.view.animate().alpha(0f).translationX(width * 0.25f).setDuration(220).withEndAction { removeView(gone.view); gone.destroyed() }.start()
+        requestLayout(); onChange()
+        return true
+    }
+
+    fun popToRoot() { while (pop()) Unit }
+
+    /** The system back: the page first, then the stack; false when the host has nothing to go back to. */
+    fun back(): Boolean = top?.back() == true || pop()
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val w = MeasureSpec.getSize(widthMeasureSpec); val h = MeasureSpec.getSize(heightMeasureSpec)
+        setMeasuredDimension(w, h)
+        val bar = tabBar
+        val onRoot = depth <= 1
+        bar?.visibility = if (onRoot) VISIBLE else GONE
+        bar?.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(h, MeasureSpec.AT_MOST))
+        val barH = if (onRoot) bar?.measuredHeight ?: 0 else 0
+        for ((_, stack) in stacks) for ((i, p) in stack.withIndex()) {
+            val root = i == 0
+            p.setInsets(sysTop, if (root) maxOf(sysBottom, barH) else sysBottom)
+            p.view.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY))
+        }
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        val w = r - l; val h = b - t
+        for ((_, stack) in stacks) for (p in stack) p.view.layout(0, 0, w, h)
+        tabBar?.let { if (it.visibility != GONE) it.layout(0, h - it.measuredHeight, w, h) }
+    }
+}
