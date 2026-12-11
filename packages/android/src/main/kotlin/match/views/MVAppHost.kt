@@ -135,7 +135,8 @@ class MVPage(context: Context, val theme: MVTheme) : ViewGroup(context) {
         val pad = if (s.bleed == true) 0 else MV.dp(16f).toInt()
         val content = listOfNotNull(s.lead) + s.peek + s.body
         val v = s.vecs ?: emptyMap()
-        body.setPadding(pad, MV.dp(8f).toInt(), pad, MV.dp(24f).toInt())
+        // A floating bar means full-bleed content under it (a hero map): no top gutter.
+        body.setPadding(pad, if (s.barOver != null) 0 else MV.dp(8f).toInt(), pad, MV.dp(24f).toInt())
         fit.setPadding(pad, MV.dp(8f).toInt(), pad, 0)
         head.setPadding(pad, 0, pad, 0)
         foot.setPadding(pad, 0, pad, MV.dp(8f).toInt())

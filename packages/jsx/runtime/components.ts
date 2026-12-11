@@ -248,7 +248,7 @@ export const Stack = 'stack' as unknown as Primitive<VisualProps & {
   surface?: Surface;
   tone?: Tone;
   bg?: string | string[];
-  radius?: number;
+  radius?: EdgeInsets4;
   w?: number;
   h?: number;
   border?: string;
@@ -298,7 +298,7 @@ export const Row = 'row' as unknown as Primitive<VisualProps & {
   surface?: Surface;
   tone?: Tone;
   bg?: string | string[];
-  radius?: number;
+  radius?: EdgeInsets4;
   border?: string;
   borderWidth?: number;
   w?: number;
@@ -378,7 +378,7 @@ export const Card = 'card' as unknown as Primitive<VisualProps & {
   /** Explicit height in dp/pt. */
   h?: number;
   /** Corner radius in dp/pt (default 16). */
-  radius?: number;
+  radius?: EdgeInsets4;
   /** `"none"` to suppress default border, or `#RRGGBB` / `#RRGGBBAA`. */
   border?: string;
   /** Inner padding in dp/pt (defaults to 14, or 0 when `bleed`). */
@@ -410,7 +410,7 @@ export const Box = 'box' as unknown as Primitive<VisualProps & {
   padX?: number;
   /** Vertical padding in dp/pt; wins over `pad` on that axis. */
   padY?: number;
-  radius?: number;
+  radius?: EdgeInsets4;
   w?: number;
   h?: number;
   border?: string;
@@ -442,7 +442,7 @@ export const Image = 'image' as unknown as Primitive<Omit<VisualProps, 'w'> & {
   w?: number | 'fill';
   h?: number;
   size?: number;
-  radius?: number;
+  radius?: EdgeInsets4;
   rot?: number;
   color?: string;
   colors?: string[];
@@ -507,7 +507,7 @@ export interface TextSpan extends TypeProps {
   fontWeight?: TextWeight;
   mono?: boolean;
   bg?: string;
-  radius?: number;
+  radius?: EdgeInsets4;
   underline?: boolean;
   strike?: boolean;
 }
@@ -615,7 +615,7 @@ export const Button = 'button' as unknown as Primitive<VisualProps & {
   bg?: string | string[];
   color?: string;
   border?: string;
-  radius?: number;
+  radius?: EdgeInsets4;
   w?: number;
   h?: number;
   pad?: number;
@@ -900,7 +900,7 @@ export const Divider = 'divider' as unknown as Primitive<{
 export function GlassCard(props: {
   id?: string;
   tone?: Tone;
-  radius?: number;
+  radius?: EdgeInsets4;
   pad?: number;
   gap?: number;
   w?: number;
@@ -982,7 +982,7 @@ export function AvatarStack(props: {
 /** Inset split metrics container with vertical hairline dividers (Wise-style). */
 export function SplitMetrics(props: {
   id?: string;
-  radius?: number;
+  radius?: EdgeInsets4;
   pad?: number;
   children?: Child;
 }) {
