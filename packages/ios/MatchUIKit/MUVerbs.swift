@@ -109,9 +109,13 @@ public enum MUVerbs {
         answering.insert(verb)
     }
 
+    /// What this engine draws beyond the first wire, sent as `host.ui`: bundles gate newer props on it
+    /// (`canDraw`) and keep an older path for engines that lack them.
+    public static let engineFeatures = ["chart.bands", "chart.scrub", "chart.segments"]
+
     /// The `host` config for a screen showing `subject`.
     public static func hostConfigJSON(subject: MUSubject?) -> String {
-        var d: [String: Any] = ["v": version, "caps": handlers.keys.sorted()]
+        var d: [String: Any] = ["v": version, "caps": handlers.keys.sorted(), "ui": engineFeatures]
         if let subject { d["subject"] = subject.wire }
         guard let data = try? JSONSerialization.data(withJSONObject: d, options: [.sortedKeys]),
               let s = String(data: data, encoding: .utf8) else { return "null" }

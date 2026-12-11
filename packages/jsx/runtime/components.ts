@@ -15,6 +15,9 @@ import type {
   ButtonStyle,
   ChartKind,
   ChartSeriesSpec,
+  ChartSegment,
+  ChartBand,
+  ChartScrub,
   ChoiceItemSpec,
   EdgeInsets4,
   ImageFit,
@@ -479,6 +482,14 @@ export const Chart = 'chart' as unknown as Primitive<VisualProps & {
   axis?: 'none';
   area?: boolean;
   onSelect?: (index: number) => void;
+  /** Stretches of a single line in their own colour (gate on `canDraw('chart.segments')`). */
+  segments?: ChartSegment[];
+  /** Horizontal bands behind a single line (gate on `canDraw('chart.bands')`). */
+  bands?: ChartBand[];
+  /** Scrubbing with a callout per point (gate on `canDraw('chart.scrub')`). */
+  scrub?: ChartScrub;
+  /** The scrubbed point's index as it changes; -1 when the finger lifts. Turns the scrub on. */
+  onScrub?: (index: number) => void;
   children?: Child;
 }>;
 

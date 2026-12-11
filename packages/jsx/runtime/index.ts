@@ -651,6 +651,12 @@ export function canHost(verb: string): boolean {
   return requireCtx('canHost').host.caps.indexOf(verb) >= 0;
 }
 
+/** Whether this app's engine draws a newer wire feature (`chart.segments`, `chart.bands`,
+ *  `chart.scrub`). Gate the props on it and keep the older drawing for engines without it. */
+export function canDraw(feature: string): boolean {
+  return requireCtx('canDraw').host.ui.indexOf(feature) >= 0;
+}
+
 /** Asks the app to perform an app-wide verb. A verb's name always has a dot; the host performs it
  *  for any screen (no per-screen native code), with the screen's subject when no id is given. */
 export function hostCall(verb: string, params?: Record<string, string | number | boolean | undefined>): void {
@@ -665,10 +671,11 @@ function parseHostInfo(json: string): MatchHostInfo | null {
   } catch {
     return null;
   }
-  if (raw === null) return { v: 0, caps: [], subject: null };
+  if (raw === null) return { v: 0, caps: [], ui: [], subject: null };
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
   const caps = Array.isArray(r.caps) ? r.caps.filter((c): c is string => typeof c === 'string') : [];
+  const ui = Array.isArray(r.ui) ? r.ui.filter((c): c is string => typeof c === 'string') : [];
   let subject: MatchSubject | null = null;
   const s = r.subject;
   if (s && typeof s === 'object' && !Array.isArray(s)) {
@@ -680,7 +687,7 @@ function parseHostInfo(json: string): MatchHostInfo | null {
     }
     if (fields.kind && fields.id) subject = fields as MatchSubject;
   }
-  return { v: typeof r.v === 'number' ? r.v : 0, caps, subject };
+  return { v: typeof r.v === 'number' ? r.v : 0, caps, ui, subject };
 }
 
 // --- Tree Rendering ----------------------------------------------------------
@@ -1847,6 +1854,24 @@ function renderIntrinsic(
       if (props.onSelect) {
         base.sa = registerTap(ctx, (arg) => props.onSelect(Number(arg)), undefined, base.id ? `${base.id}:sel` : undefined);
       }
+      // Engines without these features skip the keys and draw the plain line.
+      if (Array.isArray(props.segments) && props.segments.length) {
+        base.seg = props.segments.map((s: { from: number; to: number; color: string; dash?: boolean }) =>
+          s.dash ? { f: s.from, t: s.to, c: s.color, d: true } : { f: s.from, t: s.to, c: s.color },
+        );
+      }
+      if (Array.isArray(props.bands) && props.bands.length) {
+        base.bnd = props.bands.map((b: { from: number; to: number; color?: string; label?: string }) => {
+          const o: Record<string, unknown> = { f: b.from, t: b.to };
+          if (b.color) o.c = b.color;
+          if (b.label) o.l = b.label;
+          return o;
+        });
+      }
+      if (props.scrub && Array.isArray(props.scrub.labels) && props.scrub.labels.length) base.scl = props.scrub.labels;
+      if (props.onScrub) {
+        base.ska = registerTap(ctx, (arg) => props.onScrub(Number(arg)), undefined, base.id ? `${base.id}:scrub` : undefined);
+      }
       if (props.children !== undefined) {
         const c: MatchNodeWire[] = [];
         flattenChildren(props.children, ctx, c);
@@ -2082,7 +2107,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
           locale: 'en',
           rtl: false,
         },
-        host: { v: 0, caps: [], subject: null },
+        host: { v: 0, caps: [], ui: [], subject: null },
         pendingRequests: new Map(),
         nextReqId: 0,
       };

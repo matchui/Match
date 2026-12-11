@@ -104,10 +104,15 @@ object MatchVerbs {
     /** The verbs this app performs: what bundles see as `caps`, so the list is always the truth. */
     val verbs: List<String> get() = handlers.keys.sorted()
 
+    /** What this engine draws beyond the first wire, sent as `host.ui`: bundles gate newer props on it
+     *  (`canDraw`) and keep an older path for engines that lack them. */
+    val engineFeatures = listOf("chart.bands", "chart.scrub", "chart.segments")
+
     /** The `host` config for a screen showing [subject]. */
     fun hostConfigJson(subject: MatchSubject?): String = JSONObject().apply {
         put("v", VERSION)
         put("caps", JSONArray(verbs))
+        put("ui", JSONArray(engineFeatures))
         if (subject != null) put("subject", subject.wire())
     }.toString()
 

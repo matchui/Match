@@ -491,6 +491,33 @@ public struct MatchChartSeries: Codable, Equatable, Sendable {
     }
 }
 
+/// A stretch of a line chart drawn in its own colour: points `from`...`to` (indices, inclusive).
+/// The line takes the colour at full opacity; an area chart fills under the stretch with it as given.
+/// `dash` draws the stretch's line dashed (a gap with no readings, say).
+public struct MatchChartSegment: Codable, Equatable, Sendable {
+    public let from: Int
+    public let to: Int
+    public let color: String
+    public let dash: Bool?
+    public init(from: Int, to: Int, color: String, dash: Bool? = nil) {
+        self.from = from; self.to = to; self.color = color; self.dash = dash
+    }
+    enum CodingKeys: String, CodingKey { case from = "f", to = "t", color = "c", dash = "d" }
+}
+
+/// A horizontal band behind a line chart: y values `from`...`to` in the data's units, filled with
+/// `color` (a fully opaque colour is drawn faint), `label` at its trailing edge.
+public struct MatchChartBand: Codable, Equatable, Sendable {
+    public let from: Double
+    public let to: Double
+    public let color: String?
+    public let label: String?
+    public init(from: Double, to: Double, color: String? = nil, label: String? = nil) {
+        self.from = from; self.to = to; self.color = color; self.label = label
+    }
+    enum CodingKeys: String, CodingKey { case from = "f", to = "t", color = "c", label = "l" }
+}
+
 public struct MatchChart: Codable, Equatable, Sendable {
     public let kind: String?
     public let value: Double?
@@ -511,6 +538,14 @@ public struct MatchChart: Codable, Equatable, Sendable {
     public let area: Bool?
     public let selectAction: String?
     public let children: [MatchNode]?
+    /// Stretches of the line in their own colour (`chart.segments`).
+    public let segments: [MatchChartSegment]?
+    /// Horizontal bands behind the line (`chart.bands`).
+    public let bands: [MatchChartBand]?
+    /// The callout's text for each point while a finger scrubs (`chart.scrub`); "\n" breaks a line.
+    public let scrubLabels: [String]?
+    /// Fired with the scrubbed point's index as it changes, and "-1" when the finger lifts.
+    public let scrubAction: String?
 
     public init(
         kind: String? = nil, value: Double? = nil, points: [Double]? = nil,
@@ -518,7 +553,9 @@ public struct MatchChart: Codable, Equatable, Sendable {
         h: Double? = nil, size: Double? = nil, strokeWidth: Double? = nil, sweep: Double? = nil,
         color: String? = nil, bg: String? = nil, grid: Int? = nil, dot: Bool? = nil,
         domain: MatchChartDomain? = nil, axis: String? = nil, area: Bool? = nil,
-        selectAction: String? = nil, children: [MatchNode]? = nil
+        selectAction: String? = nil, children: [MatchNode]? = nil,
+        segments: [MatchChartSegment]? = nil, bands: [MatchChartBand]? = nil,
+        scrubLabels: [String]? = nil, scrubAction: String? = nil
     ) {
         self.kind = kind; self.value = value; self.points = points
         self.series = series; self.xLabels = xLabels; self.yLabels = yLabels
@@ -526,10 +563,16 @@ public struct MatchChart: Codable, Equatable, Sendable {
         self.color = color; self.bg = bg; self.grid = grid; self.dot = dot
         self.domain = domain; self.axis = axis; self.area = area
         self.selectAction = selectAction; self.children = children
+        self.segments = segments; self.bands = bands
+        self.scrubLabels = scrubLabels; self.scrubAction = scrubAction
     }
+
+    /// Scrubbing is on when the chart has callout labels or a scrub action.
+    public var scrubs: Bool { scrubAction != nil || !(scrubLabels ?? []).isEmpty }
 
     enum CodingKeys: String, CodingKey {
         case kind, value = "v", points = "pts", series = "ser", xLabels = "xl", yLabels = "yl", h, size = "sz", strokeWidth = "bw", sweep = "swp", color, bg, grid, dot, domain = "dom", axis = "ax", area, selectAction = "sa", children = "c"
+        case segments = "seg", bands = "bnd", scrubLabels = "scl", scrubAction = "ska"
     }
 }
 
@@ -1045,6 +1088,8 @@ public struct MatchNode: Codable, Equatable, Sendable {
             h.combine(c.kind)
             h.combine(c.value)
             h.combine(c.points?.count ?? 0)
+            h.combine(c.segments?.count ?? 0)
+            h.combine(c.bands?.count ?? 0)
         case .slot(let sl):
             h.combine(10)
             h.combine(sl.name)

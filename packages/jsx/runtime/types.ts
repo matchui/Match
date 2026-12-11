@@ -46,6 +46,33 @@ export interface ChartSeriesSpec {
   color?: string;
 }
 
+/** A stretch of a single line in its own colour: points `from`..`to` (indices, inclusive). The line
+ *  takes the colour at full strength; an area chart fills under the stretch with it as given (so
+ *  `#5AAE2ECC` fills at 80%). Later stretches win where they overlap. Engine feature `chart.segments`. */
+export interface ChartSegment {
+  from: number;
+  to: number;
+  color: string;
+  /** Draw the stretch's line dashed (a gap with no readings, say). */
+  dash?: boolean;
+}
+
+/** A horizontal band behind a single line: y values `from`..`to` in the data's units. A fully opaque
+ *  `color` is drawn faint; `label` sits at the band's trailing edge. Engine feature `chart.bands`. */
+export interface ChartBand {
+  from: number;
+  to: number;
+  color?: string;
+  label?: string;
+}
+
+/** Scrubbing a single line: a guide, a dot and a callout over the point under the finger.
+ *  `labels[i]` is the callout's text for point i ("\n" breaks a line; empty: no callout).
+ *  Engine feature `chart.scrub`. */
+export interface ChartScrub {
+  labels?: string[];
+}
+
 export interface MatchEnv {
   w: number;
   h: number;
@@ -73,6 +100,8 @@ export interface MatchHostInfo {
   v: number;
   /** The app-wide verbs this app performs (`link.open`, `gpx.share`, …). */
   caps: string[];
+  /** What the app's engine draws beyond the first wire (`chart.segments`, `chart.bands`, `chart.scrub`). */
+  ui: string[];
   subject: MatchSubject | null;
 }
 
