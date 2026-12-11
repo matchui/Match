@@ -201,7 +201,7 @@ const iosSources = () => {
     ...fs.readdirSync(path.join(root, 'OnlyTrails/Support')).filter((f) => /^Theme(\+\w+)?\.swift$/.test(f)).map((f) => path.join(root, 'OnlyTrails/Support', f)),
     path.join(root, 'OnlyTrails/Views/Nav/NavGlass.swift'),
     // Wherever these live today (files get split and retired): found by declaration.
-    ...definingFiles(['enum OTIcon', 'struct FlowLayout']),
+    ...definingFiles(['enum OTIcon', 'struct FlowLayout', 'enum OTColor']),
     extracted('ios/Extracted.swift', 'import SwiftUI\n', [['OnlyTrails/Views/Components.swift', 'func otTemplateIcon(', 'extension Image {']]),
     path.join(here, 'ios/main.swift'),
     path.join(here, 'ios/Shims.swift'),

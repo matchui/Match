@@ -266,7 +266,46 @@ function applyFitStack(root) {
     row.classList.add('m-stacked')
     row.style.flexDirection = 'column'
     row.style.alignItems = 'flex-start'
-    for (const k of kids) if (k.style.flex) { k.style.flex = '0 0 auto'; k.style.alignSelf = 'stretch' }
+    for (const k of kids) {
+      if (!k.style.flex) continue
+      k.dataset.fsFlex = k.style.flex
+      k.dataset.fsAlign = k.style.alignSelf
+      k.style.flex = '0 0 auto'; k.style.alignSelf = 'stretch'
+    }
+  }
+}
+
+/** Undoes `applyFitStack`, so the rows can be decided again. */
+function resetFitStack(root) {
+  for (const row of root.querySelectorAll('.m-row.m-fit-stack.m-stacked')) {
+    row.classList.remove('m-stacked')
+    row.style.flexDirection = ''
+    row.style.alignItems = ''
+    for (const k of row.children) {
+      if (k.dataset.fsFlex === undefined) continue
+      k.style.flex = k.dataset.fsFlex
+      k.style.alignSelf = k.dataset.fsAlign || ''
+      delete k.dataset.fsFlex
+      delete k.dataset.fsAlign
+    }
+  }
+}
+
+/** A row measured before its images (icons) loaded is decided on their placeholder widths: once
+ *  the last one inside a fit-stack row loads (or fails), every row is decided again. Without this
+ *  the result depended on the image cache (a cold render kept a row side by side that overflows). */
+function refitWhenImagesLoad(root) {
+  const pending = [...root.querySelectorAll('.m-row.m-fit-stack img')].filter((i) => !i.complete)
+  if (!pending.length) return
+  let left = pending.length
+  const done = () => {
+    if (--left > 0 || !root.isConnected) return
+    resetFitStack(root)
+    applyFitStack(root)
+  }
+  for (const i of pending) {
+    i.addEventListener('load', done, { once: true })
+    i.addEventListener('error', done, { once: true })
   }
 }
 
@@ -1620,6 +1659,7 @@ export function renderMatchScreen(
 
   container.append(root)
   applyFitStack(root)
+  refitWhenImagesLoad(root)
 
   // Scroll-linked chrome, a visual approximation of the native engines: nodes carrying `se`
   // transform with the scroll of the nearest scrolling ancestor; `bo` makes the nav bar float.

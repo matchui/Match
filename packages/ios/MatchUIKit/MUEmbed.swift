@@ -142,6 +142,8 @@ public extension UIView {
     private var height: CGFloat = 0
     private var measuredWidth: CGFloat = -1
     private var measuredHeight: CGFloat = 0
+    private var barKey: MatchToolbar?
+    private var barApplied = false
 
     public init(theme: MUTheme? = nil) {
         let theme = theme ?? .standard
@@ -246,6 +248,22 @@ public extension UIView {
             MUFragmentView.onMeasureMismatch?(answered, height)
         }
         #endif
+    }
+
+    /// The screen's navigation-bar chrome on a bar the app owns: its title, its toolbar's lead and
+    /// trail items (menus included; taps reach `onTap`) and `barOver`'s floating bar. For a
+    /// fragment that is a whole page in the app's own navigation stack. Rebuilds the items only
+    /// when the toolbar changed.
+    public func applyBarChrome(_ screen: MatchScreen?, to item: UINavigationItem, title: Bool = true) {
+        if title, item.title != screen?.title?.renderedString { item.title = screen?.title?.renderedString }
+        MUBarChrome.applyBarOver(screen?.barOver, to: item)
+        let toolbar = screen?.toolbar
+        guard !barApplied || barKey != toolbar else { return }
+        barApplied = true
+        barKey = toolbar
+        item.leftBarButtonItems = MUBarChrome.items(toolbar?.lead, ctx: ctx)
+        item.leftItemsSupplementBackButton = true
+        item.rightBarButtonItems = MUBarChrome.items(toolbar?.trail, ctx: ctx).reversed()
     }
 
     /// The scroll source feeding this fragment's scroll effects, when it is embedded in a scrolling

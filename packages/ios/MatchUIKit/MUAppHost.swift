@@ -229,52 +229,12 @@ struct MUPageSpec: Equatable {
 
     // MARK: navigation bar
 
-    private func barItems(_ nodes: [MatchNode]?) -> [UIBarButtonItem] {
-        (nodes ?? []).map { n in
-            if case .button(let b) = n.kind, (b.children ?? []).isEmpty, (b.holdMs ?? 0) == 0 {
-                let ctx = ctx
-                let tap = b.tap ?? n.tap
-                var img = MU.image(MU.sfSymbol(b.icon))
-                // An explicit colour is baked into the symbol: the bar drops item tints while a search bar is attached.
-                if let c = b.tone == "red" ? UIColor.systemRed : MU.color(b.color) { img = img?.withTintColor(c, renderingMode: .alwaysOriginal) }
-                let action = UIAction(title: b.label?.renderedString ?? "", image: img) { _ in
-                    if let href = b.href, let url = URL(string: href) { UIApplication.shared.open(url) } else if let tap { ctx.onTap(tap.action, tap.arg) }
-                }
-                let item: UIBarButtonItem
-                if let items = b.items, !items.isEmpty {
-                    item = UIBarButtonItem(title: b.label?.renderedString, image: img, primaryAction: nil, menu: MU.menu(items) { a, x in ctx.onTap(a, x) })
-                } else {
-                    item = UIBarButtonItem(primaryAction: action)
-                }
-                item.isEnabled = !(b.off ?? false)
-                if b.tone == "red" { item.tintColor = .systemRed } else if let c = MU.color(b.color) { item.tintColor = c }
-                if b.style == "primary" { item.style = .done }
-                item.accessibilityLabel = n.a11yLabel ?? b.label?.renderedString
-                return item
-            }
-            let v = MUNodeView(node: n, env: MUEnv(), ctx: ctx)
-            let s = v.measure(MUProposal(nil))
-            let box = UIView(frame: CGRect(origin: .zero, size: s))
-            box.addSubview(v)
-            v.place(CGRect(origin: .zero, size: s))
-            box.widthAnchor.constraint(equalToConstant: s.width).isActive = true
-            box.heightAnchor.constraint(equalToConstant: s.height).isActive = true
-            return UIBarButtonItem(customView: box)
-        }
-    }
+    private func barItems(_ nodes: [MatchNode]?) -> [UIBarButtonItem] { MUBarChrome.items(nodes, ctx: ctx) }
 
     private func applyChrome() {
         let s = spec
         if navigationItem.title != s.title { navigationItem.title = s.title }
-        if let bo = s.barOver, bo > 0 {
-            if navigationItem.scrollEdgeAppearance == nil {
-                let edge = UINavigationBarAppearance()
-                edge.configureWithTransparentBackground()
-                navigationItem.scrollEdgeAppearance = edge
-            }
-        } else if navigationItem.scrollEdgeAppearance != nil {
-            navigationItem.scrollEdgeAppearance = nil
-        }
+        MUBarChrome.applyBarOver(s.barOver, to: navigationItem)
         navigationItem.largeTitleDisplayMode = s.largeTitle && !s.inlineTitleOnly ? .always : .never
         let tracked: UIScrollView? = isList ? table?.table : (s.mode == .scroll ? scroll : nil)
         setContentScrollView(tracked)
@@ -344,7 +304,13 @@ struct MUPageSpec: Equatable {
         switch spec.mode {
         case .scroll:
             if scroll.frame != b { scroll.frame = b }
+            // A floating bar (`barOver`) gives the content the full height: it starts under the bar.
+            let floating = (spec.barOver ?? 0) > 0
+            let adjust: UIScrollView.ContentInsetAdjustmentBehavior = floating ? .never : .always
+            if scroll.contentInsetAdjustmentBehavior != adjust { scroll.contentInsetAdjustmentBehavior = adjust }
             if scroll.contentInset.top != headH { scroll.contentInset.top = headH }
+            let bottomInset = floating ? safe.bottom + keyboardInset : keyboardInset
+            if scroll.contentInset.bottom != bottomInset { scroll.contentInset.bottom = bottomInset }
             let h = scrollCol.layout(width: b.width, visible: scroll.bounds)
             let size = CGSize(width: b.width, height: h)
             if scroll.contentSize != size { scroll.contentSize = size }
@@ -379,6 +345,60 @@ struct MUPageSpec: Equatable {
         if bucket != scrollBucket {
             scrollBucket = bucket
             ctx.onTap(action, String(Double(bucket) * spec.scrollStep))
+        }
+    }
+}
+
+// MARK: - Bar chrome
+
+/// A screen's navigation-bar items and its floating bar, shared by the app host's pages and by
+/// fragments an app hosts in its own navigation stack (`MUFragmentView.applyBarChrome`).
+@MainActor enum MUBarChrome {
+    static func items(_ nodes: [MatchNode]?, ctx: MUContext) -> [UIBarButtonItem] {
+        (nodes ?? []).map { n in
+            if case .button(let b) = n.kind, (b.children ?? []).isEmpty, (b.holdMs ?? 0) == 0 {
+                let ctx = ctx
+                let tap = b.tap ?? n.tap
+                var img = MU.image(MU.sfSymbol(b.icon))
+                // An explicit colour is baked into the symbol: the bar drops item tints while a search bar is attached.
+                if let c = b.tone == "red" ? UIColor.systemRed : MU.color(b.color) { img = img?.withTintColor(c, renderingMode: .alwaysOriginal) }
+                let action = UIAction(title: b.label?.renderedString ?? "", image: img) { _ in
+                    if let href = b.href, let url = URL(string: href) { UIApplication.shared.open(url) } else if let tap { ctx.onTap(tap.action, tap.arg) }
+                }
+                let item: UIBarButtonItem
+                if let items = b.items, !items.isEmpty {
+                    item = UIBarButtonItem(title: b.label?.renderedString, image: img, primaryAction: nil, menu: MU.menu(items) { a, x in ctx.onTap(a, x) })
+                } else {
+                    item = UIBarButtonItem(primaryAction: action)
+                }
+                item.isEnabled = !(b.off ?? false)
+                if b.tone == "red" { item.tintColor = .systemRed } else if let c = MU.color(b.color) { item.tintColor = c }
+                if b.style == "primary" { item.style = .done }
+                item.accessibilityLabel = n.a11yLabel ?? b.label?.renderedString
+                return item
+            }
+            let v = MUNodeView(node: n, env: MUEnv(), ctx: ctx)
+            let s = v.measure(MUProposal(nil))
+            let box = UIView(frame: CGRect(origin: .zero, size: s))
+            box.addSubview(v)
+            v.place(CGRect(origin: .zero, size: s))
+            box.widthAnchor.constraint(equalToConstant: s.width).isActive = true
+            box.heightAnchor.constraint(equalToConstant: s.height).isActive = true
+            return UIBarButtonItem(customView: box)
+        }
+    }
+
+    /// `barOver` (wire `bo`): the bar floats over the content, transparent at the scroll edge,
+    /// its usual look back once content leaves the top. UIKit has no public way to fade it gradually.
+    static func applyBarOver(_ barOver: Double?, to item: UINavigationItem) {
+        if let bo = barOver, bo > 0 {
+            if item.scrollEdgeAppearance == nil {
+                let edge = UINavigationBarAppearance()
+                edge.configureWithTransparentBackground()
+                item.scrollEdgeAppearance = edge
+            }
+        } else if item.scrollEdgeAppearance != nil {
+            item.scrollEdgeAppearance = nil
         }
     }
 }
