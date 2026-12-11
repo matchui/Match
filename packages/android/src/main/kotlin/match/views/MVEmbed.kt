@@ -197,7 +197,29 @@ class MVFragmentView(context: Context, val theme: MVTheme = MVTheme.standard) : 
     /** Row gap in dp. */
     var spacing = 14f
         set(v) { field = v; column.spacing = MV.dp(v); dirtyLayout() }
+    /** Lazy: rows materialise only as they near the visible window (setVisibleWindow), for long scrolls. */
+    var lazy: Boolean
+        get() = column.lazy
+        set(v) { column.lazy = v }
     var onHeightChange: (() -> Unit)? = null
+
+    private var lastWindowBottom = 0f
+
+    /** The visible window in this fragment's coordinates (px): a lazy column materialises rows as they
+     *  near it, re-laying out only while rows are pending AND the window grew — never on the way back. */
+    fun setVisibleWindow(top: Float, bottom: Float) {
+        column.visibleMaxY = bottom - paddingTop
+        if (column.hasPending && bottom > lastWindowBottom + 1f) {
+            lastWindowBottom = bottom
+            column.markDirty()
+            if (isInLayout) {
+                post { requestLayout(); onHeightChange?.invoke() }
+            } else {
+                requestLayout()
+                onHeightChange?.invoke()
+            }
+        }
+    }
 
     private val ctx = MVContext()
     private val column: MVColumn
@@ -239,6 +261,7 @@ class MVFragmentView(context: Context, val theme: MVTheme = MVTheme.standard) : 
         val changed = column.set(nodes)
         if (animated || shownIds != null) shownIds = HashSet<String>().also { ids -> nodes.forEach { collectIds(it, ids) } }
         if (changed) {
+            lastWindowBottom = 0f
             dirtyLayout()
             // The views of entering nodes are made in the next layout pass; the replaced ids stay until then.
             if (ctx.prevIds != null) post { ctx.prevIds = null; ctx.animating = false }

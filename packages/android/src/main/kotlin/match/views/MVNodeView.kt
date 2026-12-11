@@ -541,7 +541,7 @@ class MVNodeView(context: Context, var node: MatchNode, var env: MVEnv, val ctx:
     }
 }
 
-/** A vertical run of top-level nodes. Port of MUColumn (lazy materialisation TODO(port)). */
+/** A vertical run of top-level nodes. Port of MUColumn, lazy materialisation included. */
 class MVColumn(val ctx: MVContext, val container: ViewGroup) {
     private class Item(var key: String, var node: MatchNode, var view: MVNodeView?, var height: Float?)
     var spacing = MV.dp(14f)
@@ -549,9 +549,17 @@ class MVColumn(val ctx: MVContext, val container: ViewGroup) {
     /** Where the column starts in its container (the container's padding), px. */
     var originX = 0f
     var originY = 0f
+    /** Lazy: node views are made only once they come near the visible window (LazyVStack's behaviour). */
+    var lazy = false
+    /** Bottom edge of the visible window in the column's own coordinates, px. Null before any window
+     *  arrives: the lookahead alone decides, so a lazy column's first pass builds about one screenful. */
+    var visibleMaxY: Float? = null
     private val items = ArrayList<Item>()
     var dirty = true; private set
     private var env = MVEnv()
+
+    /** A lazy column still has nodes without views: the owner lays out again as the window grows. */
+    val hasPending: Boolean get() = lazy && items.any { it.view == null }
 
     val isEmpty: Boolean get() = items.isEmpty()
     fun markDirty() { dirty = true }
@@ -593,28 +601,44 @@ class MVColumn(val ctx: MVContext, val container: ViewGroup) {
         val v = MVNodeView(container.context, items[i].node, env, ctx)
         v.key = items[i].key
         ctx.entering(v)
-        container.addView(v)
+        // Insert in document order (the count of materialised predecessors), so later siblings draw above earlier ones.
+        var index = 0
+        for (j in 0 until i) if (items[j].view != null) index++
+        container.addView(v, index)
         items[i].view = v
         return v
     }
 
-    /** Lays out and returns the total height. */
+    /** Lays out and returns the total height. Unmaterialised lazy items count at their cached height,
+     *  or at the running average of the known ones — the total is an estimate that corrects itself
+     *  as the window materialises more rows (MUColumn's exact rule). */
     fun layout(width: Float): Float {
         dirty = false
-        var y = 0f
-        for (i in items.indices) {
-            val v = materialize(i)
-            val s = v.measureNode(MVProposal(width, null))
-            v.place(originX + (width - s.first) * alignX, originY + y, s.first, s.second)
-            items[i].height = s.second
-            y += s.second + spacing
-        }
-        return if (items.isEmpty()) y else y - spacing
+        return run(width, place = true)
     }
 
-    fun measureHeight(width: Float): Float {
+    fun measureHeight(width: Float): Float = run(width, place = false)
+
+    private fun run(width: Float, place: Boolean): Float {
         var y = 0f
-        for (i in items.indices) y += materialize(i).measureNode(MVProposal(width, null)).second + spacing
+        var known = 0f
+        var knownCount = 0
+        for (it in items) it.height?.let { h -> known += h; knownCount++ }
+        val limit = (visibleMaxY ?: 0f) + MV.dp(700f)
+        for (i in items.indices) {
+            val h: Float
+            if (items[i].view != null || !lazy || y <= limit) {
+                val v = materialize(i)
+                val s = v.measureNode(MVProposal(width, null))
+                if (place) v.place(originX + (width - s.first) * alignX, originY + y, s.first, s.second)
+                if (items[i].height == null) { known += s.second; knownCount++ }
+                items[i].height = s.second
+                h = s.second
+            } else {
+                h = items[i].height ?: (if (knownCount > 0) known / knownCount else MV.dp(80f))
+            }
+            y += h + spacing
+        }
         return if (items.isEmpty()) y else y - spacing
     }
 }
