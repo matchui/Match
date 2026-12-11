@@ -263,9 +263,27 @@ open class MVRowContent(host: MVNodeView) : MVContent(host) {
                 else -> if (a.ideal.first == b.ideal.first) a.i - b.i else if (a.ideal.first < b.ideal.first) -1 else 1
             }
         }
-        for (o in order) {
+        var fillTargets: HashMap<Int, Float>? = null
+        var fillChecked = false
+        for ((idx, o) in order.withIndex()) {
             if (left == 0) left = flexCount
-            val share = max(0f, remaining) / max(left, 1)
+            val isNonFlexGreedy = o.ideal == null && (kids[o.i].node.flex ?: 0) == 0
+            if (isNonFlexGreedy && !fillChecked && left >= 2) {
+                fillChecked = true
+                val group = order.subList(idx, idx + left)
+                if (group.all { kids[it.i].node.fill == true && (kids[it.i].node.flex ?: 0) == 0 }) {
+                    val nats = group.map { kids[it.i].measureNode(MVProposal(null, p.h)).first }
+                    val equal = max(0f, remaining) / group.size
+                    val sumNat = nats.sum()
+                    if (nats.any { it > equal + 0.5f } && sumNat <= remaining + 0.5f) {
+                        val extra = max(0f, remaining - sumNat) / group.size
+                        fillTargets = HashMap<Int, Float>(group.size).also { m ->
+                            group.forEachIndexed { gi, item -> m[item.i] = nats[gi] + extra }
+                        }
+                    }
+                }
+            }
+            val share = fillTargets?.get(o.i) ?: (max(0f, remaining) / max(left, 1))
             val s = if (o.ideal != null && o.ideal.first <= share) o.ideal else kids[o.i].measureNode(MVProposal(share, p.h))
             out[o.i] = s
             remaining -= s.first
@@ -1389,9 +1407,9 @@ class MVButtonContent(host: MVNodeView) : MVRowContent(host) {
         val ideal = MV.textSize(labelText, labelPaint, 0, 1)
         if (w != null && ideal[0] > w - fixed - gaps) {
             val r = MV.textSize(labelText, labelPaint, max(10f, w - fixed - gaps).toInt(), 1)
-            return r[0] to r[1]
+            return kotlin.math.ceil(r[0]) to kotlin.math.ceil(r[1])
         }
-        return ideal[0] to ideal[1]
+        return kotlin.math.ceil(ideal[0]) to kotlin.math.ceil(ideal[1])
     }
 
     override fun measure(p: MVProposal): Pair<Float, Float> {
@@ -1419,9 +1437,12 @@ class MVButtonContent(host: MVNodeView) : MVRowContent(host) {
             cx += iconSizePx + innerGap
         }
         if (hasLabel) {
-            labelView.layout = MV.textLayout(labelText, labelPaint, max(1, ls.first.toInt()), 1)
-            labelView.layout(cx.toInt(), (midY - ls.second / 2).toInt(), (cx + ls.first).toInt(), (midY + ls.second / 2).toInt())
-            cx += ls.first + innerGap
+            val lw = max(1, kotlin.math.ceil(ls.first).toInt())
+            val lh = max(1, kotlin.math.ceil(ls.second).toInt())
+            val lt = (midY - lh / 2f).toInt()
+            labelView.layout = MV.textLayout(labelText, labelPaint, lw, 1)
+            labelView.layout(cx.toInt(), lt, cx.toInt() + lw, lt + lh)
+            cx += lw + innerGap
         }
         if (hasTrail) {
             trailView.layout(cx.toInt(), (midY - trailSizePx / 2).toInt(), (cx + trailSizePx).toInt(), (midY + trailSizePx / 2).toInt())

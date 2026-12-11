@@ -8,6 +8,7 @@ import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.ScrollView
 import match.MatchButton
 import match.MatchNode
@@ -355,6 +356,7 @@ class MVAppHost(context: Context) : ViewGroup(context) {
     var onChange: () -> Unit = {}
     private var sysTop = 0
     private var sysBottom = 0
+    private var lastBarH = 0
 
     init {
         setOnApplyWindowInsetsListener { _, ins ->
@@ -427,18 +429,182 @@ class MVAppHost(context: Context) : ViewGroup(context) {
         val bar = tabBar
         val onRoot = depth <= 1
         bar?.visibility = if (onRoot) VISIBLE else GONE
-        bar?.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(h, MeasureSpec.AT_MOST))
-        val barH = if (onRoot) bar?.measuredHeight ?: 0 else 0
+        if (onRoot && bar != null) {
+            bar.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(h, MeasureSpec.AT_MOST))
+            lastBarH = bar.measuredHeight
+        }
+        val childW = MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY)
+        val childH = MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY)
         for ((_, stack) in stacks) for ((i, p) in stack.withIndex()) {
+            if (p.view.visibility == GONE) continue
             val root = i == 0
-            p.setInsets(sysTop, if (root) maxOf(sysBottom, barH) else sysBottom)
-            p.view.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY))
+            p.setInsets(sysTop, if (root) maxOf(sysBottom, lastBarH) else sysBottom)
+            p.view.measure(childW, childH)
         }
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         val w = r - l; val h = b - t
-        for ((_, stack) in stacks) for (p in stack) p.view.layout(0, 0, w, h)
+        for ((_, stack) in stacks) for (p in stack) {
+            if (p.view.visibility != GONE) p.view.layout(0, 0, w, h)
+        }
         tabBar?.let { if (it.visibility != GONE) it.layout(0, h - it.measuredHeight, w, h) }
+    }
+}
+
+/**
+ * A native Android bottom-sheet dialog hosting any [MVPageSource]: optional host title/subtitle,
+ * a scrolling body ([MVFragmentView]), and an optional pinned footer (`screen.foot`), plus any nested
+ * dialogs or sheets via [MVPresented].
+ */
+class MVSheetDialog(
+    private val context: Context,
+    private val theme: MVTheme,
+    private val source: MVPageSource,
+    private val title: MatchText? = null,
+    private val subtitle: MatchText? = null,
+    private val dropHeader: Boolean = false,
+    private val spacingDp: Float = 14f,
+    private val canDismiss: () -> Boolean = { true },
+    private val onDismiss: () -> Unit = {},
+) {
+    private val onTap: (String, String) -> Unit = { a, x -> source.tap(a, x) }
+    private val slot: (MatchSlot, View?) -> View? = { s, old -> source.slot(s, old) }
+    private var currentScreen: MatchScreen? = null
+    private val headFrag = MVFragmentView(context, theme).apply {
+        spacing = 4f
+        val pad = MV.dp(18f).toInt()
+        setPadding(pad, pad, pad, MV.dp(6f).toInt())
+        visibility = View.GONE
+    }
+    private val bodyFrag = MVFragmentView(context, theme).apply {
+        spacing = spacingDp
+        this.onTap = this@MVSheetDialog.onTap
+        this.slot = this@MVSheetDialog.slot
+    }
+    private val footFrag = MVFragmentView(context, theme).apply {
+        spacing = 8f
+        this.onTap = this@MVSheetDialog.onTap
+        this.slot = this@MVSheetDialog.slot
+    }
+    private val scroll = ScrollView(context).apply {
+        isVerticalScrollBarEnabled = false
+        addView(bodyFrag, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
+    private val presented = MVPresented(context)
+    private var maxFrac = 0.92
+    private var dialog: Dialog? = null
+    private var closed = false
+    private var started = false
+
+    private val sheetView = object : ViewGroup(context) {
+        init {
+            addView(headFrag)
+            addView(scroll)
+            addView(footFrag)
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val w = MeasureSpec.getSize(widthMeasureSpec)
+            val screenH = context.resources.displayMetrics.heightPixels
+            val maxH = (screenH * maxFrac).toInt()
+            val exactW = MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY)
+            val any = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+            if (headFrag.visibility == VISIBLE) headFrag.measure(exactW, any)
+            footFrag.measure(exactW, any)
+            val headH = if (headFrag.visibility == VISIBLE) headFrag.measuredHeight else 0
+            val footH = if (footFrag.visibility == VISIBLE) footFrag.measuredHeight else 0
+            val avail = (maxH - headH - footH).coerceAtLeast(0)
+            scroll.measure(exactW, MeasureSpec.makeMeasureSpec(avail, MeasureSpec.AT_MOST))
+            setMeasuredDimension(w, (headH + scroll.measuredHeight + footH).coerceAtMost(maxH))
+        }
+
+        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+            val w = r - l
+            var y = 0
+            if (headFrag.visibility == VISIBLE) { headFrag.layout(0, y, w, y + headFrag.measuredHeight); y += headFrag.measuredHeight }
+            scroll.layout(0, y, w, y + scroll.measuredHeight); y += scroll.measuredHeight
+            if (footFrag.visibility == VISIBLE) footFrag.layout(0, y, w, y + footFrag.measuredHeight)
+        }
+    }
+
+    fun show() {
+        if (dialog != null || closed) return
+        val bg = GradientDrawable().apply {
+            val r = MV.dp(24f)
+            setColor(theme.surfaces["sheet"] ?: theme.surfaces["raised"] ?: android.graphics.Color.WHITE)
+            cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+        }
+        sheetView.background = bg
+        sheetView.clipToOutline = true
+        val d = object : Dialog(context, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar) {
+            override fun cancel() {
+                if (!canDismiss()) return
+                val back = currentScreen?.backAction
+                if (back != null) source.tap(back, "") else super.cancel()
+            }
+        }
+        d.setContentView(sheetView)
+        d.setCancelable(true)
+        d.setCanceledOnTouchOutside(true)
+        d.window?.let { w ->
+            w.setBackgroundDrawable(ColorDrawable(0))
+            w.setGravity(Gravity.BOTTOM)
+            w.setWindowAnimations(android.R.style.Animation_InputMethod)
+            @Suppress("DEPRECATION")
+            w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        d.setOnDismissListener { finish() }
+        dialog = d
+        started = true
+        source.start { apply(it) }
+        d.show()
+    }
+
+    fun dismiss() {
+        dialog?.dismiss() ?: finish()
+    }
+
+    private fun apply(s: MatchScreen) {
+        currentScreen = s
+        val vecs = s.vecs ?: emptyMap()
+        val pad = if (s.bleed == true) 0 else MV.dp(18f).toInt()
+        val headTitle = title ?: s.title
+        val headNodes = listOfNotNull(
+            headTitle?.let { MatchNode(MatchNodeKind.Text(it.copy(style = it.style ?: "title"))) },
+            subtitle?.let { MatchNode(MatchNodeKind.Text(it.copy(style = it.style ?: "body")), tone = "dim") },
+        )
+        headFrag.visibility = if (headNodes.isNotEmpty()) View.VISIBLE else View.GONE
+        headFrag.set(headNodes, vecs)
+        val rawBody = if (dropHeader && s.body.isNotEmpty()) s.body.drop(1) else s.body
+        val nodes = listOfNotNull(s.lead) + s.peek + rawBody
+        val hasFoot = s.foot.isNotEmpty()
+        bodyFrag.setPadding(pad, if (headNodes.isNotEmpty()) MV.dp(8f).toInt() else pad, pad, if (hasFoot) MV.dp(8f).toInt() else pad)
+        bodyFrag.set(nodes, vecs)
+        footFrag.visibility = if (hasFoot) View.VISIBLE else View.GONE
+        footFrag.setPadding(pad, MV.dp(8f).toInt(), pad, pad)
+        footFrag.set(s.foot, vecs)
+        maxFrac = s.sheet?.detents?.maxOfOrNull {
+            when (it) {
+                is match.MatchSheetDetent.Fraction -> it.v.coerceIn(0.15, 1.0)
+                match.MatchSheetDetent.Medium -> 0.5
+                match.MatchSheetDetent.Large -> 0.92
+            }
+        } ?: 0.92
+        s.bg?.let { MV.color(theme, it) }?.let { c ->
+            (sheetView.background as? GradientDrawable)?.setColor(c)
+        }
+        presented.sync(s, theme, onTap, slot)
+        sheetView.requestLayout()
+    }
+
+    private fun finish() {
+        if (closed) return
+        closed = true
+        dialog = null
+        presented.dismissAll()
+        if (started) source.stop()
+        onDismiss()
     }
 }
