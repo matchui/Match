@@ -49,6 +49,7 @@ public final class MUScreenDriver {
     private var toastLabel: UILabel?
     private var bag = Set<AnyCancellable>()
     private var started = false
+    private var lastPatchSource: String?
 
     #if DEBUG
     private var visible = false
@@ -96,6 +97,7 @@ public final class MUScreenDriver {
     public func start(traits: UITraitCollection) {
         guard !started else { return }
         started = true
+        lastPatchSource = MatchPatchStore.shared.source(for: screenId)
         MatchEnv.shared.update(traits: traits)
         NotificationCenter.default.publisher(for: MUHost.environmentChangedNotification)
             .sink { [weak self] _ in DispatchQueue.main.async { self?.environmentChanged(nil) } }
@@ -190,6 +192,9 @@ public final class MUScreenDriver {
     }
 
     private func patchChanged() {
+        let current = MatchPatchStore.shared.source(for: screenId)
+        guard current != lastPatchSource else { return }
+        lastPatchSource = current
         _core = nil
         sentConfig.removeAll()
         lastConfigKey = nil

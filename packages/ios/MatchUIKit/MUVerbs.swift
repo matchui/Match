@@ -114,6 +114,35 @@ public enum MUVerbs {
         UIApplication.shared.open(url)
     }
 
+    private static weak var activeToast: UILabel?
+
+    /// Shows a transient bottom toast on `host` (auto-fades after 2.5 s).
+    public static func presentToast(_ message: String, on host: UIView) {
+        activeToast?.removeFromSuperview()
+        let label = MUVerbToastLabel()
+        label.text = message
+        label.font = .systemFont(ofSize: 14, weight: .semibold)
+        label.textColor = MUHost.toastTextColor
+        label.backgroundColor = MUHost.toastBackground
+        label.numberOfLines = 0
+        label.textAlignment = .center
+        label.layer.cornerRadius = 20
+        label.layer.masksToBounds = true
+        label.translatesAutoresizingMaskIntoConstraints = false
+        host.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.centerXAnchor.constraint(equalTo: host.centerXAnchor),
+            label.leadingAnchor.constraint(greaterThanOrEqualTo: host.leadingAnchor, constant: 16),
+            label.bottomAnchor.constraint(equalTo: host.safeAreaLayoutGuide.bottomAnchor, constant: -40),
+        ])
+        activeToast = label
+        UIAccessibility.post(notification: .announcement, argument: message)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak label] in
+            guard let label, activeToast === label else { return }
+            UIView.animate(withDuration: 0.2, animations: { label.alpha = 0 }) { _ in label.removeFromSuperview() }
+        }
+    }
+
     static let builtIn: [String: (MUVerbCall) -> Void] = [
         "link.open": { call in
             if let url = URL(string: call.str("url")) { openExternal(url) }
@@ -125,6 +154,16 @@ public enum MUVerbs {
         },
         "clipboard.write": { call in
             UIPasteboard.general.string = call.str("text")
+        },
+        "toast.show": { call in
+            let msg = MUHost.toastText(call.str("key"), call.str("text"))
+            guard !msg.isEmpty, let host = call.presentingController?.view else { return }
+            presentToast(msg, on: host)
+        },
+        "settings.open": { _ in
+            if let url = URL(string: UIApplication.openSettingsURLString) {
+                UIApplication.shared.open(url)
+            }
         },
         "haptic.play": { call in
             switch call.str("style") {
@@ -138,4 +177,15 @@ public enum MUVerbs {
             }
         },
     ]
+}
+
+private final class MUVerbToastLabel: UILabel {
+    private let insets = UIEdgeInsets(top: 12, left: 20, bottom: 12, right: 20)
+
+    override func drawText(in rect: CGRect) { super.drawText(in: rect.inset(by: insets)) }
+
+    override var intrinsicContentSize: CGSize {
+        let s = super.intrinsicContentSize
+        return CGSize(width: s.width + insets.left + insets.right, height: s.height + insets.top + insets.bottom)
+    }
 }

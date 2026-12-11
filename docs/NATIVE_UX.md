@@ -55,6 +55,12 @@ One shell per app, anchored to the bottom edge, drawn by the host; the content i
 - Touch targets are at least 44 pt. Icon-only buttons carry a label for the screen reader.
 - Feedback for a finished action is a toast or the changed screen, not an alert.
 
+## Navigation, tabs & transitions
+
+- **Pushed full-screen pages (`MUPushTransition`)**: A full-screen page reached from a list, card or link (such as a detail or profile page) slides right-to-left (mirrored in RTL) and dismisses left-to-right via an interactive leading-edge swipe that translates the **entire controller** (navigation bar/header and content together). Never present pushed detail or profile pages with default bottom-to-top `.fullScreen`, and never rely on an inner content-only swipe modifier inside a nested `NavigationStack` (which freezes the navigation bar while only sliding content). `MUPushTransition.attach(to:)` retains itself on the controller, pre-lays out offscreen (`layoutIfNeeded()`) before animating, and defers to inner pushed controllers (`hasPushedChild`) before dismissing the modal.
+- **Native tab selection (`MUAppHostController` / `MUAppModel`)**: `tabBarController(_:shouldSelect:)` returns `true` when the screen/host switches synchronously (with `selectingTabIndex` suppressing redundant `selectedIndex` writes) so UIKit performs the native tab-bar transition without Liquid Glass pill bounce-back. `MUAppModel` preserves live `factsJson` and `env` across hot-patch or live-reload reboots and skips rebooting when a bundle's script hash did not change (`onlyIfChanged`), preventing an unrelated screen patch from snapping the user back to the initial tab.
+- **Pull-to-reveal scroll views**: Mutate `scroll.frame` and `scroll.contentInsetAdjustmentBehavior` only when values change (setting them unconditionally during layout resets overscroll), and place transformed sheets via `bounds`/`center` instead of `frame`.
+
 ## Running the lint
 
 ```sh

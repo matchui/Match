@@ -6,9 +6,13 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.provider.Settings
 import android.util.Log
+import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -116,6 +120,21 @@ object MatchVerbs {
         register("clipboard.write") { call ->
             val cm = call.context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             cm?.setPrimaryClip(ClipData.newPlainText("", call.str("text")))
+        }
+        register("toast.show") { call ->
+            val text = call.str("text")
+            if (text.isNotEmpty()) {
+                Handler(Looper.getMainLooper()).post {
+                    Toast.makeText(call.context, text, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        register("settings.open") { call ->
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", call.context.packageName, null)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { call.context.startActivity(intent) }
         }
         register("haptic.play") { call ->
             val v = call.context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return@register

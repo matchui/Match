@@ -306,6 +306,23 @@ open class MUPageController: UIViewController {
         sheetController = s
         present(s, animated: true)
     }
+
+    /// Wraps this page in a navigation controller configured as a native page sheet.
+    public func wrappedInSheet(
+        detents: [UISheetPresentationController.Detent]? = nil,
+        grabber: Bool = true,
+        cornerRadius: CGFloat? = nil
+    ) -> UINavigationController {
+        let nav = UINavigationController(rootViewController: self)
+        nav.navigationBar.prefersLargeTitles = false
+        nav.modalPresentationStyle = .pageSheet
+        if let sheet = nav.sheetPresentationController {
+            sheet.detents = detents ?? [.medium(), .large()]
+            sheet.prefersGrabberVisible = grabber
+            if let cornerRadius { sheet.preferredCornerRadius = cornerRadius }
+        }
+        return nav
+    }
 }
 
 /// The edge swipe on a page whose screen owns its back.

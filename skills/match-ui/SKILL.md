@@ -127,6 +127,14 @@ Once a DEBUG build is on the phone, screen changes need no more builds:
   - a sheet that can't scroll
   - a detent too short for the content
 
+## Native UX (navigation, tabs, transitions, sheets)
+
+See `match/docs/NATIVE_UX.md` for the full rules and lint checks:
+- Use `MUPushTransition` (`MUPageController.swift`) for full-screen pushed UIKit pages so header and content move together with interactive leading-edge swipe-back (disable any inner SwiftUI `.swipeBack` when hosting a `NavigationStack` inside it).
+- Push tab facts synchronously in shell hosts so `MUAppHostController.tabBarController(_:shouldSelect:)` returns `true` for accepted tabs; keep `MUAppModel` and `MUScreenDriver` surgical on hot-patch notifications (reboot only when that screen's bundle source changed, preserving live `factsJson` + `env`).
+- Use `MUPageController.wrappedInSheet(...)` for standard UIKit Match sheets.
+- Prefer host-wide verbs (`MUVerbs` / `MatchVerbs`) + `MUSubject` (`MatchSubject`) for features that should ship via OTA hot push without store releases.
+
 ## Changing Match itself
 
 Match is the source of truth. An app that vendors Match files (iOS `Packages/MatchUIKit`, the feedback SDK, Android `match/*.kt`) keeps them byte-identical, and its lint compares them. Fix a renderer, the dev server or an SDK in `match/` first, copy it back, then commit and push Match (`git push origin HEAD:main` inside `match/`) before committing the app's pointer.
