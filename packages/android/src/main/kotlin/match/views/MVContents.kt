@@ -229,6 +229,8 @@ open class MVRowContent(host: MVNodeView) : MVContent(host) {
     override val greedyW: Boolean get() = spacedJustify || kids.any { it.greedyW }
     override val greedyH: Boolean get() = kids.any { it.greedyH && !it.isSpacer }
 
+    private val hasSpacer: Boolean get() = kids.any { it.isSpacer }
+
     private val gapCount: Int get() {
         val n = kids.size
         return when (justify) {
@@ -236,21 +238,30 @@ open class MVRowContent(host: MVNodeView) : MVContent(host) {
             "around" -> 2 * n
             "center" -> n + 1
             "end" -> n
-            else -> max(0, n - 1)
+            else -> if (hasSpacer) max(0, n - 1 - kids.count { it.isSpacer }) else max(0, n - 1)
         }
     }
 
-    fun sizes(p: MVProposal): Array<Pair<Float, Float>> {
+    private fun rowGap(w: Float?, nonSpacerIdealSum: Float): Float {
+        if (justify != null || w == null || !hasSpacer || gapCount <= 0) return gap
+        return min(gap, max(0f, (w - nonSpacerIdealSum) / gapCount))
+    }
+
+    fun sizes(p: MVProposal): Pair<Array<Pair<Float, Float>>, Float> {
         val n = kids.size
-        val w = p.w ?: return Array(n) { if (kids[it].isSpacer) 0f to 0f else kids[it].measureNode(MVProposal(null, p.h)) }
+        val w = p.w ?: return Array(n) { if (kids[it].isSpacer) 0f to 0f else kids[it].measureNode(MVProposal(null, p.h)) } to gap
         val out = Array(n) { 0f to 0f }
-        var remaining = w - gap * gapCount
         class O(val i: Int, val ideal: Pair<Float, Float>?, val pr: Double)
         val order = ArrayList<O>()
+        var nonSpacerIdealSum = 0f
         for ((i, k) in kids.withIndex()) {
             if (k.isSpacer) continue
-            order.add(O(i, if (k.greedyW) null else k.measureNode(MVProposal(null, p.h)), k.priority))
+            val ideal = if (k.greedyW) null else k.measureNode(MVProposal(null, p.h))
+            if (ideal != null) nonSpacerIdealSum += ideal.first
+            order.add(O(i, ideal, k.priority))
         }
+        val effectiveGap = rowGap(w, nonSpacerIdealSum)
+        var remaining = w - effectiveGap * gapCount
         val flexCount = order.count { (kids[it.i].node.flex ?: 0) > 0 }
         var left = order.size - flexCount
         if (order.size > 1) order.sortWith { a, b ->
@@ -290,7 +301,7 @@ open class MVRowContent(host: MVNodeView) : MVContent(host) {
             remaining -= s.first
             left -= 1
         }
-        return out
+        return out to effectiveGap
     }
 
     override fun firstBaseline(): Float? {
@@ -314,8 +325,8 @@ open class MVRowContent(host: MVNodeView) : MVContent(host) {
             }
             return (if (greedyW) w else widest) to (h + gap * max(0, count - 1))
         }
-        val ss = sizes(p)
-        var total = gap * gapCount; var h = 0f
+        val (ss, effectiveGap) = sizes(p)
+        var total = effectiveGap * gapCount; var h = 0f
         for (s in ss) { total += s.first; h = max(h, s.second) }
         if (w != null && greedyW) return w to h
         return total to h
@@ -332,8 +343,9 @@ open class MVRowContent(host: MVNodeView) : MVContent(host) {
             }
             return
         }
-        val ss = sizes(MVProposal(w, innerH))
-        var used = gap * gapCount
+        val (ss, effectiveGap) = sizes(MVProposal(w, innerH))
+        val explicitSpacer = justify == null && hasSpacer
+        var used = effectiveGap * gapCount
         var spacers = 0
         for ((i, k) in kids.withIndex()) { used += ss[i].first; if (k.isSpacer) spacers++ }
         val n = kids.size
@@ -350,14 +362,14 @@ open class MVRowContent(host: MVNodeView) : MVContent(host) {
             if (!k.isSpacer) maxBaseline = max(maxBaseline, k.firstBaseline(ss[i]))
         }
         var cx = x
-        if (justify == "center" || justify == "end") cx += spacerW + gap
+        if (justify == "center" || justify == "end") cx += spacerW + effectiveGap
         for ((i, k) in kids.withIndex()) {
-            if (justify == "between" && i > 0) cx += spacerW + gap
-            if (justify == "around") cx += spacerW + gap
+            if (justify == "between" && i > 0) cx += spacerW + effectiveGap
+            if (justify == "around") cx += spacerW + effectiveGap
             var s = ss[i]
             if (k.isSpacer) {
                 k.place(cx, y, spacerW, 0f)
-                cx += spacerW + gap
+                cx += spacerW + (if (explicitSpacer) 0f else effectiveGap)
                 continue
             }
             if (k.greedyH) s = s.first to h
@@ -368,7 +380,10 @@ open class MVRowContent(host: MVNodeView) : MVContent(host) {
                 else -> y + (h - s.second) / 2
             }
             k.place(cx, ky, s.first, s.second)
-            cx += s.first + gap
+            val advanceGap = if (explicitSpacer) {
+                if ((i + 1 until n).any { !kids[it].isSpacer }) effectiveGap else 0f
+            } else effectiveGap
+            cx += s.first + advanceGap
         }
     }
 }

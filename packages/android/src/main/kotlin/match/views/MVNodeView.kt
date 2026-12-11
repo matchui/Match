@@ -213,7 +213,7 @@ class MVNodeView(context: Context, var node: MatchNode, var env: MVEnv, val ctx:
         var wantsFill = n.fill == true || expanded
         val fo = content.fillOverride
         if (fo != null) wantsFill = fo
-        else if (ctx.theme.surfaceFillsWidth && (kind == MVKind.VStack || kind == MVKind.ZStack) && n.fill != false && (n.surface != null || n.bg != null) && n.surface != "line") wantsFill = true
+        else if (!env.inRow && ctx.theme.surfaceFillsWidth && (kind == MVKind.VStack || kind == MVKind.ZStack) && n.fill != false && (n.surface != null || n.bg != null) && n.surface != "line") wantsFill = true
         fillW = surface && wantsFill && n.w == null
         offsetX = if (surface) MV.dp((n.offsetX ?: 0).toFloat()) else 0f
         offsetY = if (surface) MV.dp((n.offsetY ?: 0).toFloat()) else 0f
