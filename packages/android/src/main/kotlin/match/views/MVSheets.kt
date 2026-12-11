@@ -101,11 +101,12 @@ class MVScreenSource(
 }
 
 object MatchSheets {
-    private var makeCore: ((Context, String) -> MVCore)? = null
-    private var theme: (Context) -> MVTheme = { error("MatchSheets not installed") }
+    // MatchPages opens its pages with the same core, look and activity.
+    internal var makeCore: ((Context, String) -> MVCore)? = null; private set
+    internal var theme: (Context) -> MVTheme = { error("MatchSheets not installed") }; private set
     private var prepareWindow: (Window) -> Unit = {}
-    private var activity: () -> Activity? = { null }
-    private var toastText: (String, String) -> String = { _, v -> v }
+    internal var activity: () -> Activity? = { null }; private set
+    internal var toastText: (String, String) -> String = { _, v -> v }; private set
     /** The sheets open now, newest last, with the screen each draws. */
     private val open = ArrayList<Pair<String, MVSheetDialog>>()
 

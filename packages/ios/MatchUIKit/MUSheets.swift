@@ -9,9 +9,10 @@ import UIKit
 @MainActor
 public enum MUSheets {
     /// The app's core for a screen id (its bundle cascade); nil until `install`.
-    private static var makeCore: ((String) -> any MatchCoreSession)?
+    /// `MUPages` opens its pages with the same core and look.
+    static private(set) var makeCore: ((String) -> any MatchCoreSession)?
     /// How a sheet's page is laid out and painted (theme, padding, `background`: the sheet surface).
-    private static var options: () -> MUPageOptions = { MUPageOptions() }
+    static private(set) var options: () -> MUPageOptions = { MUPageOptions() }
 
     /// Lets bundles open sheets (`sheet.open`, `sheet.close` join the host's caps).
     public static func install(makeCore: @escaping (String) -> any MatchCoreSession,
