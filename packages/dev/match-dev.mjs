@@ -189,20 +189,19 @@ const iosSources = () => {
   const ui = path.join(root, 'OnlyTrails/MatchUI')
   return [
     // The renderer and its theme only (the hosts, live reload and patch store need the whole app).
-    ...['MatchNode', 'MatchFormat', 'MatchTheme', 'MatchUIKitBridge', 'MatchAnim'].map((f) => path.join(ui, f + '.swift')),
+    ...['MatchNode', 'MatchFormat', 'MatchTheme', 'MatchUIKitBridge', 'MatchAnim'].map((f) => path.join(ui, f + '.swift')).filter((p) => fs.existsSync(p)),
     // The host's bar (<Screen title onBack>), as the app draws it; an app without one skips it.
     ...['MatchTitleBar', 'MatchScreenChrome'].map((f) => path.join(ui, f + '.swift')).filter((p) => fs.existsSync(p)),
-    ...['SwipeBack', 'SwipeBack+View'].map((f) => path.join(root, 'OnlyTrails/Support', f + '.swift')).filter((p) => fs.existsSync(p)),
     path.join(ui, 'Generated/MatchSchema.swift'),
     ...['Localization', 'Units', 'AppLanguages.generated'].map((f) => path.join(root, 'OnlyTrails/Support', f + '.swift')),
     // OTDesignSystem.swift and its ios-fast split extensions.
     ...fs.readdirSync(path.join(root, 'OnlyTrails/Support')).filter((f) => /^OTDesignSystem(\+\w+)?\.swift$/.test(f)).map((f) => path.join(root, 'OnlyTrails/Support', f)),
     // Theme.swift and its ios-fast split extensions (Theme+Color/+Font/+UIColor/+View).
     ...fs.readdirSync(path.join(root, 'OnlyTrails/Support')).filter((f) => /^Theme(\+\w+)?\.swift$/.test(f)).map((f) => path.join(root, 'OnlyTrails/Support', f)),
-    path.join(root, 'OnlyTrails/Views/Nav/NavGlass.swift'),
     // Wherever these live today (files get split and retired): found by declaration.
-    ...definingFiles(['enum OTIcon', 'struct FlowLayout', 'enum OTColor']),
-    extracted('ios/Extracted.swift', 'import SwiftUI\n', [['OnlyTrails/Views/Components.swift', 'func otTemplateIcon(', 'extension Image {']]),
+    ...definingFiles(['enum NavInk']),
+    // OTColor's file also colours app models (Difficulty, OTHikeStatus): the palette alone.
+    extracted('ios/OTColor.swift', 'import UIKit\n', [['OnlyTrails/Support/OTColor.swift', 'enum OTColor {']]),
     path.join(here, 'ios/main.swift'),
     path.join(here, 'ios/Shims.swift'),
   ]

@@ -1,10 +1,10 @@
-import SwiftUI
+import MatchUIKit
 import UIKit
 
 // The iOS lane of tools/match-dev: the app's real Match renderer (the UIKit
-// engine, Packages/MatchUIKit, behind OnlyTrails/MatchUI/MatchUIKitBridge's
-// MatchPartsView) and theme files compiled alone into a hidden Mac
-// Catalyst app, so a screen draws through SwiftUI + UIKit without building
+// engine, MatchUIKit, through OnlyTrails/MatchUI/MatchUIKitBridge's
+// MatchFragments) and theme files compiled alone into a hidden Mac
+// Catalyst app, so a screen draws through UIKit without building
 // the app or booting a simulator. It renders what tools/match-dev asks in
 // <dir>/req.json and writes <dir>/out/ios/<seq>-<name>.png plus
 // <dir>/out/ios/done.json, then waits for the next request.
@@ -24,93 +24,130 @@ struct DevRequest: Decodable {
     let rtl: Bool?
 }
 
-struct DevSlot: View {
-    let slot: MatchSlot
-    var body: some View {
-        Text("slot: \(slot.name)")
-            .font(.system(size: 12, design: .monospaced))
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-            .padding(.horizontal, 10)
-            .frame(minWidth: 44, minHeight: 44)
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4])).foregroundStyle(.secondary))
-    }
+/// A slot draws its name in a dashed box (the host has none of the app's slot views).
+@MainActor func devSlot(_ slot: MatchSlot) -> UIView {
+    let label = UILabel()
+    label.text = "slot: \(slot.name)"
+    label.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+    label.textColor = .secondaryLabel
+    label.textAlignment = .center
+    label.translatesAutoresizingMaskIntoConstraints = false
+    label.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+    label.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+    let dash = CAShapeLayer()
+    dash.strokeColor = UIColor.secondaryLabel.cgColor
+    dash.fillColor = nil
+    dash.lineDashPattern = [4, 4]
+    label.layer.addSublayer(dash)
+    DispatchQueue.main.async { dash.path = UIBezierPath(roundedRect: label.bounds.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 12).cgPath }
+    return label
 }
 
-/// As MatchHostView draws a screen by default: lead, peek, body and foot in one engine fragment.
-struct DevScreen: View {
-    let screen: MatchScreen
-    let engine: MatchEngineScreen?
-    let cockpit: Bool
-    var body: some View {
-        let ctx = MatchContext(onTap: { _, _ in }, slot: { (s: MatchSlot) in DevSlot(slot: s) })
-        VStack(alignment: .leading, spacing: OTSpace.lg) {
-            MatchPartsView(screen: engine, parts: [.lead, .peek, .body, .foot], context: ctx, spacing: OTSpace.lg)
-            if let sh = screen.sheet {
-                VStack(alignment: .leading, spacing: OTSpace.lg) {
-                    if let title = sh.title { Text(MatchFormat.string(title)).font(.system(size: 20, weight: .bold)) }
-                    MatchPartsView(screen: engine, parts: [.sheetBody], context: ctx, spacing: OTSpace.lg)
-                    if !sh.foot.isEmpty { MatchPartsView(screen: engine, parts: [.sheetFoot], context: ctx, spacing: 10) }
-                }
-                .padding(20)
-                .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 24))
-            }
-            if let d = screen.dialog { DevAlert(dialog: d) }
-        }
-        .padding(16)
-        .matchColors(cockpit ? .cockpit : .page)
-    }
+/// Some regions of a screen in one engine fragment, as the app's UIKit hosts draw them.
+@MainActor func devFragment(_ engine: MatchEngineScreen?, _ parts: [MatchEnginePart], colors: MatchColors, spacing: CGFloat) -> UIView {
+    let f = MatchFragments.make(colors: colors)
+    f.spacing = spacing
+    f.appSlots { devSlot($0) }
+    f.show(engine, parts)
+    return f
 }
 
-/// The screen's dialog as UIKit draws an alert (MatchHostView presents it with
-/// `.alert`, which a snapshot cannot capture): the same words, roles and order,
-/// in a 270 pt alert after the content. A cancel choice goes last when stacked
-/// and first (left) side by side; destructive is red.
-struct DevAlert: View {
-    let dialog: MatchDialog
-    @Environment(\.colorScheme) private var scheme
-    var body: some View {
-        let ordered = dialog.actions.count > 2
-            ? dialog.actions.filter { $0.style != .cancel } + dialog.actions.filter { $0.style == .cancel }
-            : dialog.actions.filter { $0.style == .cancel } + dialog.actions.filter { $0.style != .cancel }
-        let line = Color.secondary.opacity(0.35)
-        let button = { (b: MatchButton) in
-            Text(b.label.map(MatchFormat.string) ?? "")
-                .font(.system(size: 17, weight: b.style == .cancel ? .semibold : .regular))
-                .foregroundStyle(b.tone == .red ? Color.red : Color.accentColor)
-                .lineLimit(1)
-            .padding(.horizontal, 10)
-            .frame(minWidth: 44, minHeight: 44)
+/// As a page draws a screen by default: lead, peek, body and foot, then its sheet and its
+/// dialog (an alert as UIKit draws one, since a snapshot cannot capture a presented alert).
+@MainActor func devScreen(_ screen: MatchScreen, engine: MatchEngineScreen?, colors: MatchColors) -> UIView {
+    let column = UIStackView()
+    column.axis = .vertical
+    column.alignment = .fill
+    column.spacing = OTSpace.lg
+    column.isLayoutMarginsRelativeArrangement = true
+    column.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16)
+    column.addArrangedSubview(devFragment(engine, [.lead, .peek, .body, .foot], colors: colors, spacing: OTSpace.lg))
+    if let sh = screen.sheet {
+        let card = UIStackView()
+        card.axis = .vertical
+        card.spacing = OTSpace.lg
+        card.isLayoutMarginsRelativeArrangement = true
+        card.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 20, leading: 20, bottom: 20, trailing: 20)
+        card.backgroundColor = UIColor.secondaryLabel.withAlphaComponent(0.12)
+        card.layer.cornerRadius = 24
+        if let title = sh.title {
+            let l = UILabel()
+            l.text = MatchFormat.string(title)
+            l.font = .systemFont(ofSize: 20, weight: .bold)
+            l.numberOfLines = 0
+            card.addArrangedSubview(l)
         }
-        VStack(spacing: 0) {
-            VStack(spacing: 4) {
-                Text(MatchFormat.string(dialog.title)).font(.system(size: 17, weight: .semibold))
-                if let b = dialog.body { Text(MatchFormat.string(b)).font(.system(size: 13)) }
-            }
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, 16).padding(.vertical, 19)
-            Rectangle().fill(line).frame(height: 0.5)
-            if ordered.count > 2 {
-                ForEach(Array(ordered.enumerated()), id: \.offset) { i, b in
-                    if i > 0 { Rectangle().fill(line).frame(height: 0.5) }
-                    button(b)
-                }
-            } else {
-                HStack(spacing: 0) {
-                    ForEach(Array(ordered.enumerated()), id: \.offset) { i, b in
-                        if i > 0 { Rectangle().fill(line).frame(width: 0.5) }
-                        button(b)
-                    }
-                }
-                .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .frame(width: 270)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 28)
-        .background(Color.black.opacity(0.32), in: RoundedRectangle(cornerRadius: 14))
+        card.addArrangedSubview(devFragment(engine, [.sheetBody], colors: colors, spacing: OTSpace.lg))
+        if !sh.foot.isEmpty { card.addArrangedSubview(devFragment(engine, [.sheetFoot], colors: colors, spacing: 10)) }
+        column.addArrangedSubview(card)
     }
+    if let d = screen.dialog { column.addArrangedSubview(devAlert(d)) }
+    return column
+}
+
+/// The dialog as a 270 pt alert: the same words, roles and order. A cancel choice goes last
+/// when stacked and first (left) side by side; destructive is red.
+@MainActor func devAlert(_ dialog: MatchDialog) -> UIView {
+    let ordered = dialog.actions.count > 2
+        ? dialog.actions.filter { $0.style != .cancel } + dialog.actions.filter { $0.style == .cancel }
+        : dialog.actions.filter { $0.style == .cancel } + dialog.actions.filter { $0.style != .cancel }
+    func label(_ text: String, size: CGFloat, weight: UIFont.Weight, color: UIColor = .label) -> UILabel {
+        let l = UILabel()
+        l.text = text
+        l.font = .systemFont(ofSize: size, weight: weight)
+        l.textColor = color
+        l.textAlignment = .center
+        l.numberOfLines = 0
+        return l
+    }
+    func line(vertical: Bool) -> UIView {
+        let v = UIView()
+        v.backgroundColor = UIColor.secondaryLabel.withAlphaComponent(0.35)
+        v.translatesAutoresizingMaskIntoConstraints = false
+        (vertical ? v.widthAnchor : v.heightAnchor).constraint(equalToConstant: 0.5).isActive = true
+        return v
+    }
+    let alert = UIStackView()
+    alert.axis = .vertical
+    let words = UIStackView()
+    words.axis = .vertical
+    words.spacing = 4
+    words.isLayoutMarginsRelativeArrangement = true
+    words.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 19, leading: 16, bottom: 19, trailing: 16)
+    words.addArrangedSubview(label(MatchFormat.string(dialog.title), size: 17, weight: .semibold))
+    if let b = dialog.body { words.addArrangedSubview(label(MatchFormat.string(b), size: 13, weight: .regular)) }
+    alert.addArrangedSubview(words)
+    alert.addArrangedSubview(line(vertical: false))
+    let buttons = UIStackView()
+    buttons.axis = ordered.count > 2 ? .vertical : .horizontal
+    buttons.distribution = ordered.count > 2 ? .fill : .fillProportionally
+    for (i, b) in ordered.enumerated() {
+        if i > 0 { buttons.addArrangedSubview(line(vertical: buttons.axis == .horizontal)) }
+        let l = label(b.label.map(MatchFormat.string) ?? "", size: 17, weight: b.style == .cancel ? .semibold : .regular,
+                      color: b.tone == .red ? .systemRed : .tintColor)
+        l.numberOfLines = 1
+        l.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        buttons.addArrangedSubview(l)
+    }
+    if buttons.axis == .horizontal, let first = buttons.arrangedSubviews.first {
+        for v in buttons.arrangedSubviews where v is UILabel && v !== first { v.widthAnchor.constraint(equalTo: first.widthAnchor).isActive = true }
+    }
+    alert.addArrangedSubview(buttons)
+    alert.backgroundColor = .secondarySystemBackground
+    alert.layer.cornerRadius = 14
+    alert.clipsToBounds = true
+    alert.translatesAutoresizingMaskIntoConstraints = false
+    alert.widthAnchor.constraint(equalToConstant: 270).isActive = true
+    let scrim = UIView()
+    scrim.backgroundColor = UIColor.black.withAlphaComponent(0.32)
+    scrim.layer.cornerRadius = 14
+    scrim.addSubview(alert)
+    NSLayoutConstraint.activate([
+        alert.centerXAnchor.constraint(equalTo: scrim.centerXAnchor),
+        alert.topAnchor.constraint(equalTo: scrim.topAnchor, constant: 28),
+        alert.bottomAnchor.constraint(equalTo: scrim.bottomAnchor, constant: -28),
+    ])
+    return scrim
 }
 
 @MainActor final class Renderer {
@@ -156,46 +193,53 @@ struct DevAlert: View {
             let cockpit = r.colors == "cockpit"
             let json = i < raw.count ? (try? JSONSerialization.data(withJSONObject: raw[i]["screen"] ?? [:])) : nil
             let engine = json.flatMap { MatchEngineScreen.decode($0) }
-            let view = DevScreen(screen: item.screen, engine: engine, cockpit: cockpit)
-                .frame(width: width, alignment: .topLeading)
-                .background(cockpit ? OTDark.cardBG : OT.appBG)
-                .environment(\.dynamicTypeSize, (r.big ?? false) ? .accessibility2 : .large)
-                .environment(\.layoutDirection, (r.rtl ?? false) ? .rightToLeft : .leftToRight)
-                .environment(\.locale, Locale(identifier: r.lproj ?? "en"))
-                .id(UUID())
-            // A screen with a title or a back is drawn the way the app hosts it: in a navigation
-            // stack, through the app's own MatchScreenChrome, so the bar's glass, its back button
-            // and the page behind are the app's (a button in a button or a stray backdrop shows).
+            let colors: MatchColors = cockpit ? .cockpit : .page
+            let page = UIViewController()
+            page.view.backgroundColor = cockpit ? NavInk.cardBG : OTColor.appBG
+            let content = devScreen(item.screen, engine: engine, colors: colors)
+            content.translatesAutoresizingMaskIntoConstraints = false
+            page.view.addSubview(content)
+            // A screen with a title or a back is drawn the way the app hosts it: under a navigation
+            // bar with the title, and the screen's back in place of the system's.
             let barred = item.screen.title != nil || item.screen.backAction != nil
-            let measure = UIHostingController(rootView: view)
-            let contentHeight = measure.sizeThatFits(in: CGSize(width: width, height: 20000)).height
-            let root: AnyView = barred
-                ? AnyView(NavigationStack {
-                    ScrollView { view }
-                        .modifier(MatchScreenChrome(chrome: .navigationBar, title: item.screen.title.map(MatchFormat.string),
-                                                    backAction: item.screen.backAction, tap: { _ in }))
-                        .background(cockpit ? OTDark.cardBG : OT.appBG)
-                  }
-                  .frame(width: width, height: ceil(contentHeight) + 64))
-                : AnyView(view)
-            let host = UIHostingController(rootView: root)
+            let host: UIViewController
+            if barred {
+                let nav = UINavigationController(rootViewController: page)
+                page.navigationItem.title = item.screen.title.map(MatchFormat.string)
+                page.navigationItem.largeTitleDisplayMode = .never
+                if item.screen.backAction != nil {
+                    page.navigationItem.leftBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "chevron.backward"), style: .plain, target: nil, action: nil)
+                }
+                host = nav
+            } else {
+                host = page
+            }
+            NSLayoutConstraint.activate([
+                content.leadingAnchor.constraint(equalTo: page.view.leadingAnchor),
+                content.trailingAnchor.constraint(equalTo: page.view.trailingAnchor),
+                content.topAnchor.constraint(equalTo: barred ? page.view.safeAreaLayoutGuide.topAnchor : page.view.topAnchor),
+            ])
             host.overrideUserInterfaceStyle = style
-            host.view.backgroundColor = .clear
-            host.safeAreaRegions = barred ? .all : []
-            let size = host.sizeThatFits(in: CGSize(width: width, height: 20000))
-            host.view.frame = CGRect(origin: .zero, size: CGSize(width: width, height: ceil(size.height)))
+            host.view.semanticContentAttribute = (r.rtl ?? false) ? .forceRightToLeft : .forceLeftToRight
+            host.traitOverrides.preferredContentSizeCategory = (r.big ?? false) ? .accessibilityLarge : .large
+            window.rootViewController?.addChild(host)
             window.rootViewController?.view.addSubview(host.view)
-            host.view.setNeedsLayout(); host.view.layoutIfNeeded()
+            func fit() {
+                let h = content.systemLayoutSizeFitting(CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+                                                        withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height
+                host.view.frame = CGRect(x: 0, y: 0, width: width, height: ceil(h) + (barred ? 64 : 0))
+                host.view.setNeedsLayout(); host.view.layoutIfNeeded()
+            }
+            fit()
             try? await Task.sleep(for: .milliseconds(120))
-            host.view.setNeedsLayout(); host.view.layoutIfNeeded()
-            let fitted = host.sizeThatFits(in: CGSize(width: width, height: 20000))
-            if abs(fitted.height - host.view.bounds.height) > 0.5 { host.view.frame.size.height = ceil(fitted.height); host.view.layoutIfNeeded(); try? await Task.sleep(for: .milliseconds(40)) }
+            fit()
             let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 2; fmt.opaque = true
             let bounds = host.view.bounds
             let img = UIGraphicsImageRenderer(size: bounds.size, format: fmt).image { _ in
                 host.view.drawHierarchy(in: bounds, afterScreenUpdates: true)
             }
             host.view.removeFromSuperview()
+            host.removeFromParent()
             let safe = item.name.map { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" ? $0 : "_" }
             let name = "\(r.seq)-\(String(safe)).png"
             try? img.pngData()?.write(to: out.appendingPathComponent(name))
