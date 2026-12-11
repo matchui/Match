@@ -390,40 +390,82 @@ open class MVRowContent(host: MVNodeView) : MVContent(host) {
 
 
 /** A button menu or a cm context menu: item labels in order with their icon (a lit item's check) and
- *  tone, disabled items greyed (compose's DropdownMenu items; iOS UIMenu). */
+ *  tone, disabled items greyed (compose's DropdownMenu items; iOS UIMenu). A list popup on the system's
+ *  menu surface, never taller than the room between the system bars (an edge-to-edge window's
+ *  PopupMenu would run under the status bar), scrolling when its items need more. */
 fun showButtonMenu(anchor: View, items: List<match.MatchButton>, ctx: MVContext) {
-    val popup = android.widget.PopupMenu(anchor.context, anchor)
+    val c = anchor.context
     val size = MV.dp(24f).toInt()
     // The popup is drawn by the system in its own theme, not on the screen's surface: an untoned icon
     // takes the popup's text colour, not the screen's ink (light ink on a dark sheet).
-    val a = anchor.context.obtainStyledAttributes(intArrayOf(android.R.attr.textColorPrimary))
+    val a = c.obtainStyledAttributes(intArrayOf(android.R.attr.textColorPrimary))
     val menuInk = a.getColor(0, Color.BLACK)
     a.recycle()
-    items.forEachIndexed { i, item ->
-        val on = !(item.off ?: false)
-        val tone = MV.tone(ctx.theme, item.tone)?.takeIf { on }
-        val label = item.label?.renderedString ?: ""
-        val title: CharSequence = if (tone == null) label else android.text.SpannableString(label).also {
-            it.setSpan(android.text.style.ForegroundColorSpan(tone), 0, label.length, 0)
-        }
-        val mi = popup.menu.add(0, i, i, title)
-        mi.isEnabled = on
-        item.icon?.let { ctx.theme.icon(it) }?.let { path ->
-            mi.icon = android.graphics.drawable.ShapeDrawable(android.graphics.drawable.shapes.PathShape(path, 24f, 24f)).apply {
+    val indent = items.any { it.icon != null }
+    val rows = items.map { item -> menuRow(c, item, ctx, menuInk, if (indent) size else 0) }
+    val popup = android.widget.ListPopupWindow(c)
+    popup.anchorView = anchor
+    popup.isModal = true
+    popup.setAdapter(object : android.widget.BaseAdapter() {
+        override fun getCount() = rows.size
+        override fun getItem(position: Int) = items[position]
+        override fun getItemId(position: Int) = position.toLong()
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup?) = rows[position]
+        override fun areAllItemsEnabled() = false
+        override fun isEnabled(position: Int) = !(items[position].off ?: false)
+    })
+    popup.setOnItemClickListener { _, _, position, _ ->
+        popup.dismiss()
+        items[position].tap?.let { ctx.onTap(it.action, it.arg) }
+    }
+    val unbounded = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+    var w = 0; var h = 0
+    for (r in rows) { r.measure(unbounded, unbounded); w = maxOf(w, r.measuredWidth); h += r.measuredHeight }
+    val pad = MV.dp(8f).toInt()
+    popup.setContentWidth(maxOf(w, MV.dp(112f).toInt()))
+    // Room above and below the anchor inside the system bars (and a cutout).
+    val wi = anchor.rootWindowInsets
+    @Suppress("DEPRECATION")
+    val bars: Pair<Int, Int> = when {
+        wi == null -> 0 to 0
+        android.os.Build.VERSION.SDK_INT >= 30 -> wi.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout()).let { it.top to it.bottom }
+        else -> wi.systemWindowInsetTop to wi.systemWindowInsetBottom
+    }
+    val loc = IntArray(2).also { anchor.getLocationInWindow(it) }
+    val screenH = anchor.rootView.height
+    val above = loc[1] - bars.first - pad
+    val below = screenH - bars.second - loc[1] - anchor.height - pad
+    val content = h + 2 * pad
+    if (content > below) popup.height = minOf(content, maxOf(above, below))
+    popup.show()
+}
+
+private fun menuRow(c: android.content.Context, item: match.MatchButton, ctx: MVContext, menuInk: Int, size: Int): View {
+    val on = !(item.off ?: false)
+    val tone = MV.tone(ctx.theme, item.tone)?.takeIf { on }
+    val label = item.label?.renderedString ?: ""
+    return android.widget.TextView(c).apply {
+        text = label
+        setTextColor(tone ?: menuInk)
+        textSize = 16f
+        alpha = if (on) 1f else 0.38f
+        minHeight = MV.dp(48f).toInt()
+        gravity = android.view.Gravity.CENTER_VERTICAL
+        val side = MV.dp(12f).toInt()
+        setPaddingRelative(side, 0, MV.dp(16f).toInt(), 0)
+        compoundDrawablePadding = side
+        val icon = item.icon?.takeIf { size > 0 }?.let { ctx.theme.icon(it) }?.let { path ->
+            android.graphics.drawable.ShapeDrawable(android.graphics.drawable.shapes.PathShape(path, 24f, 24f)).apply {
                 intrinsicWidth = size; intrinsicHeight = size
+                setBounds(0, 0, size, size)
                 paint.color = tone ?: menuInk
-                if (!on) alpha = 97 // the system's disabled 0.38
             }
         }
+        // Rows with no icon keep the label column of the rows that have one.
+        val blank = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT).apply { setBounds(0, 0, size, size) }
+        setCompoundDrawablesRelative(icon ?: blank.takeIf { size > 0 }, null, null, null)
+        layoutParams = android.widget.AbsListView.LayoutParams(-1, -2)
     }
-    if (android.os.Build.VERSION.SDK_INT >= 29) popup.setForceShowIcon(true)
-    popup.setOnMenuItemClickListener { mi ->
-        val item = items[mi.itemId]
-        val t = item.tap
-        if (t != null) ctx.onTap(t.action, t.arg)
-        true
-    }
-    popup.show()
 }
 
 
