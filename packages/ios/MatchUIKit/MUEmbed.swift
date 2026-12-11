@@ -113,6 +113,74 @@ public struct MUInputLook {
         colorCache.removeAll()
         gradientCache.removeAll()
     }
+
+    /// Installs Match's standard button/menu/input looks, surface fills, and layout defaults
+    /// using the palette tones already populated in `tones` / `fills`.
+    public func applyStandardLooks(
+        buttonStyles: [String] = ["primary", "glass-prominent", "glass", "plain", "outline", "cancel", "chip", "round", "icon", "tool"],
+        avatarHues: [UInt32] = [0xE2725B, 0xE9A23B, 0x58B368, 0x3FA7A0, 0x4F8FE6, 0x8F6FE0, 0xD0609A]
+    ) {
+        if let raised = tones["raised"], let line = tones["line"] {
+            surfaces = ["default": raised, "elevated": raised, "inset": raised.withAlphaComponent(0.6), "line": line]
+            surfaceBorders = ["default": line, "elevated": line]
+        }
+        surfaceFillsWidth = true
+        monoIsMonospaced = true
+
+        func look(_ style: String) -> MUButtonLook {
+            let chip = style == "chip", icon = style == "icon"
+            var l = MUButtonLook(
+                padH: icon ? 0 : (chip ? 12 : (style == "plain" ? 4 : 16)),
+                padV: icon ? 0 : (chip ? 6 : (style == "plain" ? 4 : 11)),
+                radius: chip || style == "round" || icon ? 999 : 14,
+                labelSize: chip ? 13 : 15,
+                iconSize: chip ? 12 : (icon ? 17 : 15)
+            )
+            switch style {
+            case "primary", "glass-prominent": l.fill = "glass-pair"; l.ink = "pair"
+            case "glass": l.fill = "glass"
+            case "plain": l.fill = nil
+            default: l.fill = "raised"
+            }
+            if style == "outline" || chip { l.outline = "line" }
+            if icon { l.hidesLabel = true; l.minWidth = 42; l.minHeight = 42 }
+            l.fillsWidth = ["primary", "outline", "cancel", "glass", "glass-prominent"].contains(style)
+            return l
+        }
+        var looks: [String: MUButtonLook] = [:]
+        for s in buttonStyles { looks[s] = look(s) }
+        var litChip = look("chip")
+        litChip.fill = "pair"; litChip.ink = "pair"; litChip.outline = nil
+        looks["chip.lit"] = litChip
+        looks[""] = look("tool")
+
+        var menuFill = MUButtonLook(padH: 12, padV: 6, radius: 999, labelSize: 13, labelWeight: .bold, iconSize: 13, iconWeight: .bold, fill: "green", ink: "greenInk")
+        menuFill.minHeight = 32
+        let menuChip = MUButtonLook(padH: 12, padV: 6, radius: 999, labelSize: 13, iconSize: 12, gap: 5, fill: "raised", ink: "tone:ink", outline: "line")
+        var menuLink = MUButtonLook(padH: 11, padV: 6, radius: 999, labelSize: 13, iconSize: 12, gap: 5, fill: nil, ink: "tone:green")
+        menuLink.minHeight = 32
+        var menuCircle = MUButtonLook(padH: 0, padV: 0, radius: 999, iconSize: 17, iconWeight: .bold, fill: "glass", ink: "tone:ink")
+        menuCircle.hidesLabel = true; menuCircle.minWidth = 50; menuCircle.minHeight = 50; menuCircle.fallbackIcon = "ellipsis"
+        for (name, base) in [("fill", menuFill), ("chip", menuChip), ("link", menuLink)] {
+            looks["menu." + name] = base
+            var compact = base
+            compact.hidesLabel = true; compact.padH = 9; compact.gap = 0
+            looks["menu." + name + ".compact"] = compact
+        }
+        looks["menu.circle"] = menuCircle
+        buttonLooks = looks
+        disabledButtonAlpha = 0.45 * 0.5
+        var input = MUInputLook()
+        input.border = "line"
+        inputLook = input
+        avatarColors = avatarHues.map {
+            UIColor(red: CGFloat(($0 >> 16) & 0xFF) / 255, green: CGFloat(($0 >> 8) & 0xFF) / 255, blue: CGFloat($0 & 0xFF) / 255, alpha: 1)
+        }
+        barHeight = 6
+        glassTintAlpha = 0.28
+        flexSpacersShare = true
+        dimsDisabledControls = false
+    }
 }
 
 public extension UIView {

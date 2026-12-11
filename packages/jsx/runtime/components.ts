@@ -1082,3 +1082,170 @@ export function Badge(props: {
     tone: props.tone,
   });
 }
+
+/** Indeterminate activity spinner (replaces native `loading` / `status_spinner` slots). */
+export function Spinner(props: { id?: string; tone?: Tone; label?: TextProp } = {}) {
+  return jsx('input', { id: props.id, kind: 'progress', tone: props.tone, label: props.label });
+}
+
+const B64_LOOKUP = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+function decodeRouteSketch(sketch: string): Array<[number, number]> {
+  const s = sketch.replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/, '');
+  const bytes: number[] = [];
+  let acc = 0, bits = 0;
+  for (let i = 0; i < s.length; i++) {
+    const v = B64_LOOKUP.indexOf(s[i]);
+    if (v < 0) continue;
+    acc = (acc << 6) | v;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      bytes.push((acc >> bits) & 0xff);
+    }
+  }
+  const out: Array<[number, number]> = [];
+  for (let i = 0; i + 1 < bytes.length; i += 2) {
+    out.push([bytes[i] / 255, 1 - bytes[i + 1] / 255]);
+  }
+  return out;
+}
+
+/** Normalized 2D polyline / route sketch rendered via the engine's native vector layer. */
+export function RouteSketch(props: {
+  id?: string;
+  points?: Array<[number, number]>;
+  /** Server base64url 0..255 byte-pair route sketch (decoded automatically when `points` is absent). */
+  sketch?: string;
+  secondary?: Array<[number, number]>;
+  /** Treat input pairs as `[lat, lon]` geographic coordinates (cos-lat aspect projection). */
+  geo?: boolean;
+  /** Draw a soft wide halo stroke under the main line. */
+  halo?: boolean;
+  /** Draw a ringed start dot at the beginning of `points`. */
+  startDot?: boolean;
+  w?: number;
+  h?: number;
+  pad?: number;
+  stroke?: string;
+  secondaryStroke?: string;
+  secondaryOpacity?: number;
+  strokeWidth?: number;
+  radius?: number;
+  bg?: string;
+  border?: string;
+  borderWidth?: number;
+}) {
+  const w = props.w ?? 56;
+  const h = props.h ?? 56;
+  const pad = props.pad ?? 6;
+  const rawMain = props.points && props.points.length >= 2
+    ? props.points
+    : (props.sketch ? decodeRouteSketch(props.sketch) : []);
+  const isGeo = Boolean(props.geo && props.points && props.points.length >= 2);
+  const rawAll = props.secondary ? rawMain.concat(props.secondary) : rawMain;
+  let cosLat = 1;
+  if (isGeo && rawAll.length > 0) {
+    let minLat = Infinity, maxLat = -Infinity;
+    for (const [lat] of rawAll) {
+      if (lat < minLat) minLat = lat;
+      if (lat > maxLat) maxLat = lat;
+    }
+    cosLat = Math.max(0.15, Math.cos(((minLat + maxLat) / 2) * (Math.PI / 180)));
+  }
+  const toXY = (pts: Array<[number, number]>): Array<[number, number]> =>
+    isGeo ? pts.map(([lat, lon]) => [lon * cosLat, lat]) : pts;
+  const main = toXY(rawMain);
+  const sec = props.secondary ? toXY(props.secondary) : undefined;
+  const all = sec ? main.concat(sec) : main;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const [x, y] of all) {
+    if (x < minX) minX = x; if (x > maxX) maxX = x;
+    if (y < minY) minY = y; if (y > maxY) maxY = y;
+  }
+  const spanX = Math.max(1e-6, maxX - minX);
+  const spanY = Math.max(1e-6, maxY - minY);
+  const scale = Math.min((w - 2 * pad) / spanX, (h - 2 * pad) / spanY);
+  const ox = (w - spanX * scale) / 2;
+  const oy = (h - spanY * scale) / 2;
+  const pt = (x: number, y: number): [number, number] => [ox + (x - minX) * scale, oy + (maxY - y) * scale];
+  const toPath = (pts: Array<[number, number]>) =>
+    pts.map(([x, y], i) => {
+      const [px, py] = pt(x, y);
+      return `${i === 0 ? 'M' : 'L'}${px.toFixed(1)} ${py.toFixed(1)}`;
+    }).join(' ');
+  const paths: Array<{ d: string; s: string; sw: number; lc: 'r'; lj: 'r'; o?: number }> = [];
+  const sw = props.strokeWidth ?? 2.5;
+  const stroke = props.stroke ?? '#5AAE2E';
+  if (sec && sec.length >= 2) {
+    const entry: { d: string; s: string; sw: number; lc: 'r'; lj: 'r'; o?: number } = {
+      d: toPath(sec),
+      s: props.secondaryStroke ?? '#8E9994',
+      sw: sw * 0.9,
+      lc: 'r',
+      lj: 'r',
+    };
+    if (props.secondaryOpacity !== undefined) entry.o = props.secondaryOpacity;
+    paths.push(entry);
+  }
+  if (main.length >= 2) {
+    const mainD = toPath(main);
+    if (props.halo) {
+      paths.push({ d: mainD, s: stroke, sw: sw * 2.4, lc: 'r', lj: 'r', o: 0.22 });
+    }
+    paths.push({ d: mainD, s: stroke, sw, lc: 'r', lj: 'r' });
+    if (props.startDot) {
+      const [sx, sy] = pt(main[0][0], main[0][1]);
+      const d = `M${sx.toFixed(1)} ${sy.toFixed(1)} L${(sx + 0.05).toFixed(2)} ${sy.toFixed(1)}`;
+      paths.push({ d, s: '#FFFFFF', sw: 7, lc: 'r', lj: 'r' });
+      paths.push({ d, s: stroke, sw: 4.5, lc: 'r', lj: 'r' });
+    }
+  }
+  let hash = 2166136261;
+  for (const p of paths) for (let i = 0; i < p.d.length; i++) hash = Math.imul(hash ^ p.d.charCodeAt(i), 16777619);
+  const vecId = `sketch_${(hash >>> 0).toString(36)}`;
+  return jsx('image', {
+    id: props.id,
+    svg: { id: vecId, vb: [0, 0, w, h], p: paths },
+    w,
+    h,
+    radius: props.radius ?? 12,
+    bg: props.bg,
+    border: props.border,
+    borderWidth: props.borderWidth,
+  });
+}
+
+/** Horizontal scrolling photo rail (replaces native `photo_rail` / `marking_photos` slots). */
+export function PhotoRail(props: {
+  id?: string;
+  items: Array<{ id: string; url: string }>;
+  tileW?: number;
+  tileH?: number;
+  gap?: number;
+  radius?: number;
+  action?: string;
+  onSelect?: (id: string) => void;
+}) {
+  const tw = props.tileW ?? 220;
+  const th = props.tileH ?? 132;
+  const r = props.radius ?? 14;
+  return jsx('row', {
+    id: props.id,
+    scroll: true,
+    gap: props.gap ?? 10,
+    children: props.items.map((item) =>
+      jsx('image', {
+        id: item.id,
+        src: item.url,
+        w: tw,
+        h: th,
+        radius: r,
+        fit: 'cover',
+        action: props.action,
+        arg: props.action ? item.id : undefined,
+        onTap: props.onSelect ? () => props.onSelect!(item.id) : undefined,
+      })
+    ),
+  });
+}

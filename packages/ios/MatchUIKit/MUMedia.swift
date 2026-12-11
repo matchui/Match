@@ -399,3 +399,98 @@ final class MUSlotContent: MUBoxContent {
 @MainActor public protocol MUSlotUpdating: AnyObject {
     func update(slot: MatchSlot)
 }
+
+public extension MatchSlot {
+    /// The fixed host size the core asked for (`box:[w,h]`); zero leaves that axis free.
+    var boxSize: (width: CGFloat?, height: CGFloat?) {
+        let b = box ?? []
+        let w = b.count > 0 && b[0] > 0 ? CGFloat(b[0]) : nil
+        let h = b.count > 1 && b[1] > 0 ? CGFloat(b[1]) : nil
+        return (w, h)
+    }
+
+    /// Typed accessor for key/value props emitted by a screen (`"p": { ... }`).
+    func prop(_ key: String) -> String? { (props ?? [:])[key] }
+
+    func boolProp(_ key: String) -> Bool {
+        let v = prop(key)
+        return v == "1" || v == "true"
+    }
+}
+
+/// Wraps any `UIView` so `MUSlotContent` updates it automatically on later renders without
+/// requiring the view itself to conform to `MUSlotUpdating` or maintaining a manual view cache.
+@MainActor
+public final class MUSlotBox<Content: UIView>: UIView, MUSlotUpdating, MUSlotHugging {
+    public let content: Content
+    private let onUpdate: (Content, MatchSlot) -> Void
+
+    public init(_ content: Content, update: @escaping (Content, MatchSlot) -> Void) {
+        self.content = content
+        self.onUpdate = update
+        super.init(frame: .zero)
+        backgroundColor = .clear
+        addSubview(content)
+    }
+
+    @available(*, unavailable)
+    public required init?(coder: NSCoder) { fatalError("made in code") }
+
+    public var idealSlotWidth: CGFloat? { (content as? MUSlotHugging)?.idealSlotWidth }
+
+    public func update(slot: MatchSlot) {
+        onUpdate(content, slot)
+        invalidateIntrinsicContentSize()
+        setNeedsLayout()
+        muSlotSizeChanged()
+    }
+
+    public override var intrinsicContentSize: CGSize { content.intrinsicContentSize }
+    public override func sizeThatFits(_ size: CGSize) -> CGSize { content.sizeThatFits(size) }
+    public override func layoutSubviews() {
+        super.layoutSubviews()
+        content.frame = bounds
+    }
+}
+
+/// Base class for width-dependent UIKit slot views: tracks the last laid-out width, exposes
+/// `intrinsicContentSize` from `slotHeight(forWidth:)`, and notifies the Match layout when height changes.
+@MainActor
+open class MUSlotSizingView: UIView {
+    private var lastWidth: CGFloat = 0
+    private var cachedHeight: CGFloat = 0
+
+    open func slotHeight(forWidth width: CGFloat) -> CGFloat { 0 }
+    open func layoutSlotContent(width: CGFloat, height: CGFloat) {}
+
+    public func slotSizeChanged() {
+        let w = bounds.width > 0 ? bounds.width : (lastWidth > 0 ? lastWidth : 360)
+        cachedHeight = slotHeight(forWidth: w)
+        invalidateIntrinsicContentSize()
+        setNeedsLayout()
+        muSlotSizeChanged()
+    }
+
+    open override var intrinsicContentSize: CGSize {
+        let w = bounds.width > 0 ? bounds.width : (lastWidth > 0 ? lastWidth : 360)
+        return CGSize(width: UIView.noIntrinsicMetric, height: slotHeight(forWidth: w))
+    }
+
+    open override func sizeThatFits(_ size: CGSize) -> CGSize {
+        let w = size.width > 0 ? size.width : 360
+        return CGSize(width: w, height: slotHeight(forWidth: w))
+    }
+
+    open override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.width > 0 else { return }
+        let h = slotHeight(forWidth: bounds.width)
+        layoutSlotContent(width: bounds.width, height: h)
+        if abs(bounds.width - lastWidth) > 0.5 || abs(h - cachedHeight) > 0.5 {
+            lastWidth = bounds.width
+            cachedHeight = h
+            invalidateIntrinsicContentSize()
+            muSlotSizeChanged()
+        }
+    }
+}

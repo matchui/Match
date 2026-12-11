@@ -3,6 +3,67 @@ import UIKit
 import MatchCore
 #endif
 
+public enum MUSheetDetent {
+    case medium
+    case large
+    case fraction(CGFloat)
+
+    @MainActor
+    func uiDetent() -> UISheetPresentationController.Detent {
+        switch self {
+        case .medium: return .medium()
+        case .large: return .large()
+        case .fraction(let f):
+            return .custom(identifier: .init("mu_frac_\(Int((f * 100).rounded()))")) { $0.maximumDetentValue * f }
+        }
+    }
+}
+
+public extension MUPageController {
+    /// Configures nav-bar title and optional Cancel (leading) / Done (trailing) dismiss buttons.
+    @discardableResult
+    func configureBar(title: String? = nil, cancel: Bool = false, doneTitle: String? = nil, onDismiss: (() -> Void)? = nil) -> Self {
+        if let title { navigationItem.title = title }
+        navigationItem.largeTitleDisplayMode = .never
+        let close: () -> Void = onDismiss ?? { [weak self] in self?.dismiss(animated: true) }
+        if cancel {
+            navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { _ in close() })
+        }
+        if let doneTitle {
+            navigationItem.rightBarButtonItem = UIBarButtonItem(title: doneTitle, primaryAction: UIAction { _ in close() })
+        }
+        return self
+    }
+
+    /// Wraps this page in a navigation controller configured as a page sheet with detents and grabber.
+    func asSheet(
+        title: String? = nil,
+        cancel: Bool = false,
+        doneTitle: String? = nil,
+        detents: [MUSheetDetent] = [.medium, .large],
+        selectedIndex: Int? = nil,
+        grabber: Bool = true,
+        background: UIColor? = nil,
+        maxTextSize: UIContentSizeCategory? = .accessibilityLarge
+    ) -> UINavigationController {
+        configureBar(title: title, cancel: cancel, doneTitle: doneTitle)
+        let nav = UINavigationController(rootViewController: self)
+        nav.navigationBar.prefersLargeTitles = false
+        if let background { nav.view.backgroundColor = background }
+        nav.modalPresentationStyle = .pageSheet
+        if let sheet = nav.sheetPresentationController {
+            let uiDetents = detents.map { $0.uiDetent() }
+            sheet.detents = uiDetents
+            if let idx = selectedIndex, uiDetents.indices.contains(idx) {
+                sheet.selectedDetentIdentifier = uiDetents[idx].identifier
+            }
+            sheet.prefersGrabberVisible = grabber
+        }
+        if let maxTextSize { nav.view.maximumContentSizeCategory = maxTextSize }
+        return nav
+    }
+}
+
 /// Where a Match screen's `<Screen title onBack>` is drawn on a UIKit page.
 public enum MUPageChrome {
     case none
@@ -40,6 +101,10 @@ open class MUPageController: UIViewController {
 
     /// The app's UIKit view for a slot; nil draws the engine's placeholder.
     public var slotView: (MatchSlot) -> UIView? { get { screenDriver.slot } set { screenDriver.slot = newValue } }
+    public func registerSlot(_ name: String, _ make: @escaping (MatchSlot) -> UIView?) { screenDriver.registerSlot(name, make) }
+    public func registerSlot<V: UIView>(_ name: String, make: @escaping (MatchSlot) -> V, update: @escaping (V, MatchSlot) -> Void) {
+        screenDriver.registerSlot(name, make: make, update: update)
+    }
     /// [Layout.fit]: the content's height may have changed.
     public var onHeightChange: (() -> Void)?
     /// Drawn instead of the screen when the bundle gives none (it faulted on every tier).

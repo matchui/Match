@@ -272,6 +272,7 @@ class MVInputContent(host: MVNodeView) : MVContent(host) {
     private var field: EditText? = null
     private var seek: android.widget.SeekBar? = null
     private var slide: MVSlideView? = null
+    private var progress: android.widget.ProgressBar? = null
     private val labelView = MVTextView(host)
     private var label: CharSequence = ""
     private var hasLabel = false
@@ -279,6 +280,7 @@ class MVInputContent(host: MVNodeView) : MVContent(host) {
     private var setting = false
     private var minV = 0f
     private var maxV = 100f
+    private var liveSlider = false
     private var fieldBg = android.graphics.drawable.GradientDrawable()
 
     override val greedyW: Boolean get() = true
@@ -289,6 +291,10 @@ class MVInputContent(host: MVNodeView) : MVContent(host) {
         kind = inp.kind ?: "text"
         action = node.tap?.action
         val off = inp.off == true || node.disabled == true
+        if (kind != "slide") { slide?.let(host::removeView); slide = null }
+        if (kind != "slider") { seek?.let(host::removeView); seek = null }
+        if (kind != "progress") { progress?.let(host::removeView); progress = null }
+        if (kind == "slide" || kind == "slider" || kind == "progress") { field?.let(host::removeView); field = null; labelView.parent?.let { host.removeView(labelView) } }
         when (kind) {
             "slide" -> {
                 val v = slide ?: MVSlideView(host).also { slide = it; host.addView(it) }
@@ -307,11 +313,14 @@ class MVInputContent(host: MVNodeView) : MVContent(host) {
             }
             "slider" -> {
                 minV = (inp.min ?: 0.0).toFloat(); maxV = (inp.max ?: 100.0).toFloat()
+                liveSlider = inp.live == true
                 val sb = seek ?: android.widget.SeekBar(host.context).also { sb ->
                     seek = sb; host.addView(sb)
                     sb.max = 1000
                     sb.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
-                        override fun onProgressChanged(s: android.widget.SeekBar, p: Int, fromUser: Boolean) {}
+                        override fun onProgressChanged(s: android.widget.SeekBar, p: Int, fromUser: Boolean) {
+                            if (fromUser && liveSlider) action?.let { ctx.onTap(it, (minV + (maxV - minV) * p / 1000f).toString()) }
+                        }
                         override fun onStartTrackingTouch(s: android.widget.SeekBar) {}
                         override fun onStopTrackingTouch(s: android.widget.SeekBar) {
                             action?.let { ctx.onTap(it, (minV + (maxV - minV) * s.progress / 1000f).toString()) }
@@ -323,6 +332,17 @@ class MVInputContent(host: MVNodeView) : MVContent(host) {
                 val tint = android.content.res.ColorStateList.valueOf(MV.tone(ctx.theme, node.tone) ?: ctx.theme.tint ?: MV.tone(ctx.theme, "green") ?: Color.GREEN)
                 sb.progressTintList = tint; sb.thumbTintList = tint
                 sb.isEnabled = !off
+                hasLabel = false
+            }
+            "progress" -> {
+                val pb = progress ?: android.widget.ProgressBar(host.context).also { pb ->
+                    progress = pb; host.addView(pb)
+                }
+                val v = inp.value?.toFloatOrNull()
+                pb.isIndeterminate = v == null
+                if (v != null) { pb.max = 1000; pb.progress = (v.coerceIn(0f, 1f) * 1000f).toInt() }
+                val tint = android.content.res.ColorStateList.valueOf(MV.tone(ctx.theme, node.tone) ?: ctx.theme.tint ?: MV.tone(ctx.theme, "dim") ?: Color.GRAY)
+                pb.indeterminateTintList = tint; pb.progressTintList = tint
                 hasLabel = false
             }
             else -> configureField(node, inp, off)
@@ -404,6 +424,7 @@ class MVInputContent(host: MVNodeView) : MVContent(host) {
         return when (kind) {
             "slide" -> w to MV.dp(64f)
             "slider" -> w to MV.dp(44f)
+            "progress" -> MV.dp(28f) to MV.dp(28f)
             else -> w to (fieldHeight(w) + if (hasLabel) labelSize(w)[1] + labelGap else 0f)
         }
     }
@@ -415,6 +436,13 @@ class MVInputContent(host: MVNodeView) : MVContent(host) {
                 sb.measure(View.MeasureSpec.makeMeasureSpec(w.toInt(), View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h.toInt(), View.MeasureSpec.AT_MOST))
                 val top = y + (h - sb.measuredHeight) / 2
                 sb.layout(x.toInt(), top.toInt(), (x + w).toInt(), (top + sb.measuredHeight).toInt())
+            }
+            "progress" -> progress?.let { pb ->
+                val s = min(w, h).toInt().coerceAtLeast(1)
+                pb.measure(View.MeasureSpec.makeMeasureSpec(s, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(s, View.MeasureSpec.EXACTLY))
+                val left = x + (w - s) / 2
+                val top = y + (h - s) / 2
+                pb.layout(left.toInt(), top.toInt(), (left + s).toInt(), (top + s).toInt())
             }
             else -> {
                 var top = y

@@ -80,6 +80,126 @@ class MVTheme {
     val gradientCache = HashMap<String, MVBackdrop?>()
 
     companion object { val standard = MVTheme() }
+
+    /** Encodes Android's configuration as Match's `env` JSON (`useEnv()`). */
+    object Env {
+        fun json(context: android.content.Context, top: Int = 0, bottom: Int = 0, locale: String = "en"): String {
+            val config = context.resources.configuration
+            val motionOff = android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+            val dark = (config.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
+            return org.json.JSONObject()
+                .put("w", config.screenWidthDp).put("h", config.screenHeightDp).put("top", top).put("bottom", bottom)
+                .put("scheme", if (dark) "dark" else "light")
+                .put("dynamicType", dynamicType(config.fontScale))
+                .put("reduceMotion", motionOff)
+                .put("sizeClass", if (config.screenWidthDp >= 600) "regular" else "compact")
+                .put("locale", locale)
+                .put("rtl", config.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL)
+                .toString()
+        }
+
+        fun dynamicType(fontScale: Float): String = when {
+            fontScale < 0.88f -> "small"
+            fontScale < 0.97f -> "medium"
+            fontScale < 1.06f -> "large"
+            fontScale < 1.18f -> "xLarge"
+            fontScale < 1.29f -> "xxLarge"
+            fontScale < 1.5f -> "xxxLarge"
+            fontScale < 1.8f -> "accessibility1"
+            fontScale < 2.1f -> "accessibility2"
+            else -> "accessibility3"
+        }
+    }
+
+    /** Installs Match's standard surfaces, text styles, button/menu/input looks, and layout defaults from `tones`. */
+    fun applyStandardLooks() {
+        val raised = tones["raised"] ?: 0xFFFFFFFF.toInt()
+        val line = tones["line"] ?: 0x22000000
+        val bg = tones["background"] ?: raised
+        val ink = tones["ink"] ?: 0xFF111815.toInt()
+        val soft = tones["soft"] ?: ink
+        val dim = tones["dim"] ?: soft
+        val green = tones["green"] ?: 0xFF2E7D32.toInt()
+        val insetRaised = (raised and 0x00FFFFFF) or (((((raised ushr 24) and 0xFF) * 0.6f).toInt()) shl 24)
+
+        surfaces = mapOf("raised" to raised, "default" to raised, "elevated" to raised, "inset" to insetRaised, "line" to line, "page" to bg)
+        surfaceBorders = mapOf("default" to line, "elevated" to line, "glass" to line)
+
+        fun ts(size: Float, weight: String, color: Int) = MVTextStyle(size, weight, color = "#%06X".format(0xFFFFFF and color))
+        textStyles = mapOf(
+            "display" to ts(32f, "heavy", ink),
+            "title" to ts(17f, "heavy", ink),
+            "sub" to ts(13f, "regular", dim),
+            "body" to ts(15f, "semibold", ink),
+            "label" to ts(13f, "semibold", soft),
+            "caption" to ts(12f, "regular", dim),
+            "hero" to ts(34f, "bold", ink).also { it.tabular = true },
+            "value" to ts(17f, "bold", ink).also { it.tabular = true },
+            "lead" to ts(15f, "bold", ink),
+            "detail" to ts(13f, "regular", dim),
+            "mono" to ts(13f, "regular", ink).also { it.mono = true },
+            "button" to ts(15f, "semibold", ink),
+            "eyebrow" to ts(11f, "heavy", dim).also { it.caps = true },
+            "badge" to ts(10f, "heavy", green).also { it.caps = true },
+        )
+
+        fun look(chip: Boolean, icon: Boolean, fill: String?, fillsWidth: Boolean): MVButtonLook {
+            val l = MVButtonLook(
+                padH = if (icon) 0f else if (chip) 12f else 16f,
+                padV = if (icon) 0f else if (chip) 6f else 11f,
+                radius = if (chip || icon) 999f else 14f,
+                labelSize = if (chip) 13f else 15f,
+                iconSize = if (chip) 14f else 18f,
+                fill = fill, ink = "pair",
+            )
+            if (chip) l.outline = "line"
+            if (icon) { l.hidesLabel = true; l.minWidth = 42f; l.minHeight = 42f }
+            else l.minHeight = if (chip) 32f else 44f
+            l.fillsWidth = fillsWidth
+            return l
+        }
+        val looks = HashMap<String, MVButtonLook>()
+        looks["primary"] = look(chip = false, icon = false, fill = "glass-pair", fillsWidth = true)
+        looks["glass-prominent"] = look(chip = false, icon = false, fill = "glass-pair", fillsWidth = true)
+        looks["glass"] = look(chip = false, icon = false, fill = "glass", fillsWidth = true).also { it.outline = "line"; it.ink = "tone:ink" }
+        looks["outline"] = look(chip = false, icon = false, fill = "raised", fillsWidth = true).also { it.outline = "line"; it.ink = "tone:ink" }
+        looks["cancel"] = look(chip = false, icon = false, fill = "raised", fillsWidth = true).also { it.ink = "tone:ink" }
+        looks["plain"] = look(chip = false, icon = false, fill = null, fillsWidth = false).also { it.ink = "tone:ink"; it.padH = 4f; it.padV = 4f }
+        looks["chip"] = look(chip = true, icon = false, fill = "raised", fillsWidth = false).also { it.ink = "tone:ink" }
+        looks["chip.lit"] = look(chip = true, icon = false, fill = "pair", fillsWidth = false).also { it.outline = null }
+        looks["tool"] = look(chip = false, icon = false, fill = "raised", fillsWidth = false).also { it.ink = "tone:ink" }
+        looks["round"] = look(chip = true, icon = false, fill = "raised", fillsWidth = false).also { it.ink = "tone:ink" }
+        looks["icon"] = look(chip = false, icon = true, fill = "raised", fillsWidth = false).also { it.ink = "tone:ink" }
+        looks[""] = looks.getValue("tool")
+
+        val menuFill = MVButtonLook(padH = 12f, padV = 6f, radius = 16f, labelSize = 13f, iconSize = 16f, gap = 7f, fill = "raised", ink = "ink", outline = "line")
+        menuFill.minHeight = 32f; menuFill.touchMin = 48f; menuFill.trailIcon = "chevron-down"; menuFill.trailSize = 16f
+        val menuChip = MVButtonLook(padH = 12f, padV = 6f, radius = 999f, labelSize = 13f, iconSize = 14f, gap = 6f, fill = "raised", ink = "tone:ink", outline = "line")
+        menuChip.minHeight = 32f
+        val menuLink = MVButtonLook(padH = 11f, padV = 6f, radius = 999f, labelSize = 13f, iconSize = 14f, gap = 5f, fill = null, ink = "tone:green")
+        menuLink.minHeight = 32f; menuLink.trailIcon = "chevron-down"; menuLink.trailSize = 16f
+        val menuCircle = MVButtonLook(padH = 0f, padV = 0f, radius = 999f, iconSize = 20f, fill = "glass", ink = "tone:ink", outline = "line")
+        menuCircle.hidesLabel = true; menuCircle.minWidth = 50f; menuCircle.minHeight = 50f; menuCircle.fallbackIcon = "more"
+        for ((name, base) in listOf("fill" to menuFill, "chip" to menuChip, "link" to menuLink)) {
+            looks["menu.$name"] = base
+            val compact = MVButtonLook(base.padH, base.padV, base.radius, base.labelSize, base.labelWeight, base.iconSize, base.iconWeight, base.gap, base.fill, base.ink, base.outline)
+            compact.minHeight = base.minHeight; compact.minWidth = base.minWidth; compact.touchMin = base.touchMin
+            compact.hidesLabel = true; compact.gap = 0f
+            looks["menu.$name.compact"] = compact
+        }
+        looks["menu.circle"] = menuCircle
+
+        buttonIgnoresSurfaces = setOf("soft")
+        buttonLooks = looks
+        inputLook = MVInputLook().also {
+            it.fontSize = 16f; it.weight = "regular"; it.fill = null; it.ink = "ink"
+            it.padH = 16f; it.padV = 16f; it.radius = 12f; it.labelGap = 6f; it.border = "line"; it.minHeight = 56f; it.lineHeight = 24f
+        }
+        surfaceFillsWidth = true
+        symbolScale = 1f
+        glassTintAlpha = 0.18f
+        dimsDisabledControls = false
+    }
 }
 
 interface MVImageTarget {

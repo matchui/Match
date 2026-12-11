@@ -32,6 +32,8 @@ public final class MUScreenDriver {
     public var subject: MUSubject? { didSet { render() } }
 
     public private(set) var screen: MatchScreen?
+    private var partScreens: [String: MatchScreen] = [:]
+    private var slotBuilders: [String: (MatchSlot) -> UIView?] = [:]
 
     private let makeCore: () -> any MatchCoreSession
     private let initCore: (any MatchCoreSession) -> Void
@@ -44,7 +46,7 @@ public final class MUScreenDriver {
     private var lastPart: String?
     private var lastRev: Int = -1
     private var rev = 0
-    private var fragments: [(view: MUFragmentView, parts: () -> [MUScreenPart])] = []
+    private var fragments: [(view: MUFragmentView, screenPart: String?, parts: () -> [MUScreenPart])] = []
     private var alertShownFor: String?
     private var toastLabel: UILabel?
     private var bag = Set<AnyCancellable>()
@@ -85,12 +87,47 @@ public final class MUScreenDriver {
         return c
     }
 
-    /// Draws `parts` of every screen into `view` (and routes its taps and slots here).
-    public func attach(_ view: MUFragmentView, parts: @escaping () -> [MUScreenPart]) {
+    /// Registers a named slot builder (checked before the fallback `slot` closure).
+    public func registerSlot(_ name: String, _ make: @escaping (MatchSlot) -> UIView?) {
+        slotBuilders[name] = make
+    }
+
+    /// Registers a named slot whose `UIView` is created once and updated automatically on later renders.
+    public func registerSlot<V: UIView>(
+        _ name: String,
+        make: @escaping (MatchSlot) -> V,
+        update: @escaping (V, MatchSlot) -> Void
+    ) {
+        slotBuilders[name] = { slot in
+            let box = MUSlotBox(make(slot), update: update)
+            update(box.content, slot)
+            return box
+        }
+    }
+
+    private func resolveSlot(_ s: MatchSlot) -> UIView? {
+        if let build = slotBuilders[s.name] { return build(s) }
+        return slot(s)
+    }
+
+    /// The decoded screen for a named `screenPart` attached to this driver (nil = default `part`).
+    public func screen(forPart screenPart: String?) -> MatchScreen? {
+        guard let sp = screenPart else { return screen }
+        return partScreens[sp]
+    }
+
+    /// Draws `parts` of every screen (or a named `screenPart` of the same bundle) into `view`,
+    /// routing its taps and slots through this driver.
+    public func attach(_ view: MUFragmentView, screenPart: String? = nil, parts: @escaping () -> [MUScreenPart]) {
         view.onTap = { [weak self] a, b in self?.tap(a, b) }
-        view.slot = { [weak self] s in self?.slot(s) }
-        fragments.append((view, parts))
-        if started { view.show(screen, parts()) }
+        view.slot = { [weak self] s in self?.resolveSlot(s) }
+        fragments.append((view, screenPart, parts))
+        if started {
+            if let sp = screenPart, partScreens[sp] == nil {
+                partScreens[sp] = core.screen(part: sp)
+            }
+            view.show(screen(forPart: screenPart), parts())
+        }
     }
 
     /// Begins drawing: call once the host's views exist (the first screen is asked for here).
@@ -142,8 +179,14 @@ public final class MUScreenDriver {
             let c = core
             let f = factsJSON
             let p = part
+            let extraParts = Set(fragments.compactMap(\.screenPart))
             screen = MUHost.span("match.render \(screenId)") {
                 c.update(factsJSON: f)
+                var nextParts: [String: MatchScreen] = [:]
+                for sp in extraParts {
+                    if let s = c.screen(part: sp) { nextParts[sp] = s }
+                }
+                partScreens = nextParts
                 return c.screen(part: p)
             }
             #if DEBUG
@@ -158,8 +201,11 @@ public final class MUScreenDriver {
             lastPart = p
             lastRev = envRev
         }
-        let animated = screen?.animates == true && !UIAccessibility.isReduceMotionEnabled
-        for f in fragments { f.view.show(screen, f.parts(), animated: animated && f.view.window != nil) }
+        for f in fragments {
+            let s = screen(forPart: f.screenPart)
+            let animated = s?.animates == true && !UIAccessibility.isReduceMotionEnabled
+            f.view.show(s, f.parts(), animated: animated && f.view.window != nil)
+        }
         onScreen?()
         presentDialogIfNeeded()
     }
@@ -215,6 +261,7 @@ public final class MUScreenDriver {
         lastConfigKey = nil
         lastFactsJSON = nil
         screen = nil
+        partScreens.removeAll()
         rev &+= 1
         render()
     }
