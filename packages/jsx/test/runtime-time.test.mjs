@@ -185,3 +185,29 @@ test('request answers come back through @reply and run inside the screen', async
   await new Promise((r) => setTimeout(r, 0));
   assert.ok(texts(JSON.parse(s.screenJson())).includes('failed nope'));
 });
+
+test('page.open and web.open are plain host verbs, gated on canHost', async () => {
+  const mod = await bundleApp(`
+    import { createMatchBundle, useAction, hostCall, canHost } from 'match-jsx';
+    import { Screen, Text } from 'match-jsx/components';
+    function App() {
+      useAction('open', () => hostCall('page.open', { part: 'detail', kind: 'trail', id: 't1' }));
+      useAction('web', () => hostCall('web.open', { url: 'https://onlytrails.app/help', title: 'Help' }));
+      useAction('close', () => hostCall('page.close', { key: 'saved' }));
+      return <Screen><Text v={canHost('page.open') ? 'can' : 'cannot'} /></Screen>;
+    }
+    export default createMatchBundle({ id: 't', version: '1', render: App });
+  `);
+  const s = mod.default.createSession();
+  assert.ok(texts(JSON.parse(s.screenJson())).includes('cannot'));
+  s.setConfig('host', JSON.stringify({ v: 1, caps: ['page.close', 'page.open', 'web.open'] }));
+  assert.ok(texts(JSON.parse(s.screenJson())).includes('can'));
+  s.tap('open', '');
+  s.tap('web', '');
+  s.tap('close', '');
+  assert.deepEqual(JSON.parse(s.commandsJson()), [
+    { c: 'page.open', part: 'detail', kind: 'trail', id: 't1' },
+    { c: 'web.open', url: 'https://onlytrails.app/help', title: 'Help' },
+    { c: 'page.close', key: 'saved' },
+  ]);
+});
