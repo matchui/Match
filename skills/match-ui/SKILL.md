@@ -132,6 +132,7 @@ Once a DEBUG build is on the phone, screen changes need no more builds:
 See `match/docs/NATIVE_UX.md` for the full rules and lint checks:
 - Use `MUPushTransition` (`MUPageController.swift`) for full-screen pushed UIKit pages so header and content move together with interactive leading-edge swipe-back (disable any inner SwiftUI `.swipeBack` when hosting a `NavigationStack` inside it).
 - Push tab facts synchronously in shell hosts so `MUAppHostController.tabBarController(_:shouldSelect:)` returns `true` for accepted tabs; keep `MUAppModel` and `MUScreenDriver` surgical on hot-patch notifications (reboot only when that screen's bundle source changed, preserving live `factsJson` + `env`).
+- On Android, push full-screen pages on `MVAppHost` (its `MVPushMotion` push/pop + predictive back) instead of opening a full-screen window or overlay; forward the activity's back-gesture progress to `MVAppHost.backStarted/backProgressed/backCancelled`.
 - Use `MUPageController.wrappedInSheet(...)` for standard UIKit Match sheets.
 - Prefer host-wide verbs (`MUVerbs` / `MatchVerbs`) + `MUSubject` (`MatchSubject`) for features that should ship via OTA hot push without store releases.
 

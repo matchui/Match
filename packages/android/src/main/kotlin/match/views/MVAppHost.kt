@@ -43,6 +43,12 @@ interface MVHostPage {
     fun destroyed() {}
     /** The system back, before the host pops this page: true when the page used it. */
     fun back(): Boolean = false
+    /**
+     * True when the back is for something over the page (its sheet), not for leaving it: the back
+     * gesture then does not drag the page. A page whose [back] leaves it its own way (a screen's
+     * `onBack` that pops) is still dragged; see [MVAppHost.back].
+     */
+    val backStaysOnPage: Boolean get() = false
 }
 
 /** A native page: the app's view, given the insets as padding. */
@@ -71,6 +77,7 @@ class MVMatchPage(context: Context, theme: MVTheme, private val source: MVPageSo
         s.backAction?.let { source.tap(it, ""); return true }
         return false
     }
+    override val backStaysOnPage: Boolean get() = page.screen?.sheet != null
     var canPop: Boolean
         get() = page.canPop
         set(v) { page.canPop = v }
@@ -386,14 +393,29 @@ class MVAppHost(context: Context) : ViewGroup(context) {
 
     fun select(key: String) {
         if (key == selected || stacks[key] == null) return
+        settle()
         top?.let { it.view.visibility = GONE; it.hidden() }
         selected = key
         top?.let { it.view.visibility = VISIBLE; it.shown() }
         requestLayout(); onChange()
     }
 
+    /** The page move under way ([MVPushMotion]); a new one ends it first, so its end action always runs. */
+    private var motion: android.animation.Animator? = null
+    /** The back gesture under way: the top page follows the finger over the page below. */
+    private var gesture: MVPushMotion.Gesture? = null
+    /** A let-go gesture still finishing its pop or springing back. */
+    private var leaving: MVPushMotion.Gesture? = null
+
+    private fun settle() {
+        motion?.end(); motion = null
+        leaving?.finish(); leaving = null
+        dropGesture()
+    }
+
     /** Pushes [page] on the selected tab; [replaceTop] takes the current top page out once it is covered. */
     fun push(page: MVHostPage, replaceTop: Boolean = false) {
+        settle()
         val stack = stacks[selected] ?: return
         val below = stack.last()
         val replaces = replaceTop && stack.size > 1
@@ -402,30 +424,102 @@ class MVAppHost(context: Context) : ViewGroup(context) {
         stack += page
         addView(page.view, indexOfChild(tabBar).takeIf { it >= 0 } ?: childCount)
         page.shown()
-        val dx = width * 0.25f
-        page.view.alpha = 0f; page.view.translationX = dx
-        page.view.animate().alpha(1f).translationX(0f).setDuration(240).withEndAction {
-            if (replaces) { removeView(below.view); below.destroyed() } else { below.view.visibility = GONE; below.hidden() }
-        }.start()
+        motion = MVPushMotion.push(page.view, below.view) {
+            if (replaces) { removeView(below.view); below.destroyed() } else if (stack.lastOrNull() !== below) { below.view.visibility = GONE; below.hidden() }
+        }
         requestLayout(); onChange()
     }
 
+    /** A let-go gesture handed to the top page's own back: a pop that back asks for finishes it. */
+    private var committing: MVPushMotion.Gesture? = null
+
     /** Pops the top page of the selected tab; false at its root. */
     fun pop(): Boolean {
+        val g = committing
+        committing = null
+        return pop(g)
+    }
+
+    private fun pop(g: MVPushMotion.Gesture?): Boolean {
+        if (g == null) settle()
         val stack = stacks[selected] ?: return false
         if (stack.size <= 1) return false
         val gone = stack.removeAt(stack.size - 1)
         val now = stack.last()
         now.view.visibility = VISIBLE; now.shown()
-        gone.view.animate().alpha(0f).translationX(width * 0.25f).setDuration(220).withEndAction { removeView(gone.view); gone.destroyed() }.start()
+        val end = { removeView(gone.view); gone.destroyed() }
+        if (g != null) { leaving = g; g.commit { if (leaving === g) leaving = null; end() } } else motion = MVPushMotion.pop(gone.view, now.view, end)
         requestLayout(); onChange()
         return true
     }
 
-    fun popToRoot() { while (pop()) Unit }
+    /** Back to the selected tab's root: the pages between go at once, the top one leaves the usual way. */
+    fun popToRoot() {
+        settle()
+        val stack = stacks[selected] ?: return
+        while (stack.size > 2) { val p = stack.removeAt(stack.size - 2); removeView(p.view); p.destroyed() }
+        pop()
+    }
 
     /** The system back: the page first, then the stack; false when the host has nothing to go back to. */
-    fun back(): Boolean = top?.back() == true || pop()
+    fun back(): Boolean {
+        val g = gesture ?: return top?.back() == true || pop()
+        gesture = null
+        // The page's own back first (a screen's `onBack`): when it pops, synchronously, the pop
+        // finishes from where the finger let go. One that does something else springs back.
+        committing = g
+        val used = top?.back() == true
+        if (committing == null) return true
+        committing = null
+        if (!used) return pop(g)
+        springBack(g)
+        return true
+    }
+
+    /**
+     * The system back gesture began (predictive back; [fromLeftEdge] is the edge swiped from). True when
+     * the gesture will drag the top page, which then follows [backProgressed] until [back] (let go) or
+     * [backCancelled]. False when the back is for the page's sheet or the page is a root: the back then
+     * arrives as a plain [back].
+     */
+    fun backStarted(fromLeftEdge: Boolean): Boolean {
+        settle()
+        val stack = stacks[selected] ?: return false
+        if (stack.size <= 1 || stack.last().backStaysOnPage) return false
+        val below = stack[stack.size - 2]
+        below.view.visibility = VISIBLE
+        requestLayout()
+        gesture = MVPushMotion.Gesture(stack.last().view, below.view, fromLeftEdge)
+        return true
+    }
+
+    /** The gesture's progress, 0 (at rest) to 1 (as far as it goes). */
+    fun backProgressed(progress: Float) { gesture?.progress(progress) }
+
+    /** The gesture was let go short of a back: the page springs back over the one below. */
+    fun backCancelled() {
+        val g = gesture ?: return
+        gesture = null
+        springBack(g)
+    }
+
+    private fun springBack(g: MVPushMotion.Gesture) {
+        val stack = stacks[selected]
+        val below = stack?.getOrNull(stack.size - 2)
+        leaving = g
+        g.cancel {
+            if (leaving === g) leaving = null
+            if (below != null && stack.lastOrNull() !== below) below.view.visibility = GONE
+        }
+    }
+
+    private fun dropGesture() {
+        val g = gesture ?: return
+        gesture = null
+        g.abandon()
+        val stack = stacks[selected] ?: return
+        stack.getOrNull(stack.size - 2)?.view?.visibility = GONE
+    }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec); val h = MeasureSpec.getSize(heightMeasureSpec)
