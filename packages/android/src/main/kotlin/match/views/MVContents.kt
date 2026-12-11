@@ -1055,11 +1055,20 @@ class MVUrlImageContent(host: MVNodeView) : MVContent(host) {
     private var ratio: Double? = null
     private var fixedW: Float? = null
     private var fixedH: Float? = null
+    private var cornerRadius = 0f
     private var intrinsic = 0f to 0f
     private var loaded = false
 
     init {
         view.scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+        view.clipToOutline = true
+        view.outlineProvider = object : android.view.ViewOutlineProvider() {
+            override fun getOutline(v: View, outline: android.graphics.Outline) {
+                val r = if (cornerRadius >= MV.dp(999f)) minOf(v.width, v.height) / 2f else cornerRadius
+                if (r > 0f) outline.setRoundRect(0, 0, v.width, v.height, r)
+                else outline.setRect(0, 0, v.width, v.height)
+            }
+        }
         host.addView(view)
         view.onBitmap = {
             loaded = true
@@ -1080,6 +1089,8 @@ class MVUrlImageContent(host: MVNodeView) : MVContent(host) {
         ratio = i.ratio?.takeIf { it > 0.0 && i.h == null && i.size == null }
         fixedW = (i.w ?: i.size)?.let { MV.dp(it.toFloat()) }
         fixedH = (i.h ?: i.size)?.let { MV.dp(it.toFloat()) }
+        cornerRadius = MV.dp((node.radius ?: i.radius ?: 0.0).toFloat())
+        view.invalidateOutline()
         view.scaleType = when (fit) {
             "contain" -> android.widget.ImageView.ScaleType.FIT_CENTER
             "fit-width" -> android.widget.ImageView.ScaleType.CENTER_CROP // width constrained anyway; crop fills
@@ -1605,6 +1616,7 @@ class MVSlotFrame(private val host: MVNodeView) : android.widget.FrameLayout(hos
 class MVSlotContent(host: MVNodeView) : MVContent(host) {
     private var bw: Float? = null
     private var bh: Float? = null
+    private var slotName: String? = null
     private val frame = MVSlotFrame(host)
     private var slotView: View? = null
 
@@ -1616,27 +1628,38 @@ class MVSlotContent(host: MVNodeView) : MVContent(host) {
         val s = k.v
         bw = (s.box?.getOrNull(0)?.takeIf { it > 0 } ?: node.w)?.let { MV.dp(it.toFloat()) }
         bh = (s.box?.getOrNull(1)?.takeIf { it > 0 } ?: node.h)?.let { MV.dp(it.toFloat()) }
-        val v = ctx.slot(s, slotView)
+        val prev = if (s.name == slotName) slotView else null
+        slotName = s.name
+        val v = ctx.slot(s, prev)
         if (v !== slotView) {
             frame.measuring = true
             slotView?.let { frame.removeView(it) }
             slotView = v
-            if (v != null) frame.addView(v)
+            if (v != null) {
+                (v.parent as? ViewGroup)?.removeView(v)
+                frame.addView(v)
+            }
             frame.measuring = false
         }
     }
 
+    override val greedyW: Boolean get() = bw == null
+
     // Compose's slot is a Box: the box's size, else its content's (a map that fills the width fills it).
     override fun measure(p: MVProposal): Pair<Float, Float> {
         val fw = bw; val fh = bh
-        if (slotView == null || (fw != null && fh != null)) return (fw ?: 0f) to (fh ?: 0f)
-        val ws = if (fw != null) View.MeasureSpec.makeMeasureSpec(fw.toInt(), View.MeasureSpec.EXACTLY)
-            else p.w?.let { View.MeasureSpec.makeMeasureSpec(max(0, it.toInt()), View.MeasureSpec.AT_MOST) } ?: View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        if (slotView == null) return (fw ?: 0f) to (fh ?: 0f)
+        if (fw != null && fh != null) return fw to fh
+        val ws = when {
+            fw != null -> View.MeasureSpec.makeMeasureSpec(fw.toInt(), View.MeasureSpec.EXACTLY)
+            p.w != null -> View.MeasureSpec.makeMeasureSpec(max(0, p.w!!.toInt()), View.MeasureSpec.EXACTLY)
+            else -> View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        }
         val hs = if (fh != null) View.MeasureSpec.makeMeasureSpec(fh.toInt(), View.MeasureSpec.EXACTLY) else View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
         frame.measuring = true
         frame.measure(ws, hs)
         frame.measuring = false
-        return (fw ?: frame.measuredWidth.toFloat()) to (fh ?: frame.measuredHeight.toFloat())
+        return (fw ?: p.w ?: frame.measuredWidth.toFloat()) to (fh ?: frame.measuredHeight.toFloat())
     }
 
     override fun layout(x: Float, y: Float, w: Float, h: Float, innerW: Float, innerH: Float) {

@@ -136,11 +136,12 @@ class MVPage(context: Context, val theme: MVTheme) : ViewGroup(context) {
         val pad = if (s.bleed == true) 0 else MV.dp(16f).toInt()
         val content = listOfNotNull(s.lead) + s.peek + s.body
         val v = s.vecs ?: emptyMap()
+        val floatingFoot = s.footFloat == true && s.foot.isNotEmpty()
         // A floating bar means full-bleed content under it (a hero map): no top gutter.
-        body.setPadding(pad, if (s.barOver != null) 0 else MV.dp(8f).toInt(), pad, MV.dp(24f).toInt())
+        body.setPadding(pad, if (s.barOver != null) 0 else MV.dp(8f).toInt(), pad, MV.dp(if (floatingFoot) 96f else 24f).toInt())
         fit.setPadding(pad, MV.dp(8f).toInt(), pad, 0)
         head.setPadding(pad, 0, pad, 0)
-        foot.setPadding(pad, 0, pad, MV.dp(8f).toInt())
+        foot.setPadding(pad, 0, pad, MV.dp(if (floatingFoot) 14f else 8f).toInt())
         body.set(if (mode == "scroll") content else emptyList(), v, s.anim == true && !first)
         fit.set(if (mode == "fit") content else emptyList(), v, s.anim == true && !first)
         head.set(s.head, v); foot.set(s.foot, v)
@@ -221,8 +222,9 @@ class MVPage(context: Context, val theme: MVTheme) : ViewGroup(context) {
         val exactW = MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY)
         val any = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
         bar.measure(exactW, any); head.measure(exactW, any); foot.measure(exactW, any)
-        val top = insetTop + (if (barOverPx != null) 0 else bar.measuredHeight) + head.measuredHeight
-        val bottom = insetBottom + foot.measuredHeight
+        val floatingFoot = screen?.footFloat == true && screen?.foot?.isNotEmpty() == true
+        val top = (if (barOverPx != null) 0 else insetTop + bar.measuredHeight) + head.measuredHeight
+        val bottom = insetBottom + if (floatingFoot) 0 else foot.measuredHeight
         val bodyH = MeasureSpec.makeMeasureSpec((h - top - bottom).coerceAtLeast(0), MeasureSpec.EXACTLY)
         scroll.measure(exactW, bodyH)
         fit.measure(exactW, bodyH)
@@ -235,10 +237,12 @@ class MVPage(context: Context, val theme: MVTheme) : ViewGroup(context) {
         var y = insetTop
         bar.layout(0, y, w, y + bar.measuredHeight); y += bar.measuredHeight
         head.layout(0, y, w, y + head.measuredHeight); y += head.measuredHeight
+        val floatingFoot = screen?.footFloat == true && screen?.foot?.isNotEmpty() == true
         val footTop = h - insetBottom - foot.measuredHeight
-        val bodyTop = if (barOverPx != null) insetTop else y
-        scroll.layout(0, bodyTop, w, footTop)
-        fit.layout(0, bodyTop, w, footTop)
+        val scrollBottom = if (floatingFoot) h - insetBottom else footTop
+        val bodyTop = if (barOverPx != null) 0 else y
+        scroll.layout(0, bodyTop, w, scrollBottom)
+        fit.layout(0, bodyTop, w, scrollBottom)
         foot.layout(0, footTop, w, footTop + foot.measuredHeight)
         body.applyScroll(scroll.scrollY, scroll.height)
         if (barOverPx != null) applyBarOver()
@@ -466,6 +470,7 @@ class MVSheetDialog(
     private val dropHeader: Boolean = false,
     private val spacingDp: Float = 14f,
     private val canDismiss: () -> Boolean = { true },
+    private val onPrepareWindow: (android.view.Window) -> Unit = {},
     private val onDismiss: () -> Unit = {},
 ) {
     private val onTap: (String, String) -> Unit = { a, x -> source.tap(a, x) }
@@ -507,16 +512,17 @@ class MVSheetDialog(
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             val w = MeasureSpec.getSize(widthMeasureSpec)
             val screenH = context.resources.displayMetrics.heightPixels
-            val maxH = (screenH * maxFrac).toInt()
+            val specMax = if (MeasureSpec.getMode(heightMeasureSpec) != MeasureSpec.UNSPECIFIED) MeasureSpec.getSize(heightMeasureSpec) else screenH
+            val maxH = minOf((screenH * maxFrac).toInt(), specMax)
             val exactW = MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY)
             val any = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
             if (headFrag.visibility == VISIBLE) headFrag.measure(exactW, any)
-            footFrag.measure(exactW, any)
+            if (footFrag.visibility == VISIBLE) footFrag.measure(exactW, any)
             val headH = if (headFrag.visibility == VISIBLE) headFrag.measuredHeight else 0
             val footH = if (footFrag.visibility == VISIBLE) footFrag.measuredHeight else 0
-            val avail = (maxH - headH - footH).coerceAtLeast(0)
+            val avail = (maxH - headH - footH - paddingBottom).coerceAtLeast(0)
             scroll.measure(exactW, MeasureSpec.makeMeasureSpec(avail, MeasureSpec.AT_MOST))
-            setMeasuredDimension(w, (headH + scroll.measuredHeight + footH).coerceAtMost(maxH))
+            setMeasuredDimension(w, (headH + scroll.measuredHeight + footH + paddingBottom).coerceAtMost(maxH))
         }
 
         override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
@@ -543,6 +549,19 @@ class MVSheetDialog(
                 val back = currentScreen?.backAction
                 if (back != null) source.tap(back, "") else super.cancel()
             }
+        }
+        d.window?.let(onPrepareWindow)
+        sheetView.setOnApplyWindowInsetsListener { v, ins ->
+            val bottom = if (android.os.Build.VERSION.SDK_INT >= 30) {
+                val ime = ins.getInsets(android.view.WindowInsets.Type.ime()).bottom
+                val nav = ins.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom
+                if (ime > 0) 0 else nav
+            } else {
+                @Suppress("DEPRECATION")
+                ins.systemWindowInsetBottom
+            }
+            if (v.paddingBottom != bottom) v.setPadding(0, 0, 0, bottom)
+            ins
         }
         d.setContentView(sheetView)
         d.setCancelable(true)
