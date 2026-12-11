@@ -20,7 +20,8 @@ public final class MUAppModel {
     public private(set) var liveReloadToast: String? { didSet { onChange?() } }
     public private(set) var vectorsVersion: Int = 0
     private let bundleName: String
-    private let initialFactsJson: String
+    private var currentFactsJson: String
+    private var currentEnvJson: String?
     private let liveReloadURL: URL?
     private var runtime: MatchJSXRuntime?
     private var clockTask: Task<Void, Never>?
@@ -36,13 +37,13 @@ public final class MUAppModel {
 
     public init(bundleName: String, initialFactsJson: String = "{}", liveReloadURL: URL? = nil) {
         self.bundleName = bundleName
-        self.initialFactsJson = initialFactsJson
+        self.currentFactsJson = initialFactsJson
         self.liveReloadURL = liveReloadURL
         Self.registerBundleFontsOnce()
         boot(restoreSaved: true)
         // a fix sent in a feedback reply or a push (MatchPatchStore) goes in, or goes away, at once
         patchObserver = NotificationCenter.default.addObserver(forName: MatchPatchStore.changedNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.boot(restoreSaved: false) }
+            MainActor.assumeIsolated { self?.boot(restoreSaved: false, onlyIfChanged: true) }
         }
         #if DEBUG
         startLiveReloadIfNeeded()
@@ -67,7 +68,7 @@ public final class MUAppModel {
         boot(restoreSaved: false)
     }
 
-    private func boot(restoreSaved: Bool, scriptOverride: String? = nil) {
+    private func boot(restoreSaved: Bool, scriptOverride: String? = nil, onlyIfChanged: Bool = false) {
         let script: String
         let fromCache: Bool
         var fromPatch = false
@@ -87,11 +88,12 @@ public final class MUAppModel {
             recordError(msg)
             return
         }
+        var h: UInt64 = 14695981039346656037
+        for b in script.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
+        let scriptHash = String(h, radix: 16)
+        if onlyIfChanged, runtime != nil, scriptHash == currentScriptHash { return }
         do {
             let rt = try MatchJSXRuntime(script: script)
-            var h: UInt64 = 14695981039346656037
-            for b in script.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
-            let scriptHash = String(h, radix: 16)
             self.currentScriptHash = scriptHash
             rt.onRuntimeError = { [weak self] msg in
                 Task { @MainActor in self?.recordError(msg) }
@@ -104,8 +106,11 @@ public final class MUAppModel {
                 UserDefaults.standard.removeObject(forKey: stateStorageKey)
                 UserDefaults.standard.set(scriptHash, forKey: stateHashKey)
             }
-            if initialFactsJson != "{}" {
-                rt.update(factsJson: initialFactsJson)
+            if let env = currentEnvJson {
+                _ = rt.setConfig(key: "env", json: env)
+            }
+            if currentFactsJson != "{}" {
+                rt.update(factsJson: currentFactsJson)
             }
             self.runtime = rt
             publishScreen()
@@ -217,6 +222,7 @@ public final class MUAppModel {
 
     /// New facts from the app (its own state: what is selected, what is recording), rendered at once.
     public func update(factsJson: String) {
+        currentFactsJson = factsJson
         syncClock()
         guard let runtime else { return }
         runtime.update(factsJson: factsJson)
@@ -246,7 +252,6 @@ public final class MUAppModel {
         reduceMotion: Bool,
         regular: Bool
     ) {
-        guard let runtime else { return }
         let obj: [String: Any] = [
             "w": Double(size.width),
             "h": Double(size.height),
@@ -261,6 +266,8 @@ public final class MUAppModel {
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: obj),
               let json = String(data: data, encoding: .utf8) else { return }
+        currentEnvJson = json
+        guard let runtime else { return }
         if runtime.setConfig(key: "env", json: json) {
             publishScreen()
         }

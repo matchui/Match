@@ -256,7 +256,9 @@ open class MUPageController: UIViewController {
                 return item
             }
             // The edge swipe goes back the screen's way too.
-            navigationController?.interactivePopGestureRecognizer?.delegate = back == nil ? nil : swipeBack
+            let modalPush = navigationController?.transitioningDelegate is MUPushTransition
+                && (navigationController?.viewControllers.count ?? 0) <= 1
+            navigationController?.interactivePopGestureRecognizer?.delegate = (back == nil || modalPush) ? nil : swipeBack
             swipeBack.action = back.map { action in { [weak self] in self?.screenDriver.tap(action, "") } }
         case .sheet:
             if let title { navigationItem.title = title }
@@ -328,4 +330,171 @@ private final class SheetCloseDelegate: NSObject, UIAdaptivePresentationControll
 private final class ScrollFxDelegate: NSObject, UIScrollViewDelegate {
     var onScroll: () -> Void = {}
     func scrollViewDidScroll(_ scrollView: UIScrollView) { onScroll() }
+}
+
+/// Presents a full-screen controller with a right-to-left push (mirrored in RTL) and an
+/// interactive leading-edge swipe to dismiss.
+@MainActor
+public final class MUPushTransition: NSObject, UIViewControllerTransitioningDelegate, UIGestureRecognizerDelegate {
+    private weak var controller: UIViewController?
+    private var edgePan: UIScreenEdgePanGestureRecognizer?
+    private var interaction: UIPercentDrivenInteractiveTransition?
+
+    public override init() { super.init() }
+
+    public func attach(to controller: UIViewController) {
+        self.controller = controller
+        controller.modalPresentationStyle = .fullScreen
+        controller.transitioningDelegate = self
+    }
+
+    private func installEdgeSwipeIfNeeded(on controller: UIViewController) {
+        guard edgePan == nil else { return }
+        let pan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleEdgePan(_:)))
+        let rtl = controller.view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        pan.edges = rtl ? .right : .left
+        pan.delegate = self
+        controller.view.addGestureRecognizer(pan)
+        edgePan = pan
+    }
+
+    public func animationController(
+        forPresented presented: UIViewController,
+        presenting: UIViewController,
+        source: UIViewController
+    ) -> (any UIViewControllerAnimatedTransitioning)? {
+        installEdgeSwipeIfNeeded(on: presented)
+        return MUPushAnimator(presenting: true)
+    }
+
+    public func animationController(forDismissed dismissed: UIViewController) -> (any UIViewControllerAnimatedTransitioning)? {
+        MUPushAnimator(presenting: false)
+    }
+
+    public func interactionControllerForDismissal(
+        using animator: any UIViewControllerAnimatedTransitioning
+    ) -> (any UIViewControllerInteractiveTransitioning)? {
+        interaction
+    }
+
+    public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard let controller, controller.presentedViewController == nil else { return false }
+        if let nav = controller as? UINavigationController, nav.viewControllers.count > 1 { return false }
+        return true
+    }
+
+    public func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldBeRequiredToFailBy other: UIGestureRecognizer
+    ) -> Bool {
+        guard let host = gestureRecognizer.view, let otherView = other.view else { return false }
+        return otherView.isDescendant(of: host)
+    }
+
+    @objc private func handleEdgePan(_ pan: UIScreenEdgePanGestureRecognizer) {
+        guard let controller, let view = pan.view else { return }
+        let sign: CGFloat = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1
+        let width = max(1, view.bounds.width)
+        let dx = pan.translation(in: view).x * sign
+        let vx = pan.velocity(in: view).x * sign
+        switch pan.state {
+        case .began:
+            let ic = UIPercentDrivenInteractiveTransition()
+            ic.completionCurve = .easeOut
+            interaction = ic
+            controller.dismiss(animated: true)
+        case .changed:
+            interaction?.update(min(1, max(0, dx / width)))
+        case .ended:
+            let commit = dx > width * 0.3 || (dx > 20 && vx > 700)
+            if commit { interaction?.finish() } else { interaction?.cancel() }
+            interaction = nil
+        case .cancelled, .failed:
+            interaction?.cancel()
+            interaction = nil
+        default:
+            break
+        }
+    }
+}
+
+private final class MUPushAnimator: NSObject, UIViewControllerAnimatedTransitioning {
+    let presenting: Bool
+
+    init(presenting: Bool) {
+        self.presenting = presenting
+        super.init()
+    }
+
+    func transitionDuration(using transitionContext: (any UIViewControllerContextTransitioning)?) -> TimeInterval {
+        presenting ? 0.32 : 0.30
+    }
+
+    func animateTransition(using ctx: any UIViewControllerContextTransitioning) {
+        let container = ctx.containerView
+        let fromVC = ctx.viewController(forKey: .from)
+        let toVC = ctx.viewController(forKey: .to)
+        guard let fromView = ctx.view(forKey: .from) ?? fromVC?.view,
+              let toView = ctx.view(forKey: .to) ?? toVC?.view else {
+            ctx.completeTransition(false)
+            return
+        }
+        let rtl = container.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let sign: CGFloat = rtl ? -1 : 1
+        let rawFinal = toVC.map { ctx.finalFrame(for: $0) } ?? .zero
+        let bounds = rawFinal.isEmpty ? container.bounds : rawFinal
+        let dim = UIView(frame: bounds)
+        dim.backgroundColor = UIColor.black.withAlphaComponent(0.16)
+        dim.isUserInteractionEnabled = false
+        let duration = transitionDuration(using: ctx)
+
+        if presenting {
+            toView.frame = bounds.offsetBy(dx: sign * bounds.width, dy: 0)
+            dim.alpha = 0
+            container.addSubview(dim)
+            container.addSubview(toView)
+            toView.layer.shadowColor = UIColor.black.cgColor
+            toView.layer.shadowOpacity = 0.18
+            toView.layer.shadowRadius = 14
+            toView.layer.shadowOffset = CGSize(width: -sign * 4, height: 0)
+            toView.layer.shadowPath = UIBezierPath(rect: CGRect(origin: .zero, size: bounds.size)).cgPath
+            UIView.animate(withDuration: duration, delay: 0, options: [.curveEaseOut]) {
+                toView.frame = bounds
+                fromView.frame = bounds.offsetBy(dx: -sign * bounds.width * 0.28, dy: 0)
+                dim.alpha = 1
+            } completion: { _ in
+                dim.removeFromSuperview()
+                toView.layer.shadowOpacity = 0
+                toView.layer.shadowPath = nil
+                fromView.frame = bounds
+                ctx.completeTransition(!ctx.transitionWasCancelled)
+            }
+        } else {
+            toView.frame = bounds.offsetBy(dx: -sign * bounds.width * 0.28, dy: 0)
+            dim.alpha = 1
+            container.insertSubview(toView, belowSubview: fromView)
+            container.insertSubview(dim, aboveSubview: toView)
+            fromView.layer.shadowColor = UIColor.black.cgColor
+            fromView.layer.shadowOpacity = 0.18
+            fromView.layer.shadowRadius = 14
+            fromView.layer.shadowOffset = CGSize(width: -sign * 4, height: 0)
+            fromView.layer.shadowPath = UIBezierPath(rect: CGRect(origin: .zero, size: bounds.size)).cgPath
+            let options: UIView.AnimationOptions = ctx.isInteractive ? [.curveLinear] : [.curveEaseOut]
+            UIView.animate(withDuration: duration, delay: 0, options: options) {
+                fromView.frame = bounds.offsetBy(dx: sign * bounds.width, dy: 0)
+                toView.frame = bounds
+                dim.alpha = 0
+            } completion: { _ in
+                dim.removeFromSuperview()
+                fromView.layer.shadowOpacity = 0
+                fromView.layer.shadowPath = nil
+                if ctx.transitionWasCancelled {
+                    fromView.frame = bounds
+                    toView.frame = bounds
+                    toView.removeFromSuperview()
+                }
+                ctx.completeTransition(!ctx.transitionWasCancelled)
+            }
+        }
+    }
 }

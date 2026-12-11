@@ -561,6 +561,7 @@ struct MUPageSpec: Equatable {
     private var debugBanner: UIControl?
     private var toast: UILabel?
     private var envKey = ""
+    private var selectingTabIndex: Int?
 
     public init(
         bundleName: String,
@@ -795,7 +796,9 @@ struct MUPageSpec: Equatable {
                 item.tag = i
                 nav.tabBarItem = item
             }
-            if let i = keys.firstIndex(of: active), tb.selectedIndex != i { tb.selectedIndex = i }
+            if let i = keys.firstIndex(of: active), tb.selectedIndex != i, selectingTabIndex != i {
+                tb.selectedIndex = i
+            }
         }
         if nativeRoots[active] != nil { return }
         guard let nav = navs[active], let root = roots[active] else { return }
@@ -829,8 +832,14 @@ struct MUPageSpec: Equatable {
 
     public func tabBarController(_ tabBarController: UITabBarController, shouldSelect viewController: UIViewController) -> Bool {
         guard let i = tabBarController.viewControllers?.firstIndex(of: viewController), tabKeys.indices.contains(i) else { return false }
-        if let action = model.screen?.tabAction, tabBarController.selectedIndex != i { model.tap(action, tabKeys[i]) }
-        return false
+        if tabBarController.selectedIndex == i { return true }
+        guard let action = model.screen?.tabAction else { return false }
+        selectingTabIndex = i
+        model.tap(action, tabKeys[i])
+        selectingTabIndex = nil
+        // Let UIKit complete the native tab transition whenever the screen switched synchronously,
+        // avoiding the rejected-tap bounce-back on iOS 26/27 tab bars.
+        return model.screen?.tab == tabKeys[i]
     }
 
     public func navigationController(_ nav: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
