@@ -136,6 +136,12 @@ See `match/docs/NATIVE_UX.md` for the full rules and lint checks:
 - Use `MUPageController.wrappedInSheet(...)` for standard UIKit Match sheets.
 - Prefer host-wide verbs (`MUVerbs` / `MatchVerbs`) + `MUSubject` (`MatchSubject`) for features that should ship via OTA hot push without store releases.
 
+## Stored data, and what a bundle needs from the app
+
+- **A screen that shows or changes stored data binds it; the host feeds nothing.** Name the records on the bundle (`data: {prefs: {from: 'settings', id: 'app'}}`), read them with `useDoc` / `useData`, write with `dataPatch` / `dataPut` / `dataDelete`. Do not add a fact plus a `set_*` command that Swift and Kotlin each handle. Fixtures give a binding's rows as `config.data.<name>`. See `match/docs/DATA.md` and the app's notes for its schema.
+- **A bundle that needs something an older app lacks says so in `requires`** (an app version range per platform, verbs, data collections and versions). Apps that satisfy it get it; the rest keep the newest build they do satisfy. Pin that older build before the first build with `requires` lands: `node match/packages/jsx/build.mjs --pin <id> --note "…"`. See `match/docs/OTA_TARGETING.md`.
+- **A command field is never named `c`**: that is the command's own name on the wire, and the runtime throws.
+
 ## Changing Match itself
 
 Match is the source of truth. An app that vendors Match files (iOS `Packages/MatchUIKit`, the feedback SDK, Android `match/*.kt`) keeps them byte-identical, and its lint compares them. Fix a renderer, the dev server or an SDK in `match/` first, copy it back, then commit and push Match (`git push origin HEAD:main` inside `match/`) before committing the app's pointer.

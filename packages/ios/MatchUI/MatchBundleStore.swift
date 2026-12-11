@@ -8,6 +8,11 @@ import Foundation
 /// `refreshIfStale()` fetches `<baseURL>/<manifestPath>?schema=1` with
 /// `If-None-Match`, verifies SHA-256 + smoke-boots each updated bundle via
 /// `MatchJSXRuntime`, and atomically writes it to Application Support.
+///
+/// The app says who it is (`platform`, `app` version) and the server offers the newest build of
+/// each bundle that this app satisfies (`requires`, see `MatchHost`). The app checks again itself:
+/// before it stores a download, and before it loads a cached one, since an app update changes
+/// what it satisfies. A build the server revoked, or no longer offers, is dropped.
 @MainActor
 public final class MatchBundleStore: ObservableObject {
     public static let shared = MatchBundleStore()
@@ -32,6 +37,24 @@ public final class MatchBundleStore: ObservableObject {
     private struct ManifestResponse: Decodable {
         let schemaVersion: Int
         let bundles: [BundleEntry]
+        /// SHA-256 of builds pulled back; absent from servers older than targeting.
+        let revoked: [String]?
+    }
+
+    private struct RequiresWire: Decodable {
+        let app: [String: String]?
+        let caps: [String]?
+        let ui: [String]?
+        let data: [String: Int]?
+
+        var requires: MatchRequires {
+            var r = MatchRequires()
+            r.app = app ?? [:]
+            r.caps = caps ?? []
+            r.ui = ui ?? []
+            r.data = data ?? [:]
+            return r
+        }
     }
 
     private struct BundleEntry: Decodable {
@@ -42,6 +65,7 @@ public final class MatchBundleStore: ObservableObject {
         let built: Int64?
         let sha256: String
         let url: String
+        let requires: RequiresWire?
     }
 
     public init(baseURL: URL? = nil) {
@@ -104,7 +128,20 @@ public final class MatchBundleStore: ObservableObject {
             dropCached(id: id)
             return nil
         }
+        // Fetched by an app that satisfied it; this one (after an update, or with a verb gone) may not.
+        if let lack = MatchHost.unmet(MatchBundleMeta.read(text).requires) {
+            NSLog("[Match] cached %@ dropped: needs %@", id, lack)
+            dropCached(id: id)
+            return nil
+        }
         return text
+    }
+
+    /// The ids with a cached copy.
+    private func cachedIds() -> [String] {
+        guard let dir = Self.directory,
+              let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return [] }
+        return names.filter { $0.hasSuffix(".js") }.map { String($0.dropLast(3)) }
     }
 
     /// Removes a cached bundle without forgetting the manifest's ETag (unlike `quarantineCached`),
@@ -155,13 +192,31 @@ public final class MatchBundleStore: ObservableObject {
         guard let (manifestData, newTag) = await fetch(
             baseURL: baseURL,
             path: manifestPath,
-            query: [URLQueryItem(name: "schema", value: String(Self.supportedSchemaVersion))],
+            query: [
+                URLQueryItem(name: "schema", value: String(Self.supportedSchemaVersion)),
+                URLQueryItem(name: "platform", value: MatchHost.platform),
+                URLQueryItem(name: "app", value: MatchHost.appVersion),
+            ],
             etag: etag
         ), let manifest = try? JSONDecoder().decode(ManifestResponse.self, from: manifestData) else {
             return
         }
 
+        // A build pulled back, or one the server no longer offers this app, goes: the next load
+        // falls back to the copy compiled into the app.
+        let revoked = Set(manifest.revoked ?? [])
+        let offered = Set(manifest.bundles.map(\.id))
+        for id in cachedIds() {
+            let held = defaults.string(forKey: Self.shaKey(id))
+            if !offered.contains(id) || (held.map(revoked.contains) ?? false) { dropCached(id: id) }
+        }
+
         for entry in manifest.bundles where entry.minSchema <= Self.supportedSchemaVersion {
+            if revoked.contains(entry.sha256) { continue }
+            if let requires = entry.requires?.requires, let lack = MatchHost.unmet(requires) {
+                NSLog("[Match] %@ %@ not taken: needs %@", entry.id, String(entry.sha256.prefix(12)), lack)
+                continue
+            }
             let bundledBuilt = bundledStamp(for: entry.id)
             if let built = entry.built, built <= bundledBuilt {
                 dropCached(id: entry.id)
@@ -179,6 +234,7 @@ public final class MatchBundleStore: ObservableObject {
                   Self.sha256Hex(bundleData) == entry.sha256,
                   let code = String(data: bundleData, encoding: .utf8),
                   Self.builtStamp(code) > bundledBuilt,
+                  MatchHost.satisfies(MatchBundleMeta.read(code).requires),
                   validate(code: code, expectedId: entry.id),
                   let dest = Self.cachedURL(for: entry.id),
                   Self.writeAtomically(bundleData, to: dest) else {

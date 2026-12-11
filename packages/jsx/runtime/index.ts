@@ -14,6 +14,8 @@ import type {
   MatchDialogWire,
   MatchEnv,
   MatchHostInfo,
+  MatchRequires,
+  MatchDataQuery,
   MatchSubject,
   MatchNodeWire,
   MatchNumWire,
@@ -221,6 +223,7 @@ interface RenderContext {
   viewport: { w: number; h: number; top: number; bottom: number };
   env: MatchEnv;
   host: MatchHostInfo;
+  data: Record<string, unknown>;
   pendingRequests: Map<string, { resolve: (v: any) => void; reject: (e: any) => void }>;
   nextReqId: number;
 }
@@ -486,6 +489,8 @@ export function emitCommand(cmd: string, params?: Record<string, unknown>): void
   const ctx = requireCtx('emitCommand');
   const entry: MatchCommandWire = { c: cmd };
   if (params) {
+    // `c` is the command's own name on the wire: a field named `c` would replace it.
+    if ('c' in params) throw new Error(`emitCommand: "${cmd}" has a field named "c", the wire's name for the command`);
     for (const k in params) {
       const v = params[k];
       if (v !== undefined && v !== null) {
@@ -671,7 +676,7 @@ function parseHostInfo(json: string): MatchHostInfo | null {
   } catch {
     return null;
   }
-  if (raw === null) return { v: 0, caps: [], ui: [], subject: null };
+  if (raw === null) return { v: 0, caps: [], ui: [], subject: null, data: {} };
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
   const caps = Array.isArray(r.caps) ? r.caps.filter((c): c is string => typeof c === 'string') : [];
@@ -687,7 +692,64 @@ function parseHostInfo(json: string): MatchHostInfo | null {
     }
     if (fields.kind && fields.id) subject = fields as MatchSubject;
   }
-  return { v: typeof r.v === 'number' ? r.v : 0, caps, ui, subject };
+  const data: Record<string, number> = {};
+  if (r.data && typeof r.data === 'object' && !Array.isArray(r.data)) {
+    for (const k in r.data as Record<string, unknown>) {
+      const n = (r.data as Record<string, unknown>)[k];
+      if (typeof n === 'number') data[k] = n;
+    }
+  }
+  return { v: typeof r.v === 'number' ? r.v : 0, caps, ui, subject, data };
+}
+
+// --- Match Data ---------------------------------------------------------------
+//
+// A bundle names the stored data it shows (`data: {saved: {from: 'trails', where: {isSaved: true}}}`).
+// The app runs each query against its store before the first render and again whenever the
+// collection changes, and hands the results in as config `data`; a screen reads them with
+// `useData` / `useDoc`. Nothing is written per screen in Swift or Kotlin. Writes and one-off
+// reads are the `data.*` verbs below, which answer like any `request()`.
+
+/** The rows of the bundle's data binding `name` (empty until the app answered; see `dataReady`). */
+export function useData<T = Record<string, any>>(name: string): T[] {
+  const v = requireCtx('useData').data[name];
+  return Array.isArray(v) ? (v as T[]) : [];
+}
+
+/** The record of a binding declared with an `id` (null: no such record, or not answered yet). */
+export function useDoc<T = Record<string, any>>(name: string): T | null {
+  const v = requireCtx('useDoc').data[name];
+  return v && typeof v === 'object' && !Array.isArray(v) ? (v as T) : null;
+}
+
+/** Whether the app answered the binding `name`. False in an app without Match Data, or one that
+ *  does not hold the collection: draw the screen's fallback then. */
+export function dataReady(name: string): boolean {
+  return requireCtx('dataReady').data[name] !== undefined;
+}
+
+/** Whether this app holds `collection` at `version` or newer. */
+export function canData(collection: string, version = 1): boolean {
+  return (requireCtx('canData').host.data[collection] ?? 0) >= version;
+}
+
+/** Runs a query now and resolves with its rows (or the record, for a query with an `id`). */
+export function dataQuery<T = Record<string, any>>(q: MatchDataQuery): Promise<T[] | T | null> {
+  return request('data.query', { q: JSON.stringify(q) });
+}
+
+/** Stores `doc` as record `id` of `collection`, replacing it. */
+export function dataPut(collection: string, id: string, doc: Record<string, unknown>): Promise<true> {
+  return request('data.put', { col: collection, id, doc: JSON.stringify(doc) });
+}
+
+/** Merges `fields` into record `id` (a null field is removed); creates the record when missing. */
+export function dataPatch(collection: string, id: string, fields: Record<string, unknown>): Promise<true> {
+  return request('data.patch', { col: collection, id, doc: JSON.stringify(fields) });
+}
+
+export function dataDelete(collection: string, id: string): Promise<true> {
+  return request('data.delete', { col: collection, id });
 }
 
 // --- Tree Rendering ----------------------------------------------------------
@@ -1949,6 +2011,10 @@ export interface MatchScreenDefinition<Facts = Record<string, any>, Config = Rec
   id: string;
   version: string;
   minSchema?: number;
+  /** What this bundle needs from the app (app version range, verbs, data collections). */
+  requires?: MatchRequires;
+  /** The stored data this screen shows, by name; read with `useData(name)` / `useDoc(name)`. */
+  data?: Record<string, MatchDataQuery>;
   parseConfig?: (key: string, json: string, prev: Config) => Config | null;
   defaultConfig?: () => Config;
   /** Optional imperative handler for named host actions before/instead of JSX tap handlers. */
@@ -2071,6 +2137,8 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
     id: def.id,
     version: def.version,
     minSchema: def.minSchema ?? 1,
+    ...(def.requires ? { requires: def.requires } : {}),
+    ...(def.data ? { data: def.data } : {}),
     createSession(): MatchSessionAPI {
       let facts: Facts = {} as Facts;
       let lastFactsJson: string | null = null;
@@ -2107,7 +2175,8 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
           locale: 'en',
           rtl: false,
         },
-        host: { v: 0, caps: [], ui: [], subject: null },
+        host: { v: 0, caps: [], ui: [], subject: null, data: {} },
+        data: {},
         pendingRequests: new Map(),
         nextReqId: 0,
       };
@@ -2317,6 +2386,20 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
             const host = parseHostInfo(json);
             if (!host) return false;
             ctx.host = host;
+            ctx.dirty = true;
+            cachedScreenObj = null;
+            cachedScreenJson = null;
+            return true;
+          }
+          if (key === 'data') {
+            let rows: unknown;
+            try {
+              rows = JSON.parse(json);
+            } catch {
+              return false;
+            }
+            if (!rows || typeof rows !== 'object' || Array.isArray(rows)) return false;
+            ctx.data = rows as Record<string, unknown>;
             ctx.dirty = true;
             cachedScreenObj = null;
             cachedScreenJson = null;

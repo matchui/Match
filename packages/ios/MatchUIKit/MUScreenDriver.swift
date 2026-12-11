@@ -142,6 +142,10 @@ public final class MUScreenDriver {
         NotificationCenter.default.publisher(for: MatchPatchStore.changedNotification)
             .sink { [weak self] _ in self?.patchChanged() }
             .store(in: &bag)
+        // Stored data changed: the core takes its bindings again on the next update.
+        NotificationCenter.default.publisher(for: MatchData.changedNotification)
+            .sink { [weak self] _ in self?.dataChanged() }
+            .store(in: &bag)
         render()
     }
 
@@ -250,6 +254,11 @@ public final class MUScreenDriver {
             }
         }
         onCommandsJSON(json)
+    }
+
+    private func dataChanged() {
+        rev &+= 1
+        render()
     }
 
     private func patchChanged() {

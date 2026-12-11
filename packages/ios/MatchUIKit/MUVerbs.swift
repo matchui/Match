@@ -116,6 +116,8 @@ public enum MUVerbs {
     /// The `host` config for a screen showing `subject`.
     public static func hostConfigJSON(subject: MUSubject?) -> String {
         var d: [String: Any] = ["v": version, "caps": handlers.keys.sorted(), "ui": engineFeatures]
+        let data = MatchData.shared.versions
+        if !data.isEmpty { d["data"] = data }
         if let subject { d["subject"] = subject.wire }
         guard let data = try? JSONSerialization.data(withJSONObject: d, options: [.sortedKeys]),
               let s = String(data: data, encoding: .utf8) else { return "null" }

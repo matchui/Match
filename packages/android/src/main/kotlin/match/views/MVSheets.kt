@@ -49,6 +49,7 @@ class MVScreenSource(
     private val decoder = MatchWireDecoder()
     private val main = Handler(Looper.getMainLooper())
     private var lastJson = ""
+    private var stopData: (() -> Unit)? = null
 
     override fun start(show: (MatchScreen) -> Unit) {
         this.show = show
@@ -56,10 +57,12 @@ class MVScreenSource(
         core = c
         c.setConfig("host", MatchVerbs.hostConfigJson(subject))
         c.update(factsJson)
+        // Stored data changed: the core takes its bindings again on an update.
+        stopData = match.MatchData.addListener { core?.update(factsJson); publish() }
         publish()
     }
 
-    override fun stop() { core?.close(); core = null; show = null }
+    override fun stop() { stopData?.invoke(); stopData = null; core?.close(); core = null; show = null }
 
     override fun tap(action: String, arg: String) {
         val c = core ?: return

@@ -9,6 +9,12 @@
 //   node match-jsx/build.mjs --screen <id>  # rebuild only one screen and merge manifest
 //   node match-jsx/build.mjs --check   # verify committed bundles are up to date
 //   node match-jsx/build.mjs --rebaseline  # record the keys the apps being released compile in
+//   node match-jsx/build.mjs --pin <id> [<id>…] [--note "text"]  # keep this build for the apps a newer one will leave behind
+//   node match-jsx/build.mjs --unpin <id> <sha-prefix>           # drop one kept build
+//
+// A screen that declares `requires` and/or `data` gets a second line, `/*match-meta:<json>*/`,
+// and its manifest entry gets `requires`; the server then offers each app the newest build it
+// satisfies, from this build and the pinned ones (docs/OTA_TARGETING.md).
 //
 // Strings travel with the bundle: a catalog key the screen uses that is not in
 // Shared/i18n/match-baseline.json (the keys compiled into the oldest app that
@@ -25,12 +31,15 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { loadMatchConfig } from '../config/index.mjs';
 import { svgPlugin } from './svg.mjs';
+import { addPin, bundleMeta, metaErrors, metaHeader, readPins, removePin } from './bundle-meta.mjs';
 
 const cfg = loadMatchConfig();
 const ROOT = cfg.appRoot;
 const SCREENS_DIR = cfg.screens;
 const outIdx = process.argv.indexOf('--out');
 const OUT_DIR = (outIdx >= 0 && process.argv[outIdx + 1]) ? path.resolve(process.argv[outIdx + 1]) : cfg.bundlesOut;
+/** Built bundles kept in git so the server can go on offering them (`--pin`). */
+const PINS_DIR = path.resolve(ROOT, cfg.raw.bundlePins ?? 'Shared/match-bundle-pins');
 const RUNTIME_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'runtime');
 const CATALOG_TYPES_PATH = cfg.codegen.catalogTypes;
 
@@ -72,10 +81,35 @@ const checkOnly = process.argv.includes('--check');
 const rebaseline = process.argv.includes('--rebaseline');
 const typesOnly = process.argv.includes('--types');
 const screenFilter = [];
+/** `--pin <id> [<id>…]`: the ids up to the next flag. */
+const pinIds = [];
+/** `--unpin <id> <sha-prefix>`. */
+let unpin = null;
+let pinNote = '';
 for (let i = 2; i < process.argv.length; i++) {
-  if (process.argv[i] === '--screen' && process.argv[i + 1]) {
+  const arg = process.argv[i];
+  if (arg === '--screen' && process.argv[i + 1]) {
     screenFilter.push(process.argv[++i]);
+  } else if (arg === '--pin') {
+    while (process.argv[i + 1] && !process.argv[i + 1].startsWith('--')) pinIds.push(process.argv[++i]);
+    if (pinIds.length === 0) usage('--pin needs at least one screen id');
+  } else if (arg === '--unpin') {
+    const [id, shaPrefix] = [process.argv[i + 1], process.argv[i + 2]];
+    if (!id || !shaPrefix || id.startsWith('--') || shaPrefix.startsWith('--')) usage('--unpin needs a screen id and a sha256 prefix');
+    unpin = { id, shaPrefix };
+    i += 2;
+  } else if (arg === '--note') {
+    if (process.argv[i + 1] === undefined) usage('--note needs a text');
+    pinNote = process.argv[++i];
   }
+}
+const pinning = pinIds.length > 0;
+if (pinning && (unpin || checkOnly || screenFilter.length > 0)) usage('--pin cannot be combined with --unpin, --check or --screen');
+if (pinning) screenFilter.push(...pinIds);
+
+function usage(message) {
+  console.error(`match-jsx: ${message}`);
+  process.exit(2);
 }
 
 const CATALOG_PATH = cfg.i18n.catalog;
@@ -321,17 +355,30 @@ async function buildScreen(screenId, catalog, baseline) {
     },
   });
 
-  const code = `/*match-built:${BUILT}*/\n` + result.outputFiles[0].text;
+  const stamp = `/*match-built:${BUILT}*/\n`;
+  const execute = (source) => {
+    const sandbox = {};
+    new Function('globalThis', source)(sandbox);
+    return sandbox.__matchBundle;
+  };
 
-  // Smoke-execute the compiled bundle in an isolated Function scope to extract
-  // its declared metadata (id, version, minSchema) and verify it creates a session.
-  const sandbox = {};
-  const fn = new Function('globalThis', code);
-  fn(sandbox);
-  const bundle = sandbox.__matchBundle;
+  // What the bundle needs from the app (`requires`) and reads from it (`data`) is only known
+  // by running it: run it once for that, then write it as the second line. A bundle that
+  // declares neither gets no second line, so it stays byte-identical.
+  let bundle = execute(stamp + result.outputFiles[0].text);
   if (!bundle || typeof bundle.createSession !== 'function') {
     throw new Error(`match-jsx/${screenId}: bundle did not export a valid MatchBundleExport`);
   }
+  const problems = metaErrors(bundle);
+  if (problems.length) {
+    throw new Error(`match-jsx/${screenId}: invalid requires/data in createMatchBundle:\n  ${problems.join('\n  ')}`);
+  }
+  const header = metaHeader(bundle);
+  const code = stamp + header + result.outputFiles[0].text;
+
+  // Smoke-execute the compiled bundle in an isolated Function scope to extract
+  // its declared metadata (id, version, minSchema) and verify it creates a session.
+  if (header) bundle = execute(code);
   if (bundle.id !== screenId) {
     throw new Error(`match-jsx/${screenId}: exported id "${bundle.id}" != directory "${screenId}"`);
   }
@@ -346,6 +393,7 @@ async function buildScreen(screenId, catalog, baseline) {
     version: String(bundle.version),
     minSchema: Number(bundle.minSchema ?? 1),
     built: BUILT,
+    requires: bundleMeta(bundle)?.requires,
     code,
     packedKeys: Object.keys(pack).length,
     sha256: sha256(code),
@@ -377,6 +425,15 @@ async function main() {
     console.log(`wrote Shared/i18n/match-baseline.json (${keys.length} keys)`);
     return;
   }
+  if (unpin) {
+    const gone = removePin(PINS_DIR, unpin.id, unpin.shaPrefix);
+    console.log(`unpinned ${gone.id} sha256:${gone.sha256.slice(0, 12)} (built ${gone.built}, v${gone.version}); removed ${path.relative(ROOT, path.join(PINS_DIR, gone.file))}`);
+    return;
+  }
+  if (pinning) {
+    const missing = pinIds.filter((id) => !fs.existsSync(path.join(SCREENS_DIR, id, 'index.tsx')));
+    if (missing.length) throw new Error(`match-jsx: --pin: no such screen: ${missing.join(', ')}`);
+  }
   const baseline = loadBaseline(catalog);
   const manifestPath = path.join(OUT_DIR, 'manifest.json');
   let existingManifest = null;
@@ -394,9 +451,10 @@ async function main() {
     Array.isArray(existingManifest.bundles) &&
     uniqueScreens.every((id) => fs.existsSync(path.join(SCREENS_DIR, id, 'index.tsx')));
 
-  if (!incremental) writeCatalogTypes(catalog);
+  if (!incremental && !pinning) writeCatalogTypes(catalog);
 
-  const ids = incremental
+  // A pin builds its screens only, whatever is in the output directory.
+  const ids = incremental || pinning
     ? uniqueScreens
     : fs
         .readdirSync(SCREENS_DIR, { withFileTypes: true })
@@ -410,13 +468,14 @@ async function main() {
     if (built) bundles.push(built);
   }
 
-  let manifestBundles = bundles.map(({ id, version, minSchema, built, sha256: digest, bytes }) => ({
+  let manifestBundles = bundles.map(({ id, version, minSchema, built, sha256: digest, bytes, requires }) => ({
     id,
     version,
     minSchema,
     built,
     sha256: digest,
     bytes,
+    ...(requires ? { requires } : {}),
     file: `${id}.js`,
   }));
   if (incremental) {
@@ -453,6 +512,13 @@ async function main() {
     return;
   }
 
+  // A pin with no manifest to merge into leaves the output directory alone: a manifest of the
+  // pinned screens only would hide every other bundle.
+  if (pinning && !incremental) {
+    pinBundles(bundles);
+    return;
+  }
+
   fs.mkdirSync(OUT_DIR, { recursive: true });
   const writeIfChanged = (filePath, content) => {
     if (fs.existsSync(filePath) && fs.readFileSync(filePath, 'utf8') === content) return false;
@@ -466,6 +532,39 @@ async function main() {
   }
   if (writeIfChanged(path.join(OUT_DIR, 'manifest.json'), manifestJson)) {
     console.log(`wrote Shared/match-bundles/manifest.json`);
+  }
+  if (pinning) pinBundles(bundles);
+  else warnUnpinned(bundles);
+}
+
+/** Copies each built bundle into the pins directory and records it in `pins.json`. */
+function pinBundles(bundles) {
+  for (const b of bundles) {
+    const { entry, added } = addPin(PINS_DIR, b, pinNote);
+    const needs = entry.requires ? ` requires ${JSON.stringify(entry.requires)}` : ' no requires';
+    console.log(`${added ? 'pinned' : 'already pinned'} ${entry.id} sha256:${entry.sha256.slice(0, 12)} (built ${entry.built}, v${entry.version},${needs}) -> ${path.relative(ROOT, path.join(PINS_DIR, entry.file))}`);
+  }
+  console.log(`wrote ${path.relative(ROOT, path.join(PINS_DIR, 'pins.json'))}; commit the pins directory so the server keeps offering these builds`);
+}
+
+/**
+ * A build that only some app versions can take leaves the others with nothing from the server
+ * unless an older build of the same screen is pinned for them.
+ */
+function warnUnpinned(bundles) {
+  const limited = bundles.filter((b) => b.requires?.app && Object.keys(b.requires.app).length > 0);
+  if (limited.length === 0) return;
+  let pins = [];
+  try {
+    pins = readPins(PINS_DIR);
+  } catch (err) {
+    console.warn(`warning: ${err.message}`);
+  }
+  for (const b of limited) {
+    // This very build, pinned, serves nobody that the build itself does not.
+    if (pins.some((p) => p.id === b.id && p.sha256 !== b.sha256)) continue;
+    const ranges = Object.entries(b.requires.app).map(([platform, range]) => `${platform} ${range}`).join(', ');
+    console.warn(`warning: match-jsx/${b.id} requires app ${ranges} but no other build of it is pinned: the apps outside the range will fall back to the bundle compiled into them. Pin the build they can take before raising the range (--pin ${b.id}, see docs/OTA_TARGETING.md).`);
   }
 }
 

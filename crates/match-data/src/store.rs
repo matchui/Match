@@ -1,0 +1,948 @@
+//! The store: schema, files, migrations, cache, and the operations.
+
+use crate::ids::{check_id, decode_name, encode_id};
+use crate::json::{self, Map, Value};
+use crate::query::{self, Query};
+use std::collections::HashMap;
+use std::fs;
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+use std::time::{Duration, SystemTime};
+
+/// A cached record is trusted only once its file has been unchanged for this long when it
+/// was read: a rewrite of the same length inside one file-system timestamp tick would
+/// otherwise go unseen.
+const SETTLE: Duration = Duration::from_secs(2);
+
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    Docs,
+    Log,
+    Native,
+}
+
+impl Kind {
+    fn name(self) -> &'static str {
+        match self {
+            Kind::Docs => "docs",
+            Kind::Log => "log",
+            Kind::Native => "native",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FieldType {
+    String,
+    Number,
+    Bool,
+    Array,
+    Object,
+    Any,
+}
+
+struct Field {
+    name: String,
+    kind: FieldType,
+    optional: bool,
+}
+
+struct Migration {
+    to: i64,
+    rename: Vec<(String, String)>,
+    set: Vec<(String, Value)>,
+    drop: Vec<String>,
+}
+
+type Stamp = (Option<SystemTime>, u64);
+
+struct Cached {
+    stamp: Stamp,
+    read_at: SystemTime,
+    doc: Value,
+}
+
+struct Collection {
+    name: String,
+    kind: Kind,
+    /// Empty for a native collection.
+    dir: PathBuf,
+    ext: String,
+    version: i64,
+    access: String,
+    fields: Vec<Field>,
+    migrations: Vec<Migration>,
+    rev: u64,
+    cache: HashMap<String, Cached>,
+    /// How many record files were read and parsed (the cache's effect, for tests).
+    parses: u64,
+}
+
+enum Loaded {
+    Missing,
+    Doc(Value),
+    Quarantined,
+}
+
+/// An error response: the message, plus the ids quarantined on the way.
+struct Fail {
+    message: String,
+    quarantined: Vec<String>,
+}
+
+impl From<String> for Fail {
+    fn from(message: String) -> Fail {
+        Fail {
+            message,
+            quarantined: Vec::new(),
+        }
+    }
+}
+
+type Reply = Result<Map, Fail>;
+
+/// One open store: the collections of a schema, rooted in the app's directories.
+pub struct Store {
+    collections: Vec<Collection>,
+}
+
+fn io_error(what: &str, path: &Path, error: io::Error) -> String {
+    format!("cannot {what} {}: {error}", path.display())
+}
+
+/// `{"ok":false,"error":message}`.
+pub fn error_response(message: &str) -> Value {
+    let mut map = Map::new();
+    map.insert("ok", false);
+    map.insert("error", message);
+    Value::Object(map)
+}
+
+fn respond(reply: Reply) -> Value {
+    let mut map = Map::new();
+    match reply {
+        Ok(body) => {
+            map.insert("ok", true);
+            for (key, value) in body.iter() {
+                map.insert(key, value.clone());
+            }
+        }
+        Err(fail) => {
+            map.insert("ok", false);
+            map.insert("error", fail.message);
+            if !fail.quarantined.is_empty() {
+                map.insert("quarantined", id_list(fail.quarantined));
+            }
+        }
+    }
+    Value::Object(map)
+}
+
+fn id_list(ids: Vec<String>) -> Value {
+    Value::Array(ids.into_iter().map(Value::Str).collect())
+}
+
+fn body(key: &str, value: impl Into<Value>) -> Map {
+    let mut map = Map::new();
+    map.insert(key, value);
+    map
+}
+
+fn text<'a>(req: &'a Value, key: &str) -> Result<&'a str, String> {
+    match req.get(key) {
+        Some(Value::Str(s)) => Ok(s),
+        Some(_) => Err(format!("{key} must be a string")),
+        None => Err(format!("missing {key}")),
+    }
+}
+
+fn record_id(req: &Value) -> Result<&str, String> {
+    let id = text(req, "id")?;
+    check_id(id)?;
+    Ok(id)
+}
+
+fn count(req: &Value, key: &str) -> Result<Option<usize>, String> {
+    match req.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => match v.as_i64() {
+            Some(n) if n >= 0 => Ok(Some(usize::try_from(n).unwrap_or(usize::MAX))),
+            _ => Err(format!("{key} must be a non-negative integer")),
+        },
+    }
+}
+
+// ---------------------------------------------------------------- schema
+
+fn parse_fields(owner: &str, value: Option<&Value>) -> Result<Vec<Field>, String> {
+    let map = match value {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::Object(map)) => map,
+        Some(_) => return Err(format!("collection {owner}: fields must be an object")),
+    };
+    let mut fields = Vec::new();
+    for (name, spec) in map.iter() {
+        let spec = spec
+            .as_str()
+            .ok_or_else(|| format!("collection {owner}: field {name} must name a type"))?;
+        let (base, optional) = match spec.strip_suffix('?') {
+            Some(base) => (base, true),
+            None => (spec, false),
+        };
+        let kind = match base {
+            "string" => FieldType::String,
+            "number" => FieldType::Number,
+            "bool" => FieldType::Bool,
+            "array" => FieldType::Array,
+            "object" => FieldType::Object,
+            "any" => FieldType::Any,
+            _ => {
+                return Err(format!(
+                    "collection {owner}: field {name} has unknown type {spec}"
+                ))
+            }
+        };
+        fields.push(Field {
+            name: name.to_string(),
+            kind,
+            optional,
+        });
+    }
+    Ok(fields)
+}
+
+fn parse_migrations(
+    owner: &str,
+    version: i64,
+    value: Option<&Value>,
+) -> Result<Vec<Migration>, String> {
+    let list = match value {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::Array(list)) => list,
+        Some(_) => return Err(format!("collection {owner}: migrations must be an array")),
+    };
+    let mut migrations = Vec::new();
+    for item in list {
+        let map = item
+            .as_object()
+            .ok_or_else(|| format!("collection {owner}: a migration must be an object"))?;
+        for key in map.keys() {
+            if !matches!(key, "to" | "rename" | "set" | "drop") {
+                return Err(format!("collection {owner}: unknown migration key {key}"));
+            }
+        }
+        let to = match map.get("to").and_then(Value::as_i64) {
+            Some(to) if to >= 2 && to <= version => to,
+            Some(to) => {
+                return Err(format!("collection {owner}: migration to {to} is outside 2..={version} (the collection version)"))
+            }
+            None => return Err(format!("collection {owner}: a migration needs an integer \"to\"")),
+        };
+        let mut migration = Migration {
+            to,
+            rename: Vec::new(),
+            set: Vec::new(),
+            drop: Vec::new(),
+        };
+        match map.get("rename") {
+            None | Some(Value::Null) => {}
+            Some(Value::Object(pairs)) => {
+                for (old, new) in pairs.iter() {
+                    let new = new.as_str().ok_or_else(|| {
+                        format!("collection {owner}: migration rename of {old} must name a key")
+                    })?;
+                    migration.rename.push((old.to_string(), new.to_string()));
+                }
+            }
+            Some(_) => {
+                return Err(format!(
+                    "collection {owner}: migration rename must be an object"
+                ))
+            }
+        }
+        match map.get("set") {
+            None | Some(Value::Null) => {}
+            Some(Value::Object(pairs)) => {
+                migration.set = pairs
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.clone()))
+                    .collect();
+            }
+            Some(_) => {
+                return Err(format!(
+                    "collection {owner}: migration set must be an object"
+                ))
+            }
+        }
+        match map.get("drop") {
+            None | Some(Value::Null) => {}
+            Some(Value::Array(keys)) => {
+                for key in keys {
+                    let key = key.as_str().ok_or_else(|| {
+                        format!("collection {owner}: migration drop must be an array of strings")
+                    })?;
+                    migration.drop.push(key.to_string());
+                }
+            }
+            Some(_) => {
+                return Err(format!(
+                    "collection {owner}: migration drop must be an array of strings"
+                ))
+            }
+        }
+        migrations.push(migration);
+    }
+    migrations.sort_by_key(|m| m.to);
+    Ok(migrations)
+}
+
+fn check_relative_dir(owner: &str, dir: &str) -> Result<(), String> {
+    let path = Path::new(dir);
+    let safe = !dir.is_empty()
+        && !dir.starts_with(['/', '\\'])
+        && !dir.split(['/', '\\']).any(|segment| segment == "..")
+        && path.components().all(|c| matches!(c, Component::Normal(_)));
+    if safe {
+        Ok(())
+    } else {
+        Err(format!(
+            "collection {owner}: dir {dir:?} must be a relative path without '..'"
+        ))
+    }
+}
+
+fn parse_collection(spec: &Value, roots: &Map) -> Result<Collection, String> {
+    let map = spec.as_object().ok_or("a collection must be an object")?;
+    let name = match map.get("name") {
+        Some(Value::Str(name)) if !name.is_empty() => name.clone(),
+        _ => return Err("a collection needs a non-empty string name".to_string()),
+    };
+    let optional_text = |key: &str| -> Result<Option<&str>, String> {
+        match map.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::Str(s)) => Ok(Some(s.as_str())),
+            Some(_) => Err(format!("collection {name}: {key} must be a string")),
+        }
+    };
+    let kind = match optional_text("kind")? {
+        Some("docs") => Kind::Docs,
+        Some("log") => Kind::Log,
+        Some("native") => Kind::Native,
+        Some(other) => return Err(format!("collection {name}: unknown kind {other}")),
+        None => return Err(format!("collection {name}: missing kind")),
+    };
+    let version = match map.get("version") {
+        None | Some(Value::Null) => 1,
+        Some(v) => match v.as_i64() {
+            Some(n) if n >= 1 => n,
+            _ => {
+                return Err(format!(
+                    "collection {name}: version must be an integer of 1 or more"
+                ))
+            }
+        },
+    };
+    let access = match optional_text("access")? {
+        None => "read",
+        Some(access @ ("none" | "read" | "write")) => access,
+        Some(other) => return Err(format!("collection {name}: unknown access {other}")),
+    }
+    .to_string();
+    let fields = parse_fields(&name, map.get("fields"))?;
+    let migrations = parse_migrations(&name, version, map.get("migrations"))?;
+
+    let (dir, ext) = if kind == Kind::Native {
+        (PathBuf::new(), String::new())
+    } else {
+        let root_name = optional_text("root")?.unwrap_or("support");
+        let root = match roots.get(root_name) {
+            Some(Value::Str(root)) => root,
+            _ => return Err(format!("collection {name}: unknown root {root_name}")),
+        };
+        let dir = optional_text("dir")?.unwrap_or(&name);
+        check_relative_dir(&name, dir)?;
+        let ext = optional_text("ext")?.unwrap_or(if kind == Kind::Log { "jsonl" } else { "json" });
+        let ext_ok = !ext.is_empty()
+            && !ext.starts_with('.')
+            && ext
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+        if !ext_ok {
+            return Err(format!(
+                "collection {name}: ext {ext:?} must be letters, digits, '.', '_' or '-'"
+            ));
+        }
+        (Path::new(root).join(dir), ext.to_string())
+    };
+    Ok(Collection {
+        name,
+        kind,
+        dir,
+        ext,
+        version,
+        access,
+        fields,
+        migrations,
+        rev: 0,
+        cache: HashMap::new(),
+        parses: 0,
+    })
+}
+
+// ---------------------------------------------------------------- files
+
+/// Writes `bytes` to `target` through a temporary file in the same directory and a rename.
+fn atomic_write(target: &Path, bytes: &[u8]) -> Result<(), String> {
+    let file_name = target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("invalid file name")?;
+    let mut attempt = 0;
+    let (tmp, mut file) = loop {
+        let counter = TMP_COUNTER.fetch_add(1, AtomicOrdering::Relaxed);
+        let tmp =
+            target.with_file_name(format!("{file_name}.tmp-{}-{counter}", std::process::id()));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+        {
+            Ok(file) => break (tmp, file),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && attempt < 100 => attempt += 1,
+            Err(e) => return Err(io_error("create", &tmp, e)),
+        }
+    };
+    let written = file
+        .write_all(bytes)
+        .and_then(|_| file.flush())
+        .and_then(|_| file.sync_all());
+    drop(file);
+    let done = match written {
+        Ok(()) => fs::rename(&tmp, target).map_err(|e| io_error("replace", target, e)),
+        Err(e) => Err(io_error("write", &tmp, e)),
+    };
+    if done.is_err() {
+        // The write already failed and that failure is what gets reported.
+        let _ = fs::remove_file(&tmp);
+    }
+    done
+}
+
+fn settled(stamp: &Stamp, read_at: SystemTime) -> bool {
+    match stamp.0 {
+        Some(modified) => read_at
+            .duration_since(modified)
+            .is_ok_and(|age| age >= SETTLE),
+        None => false,
+    }
+}
+
+impl Collection {
+    fn require(&self, op: &str, kind: Kind) -> Result<(), String> {
+        if self.kind == kind {
+            Ok(())
+        } else {
+            Err(format!(
+                "{op} is not supported on a {} collection",
+                self.kind.name()
+            ))
+        }
+    }
+
+    fn file_path(&self, id: &str) -> PathBuf {
+        self.dir.join(format!("{}.{}", encode_id(id), self.ext))
+    }
+
+    fn bump(&mut self) -> u64 {
+        self.rev += 1;
+        self.rev
+    }
+
+    /// The ids of the record files in the directory, sorted.
+    fn list_ids(&self) -> Result<Vec<String>, String> {
+        let entries = match fs::read_dir(&self.dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(io_error("list", &self.dir, e)),
+        };
+        let suffix = format!(".{}", self.ext);
+        let mut ids = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|e| io_error("list", &self.dir, e))?;
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if name.starts_with('.') {
+                continue;
+            }
+            let Some(id) = name.strip_suffix(&suffix).and_then(decode_name) else {
+                continue;
+            };
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                continue;
+            }
+            ids.push(id);
+        }
+        ids.sort();
+        Ok(ids)
+    }
+
+    /// Moves an unparsable file to `.quarantine/`, never over an earlier one.
+    fn quarantine(&self, path: &Path) -> Result<(), String> {
+        let dir = self.dir.join(".quarantine");
+        fs::create_dir_all(&dir).map_err(|e| io_error("create", &dir, e))?;
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or("invalid file name")?;
+        let mut dest = dir.join(name);
+        let mut n = 1;
+        while fs::symlink_metadata(&dest).is_ok() {
+            if n > 100_000 {
+                return Err(format!(
+                    "cannot quarantine {}: too many earlier copies",
+                    path.display()
+                ));
+            }
+            dest = dir.join(format!("{name}.{n}"));
+            n += 1;
+        }
+        fs::rename(path, &dest).map_err(|e| io_error("quarantine", path, e))
+    }
+
+    /// Bytes of a record file -> the record as callers see it (migrated, with its id).
+    fn decode(&self, id: &str, bytes: &[u8]) -> Result<Value, String> {
+        let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+        let text = std::str::from_utf8(bytes).map_err(|e| format!("not UTF-8: {e}"))?;
+        let mut doc = json::parse(text)?;
+        let map = doc.as_object_mut().ok_or("not a JSON object")?;
+        let stored = match map.get("_v") {
+            None => 1,
+            Some(v) => match v.as_i64() {
+                Some(n) if n >= 1 => n,
+                _ => return Err("_v is not a positive integer".to_string()),
+            },
+        };
+        if stored < self.version {
+            for migration in self.migrations.iter().filter(|m| m.to > stored) {
+                for (old, new) in &migration.rename {
+                    if map.contains_key(old) && !map.contains_key(new) {
+                        if let Some(value) = map.remove(old) {
+                            map.insert(new.as_str(), value);
+                        }
+                    }
+                }
+                for (key, value) in &migration.set {
+                    if !map.contains_key(key) {
+                        map.insert(key.as_str(), value.clone());
+                    }
+                }
+                for key in &migration.drop {
+                    map.remove(key);
+                }
+            }
+            map.insert("_v", self.version);
+        }
+        map.insert("id", id);
+        Ok(doc)
+    }
+
+    /// Reads one record, through the cache when the file's (mtime, length) still match.
+    fn load(&mut self, id: &str) -> Result<Loaded, String> {
+        let path = self.file_path(id);
+        let mut attempt = 0;
+        loop {
+            let meta = match fs::metadata(&path) {
+                Ok(meta) if meta.is_file() => meta,
+                Ok(_) => {
+                    self.cache.remove(id);
+                    return Ok(Loaded::Missing);
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    self.cache.remove(id);
+                    return Ok(Loaded::Missing);
+                }
+                Err(e) => return Err(io_error("read", &path, e)),
+            };
+            // The stamp is taken before the read: a write in between only makes the cached
+            // copy look stale next time, never fresh.
+            let stamp: Stamp = (meta.modified().ok(), meta.len());
+            if let Some(cached) = self.cache.get(id) {
+                if cached.stamp == stamp && settled(&stamp, cached.read_at) {
+                    return Ok(Loaded::Doc(cached.doc.clone()));
+                }
+            }
+            let read_at = SystemTime::now();
+            let bytes = match fs::read(&path) {
+                Ok(bytes) => bytes,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    self.cache.remove(id);
+                    return Ok(Loaded::Missing);
+                }
+                Err(e) => return Err(io_error("read", &path, e)),
+            };
+            self.parses += 1;
+            match self.decode(id, &bytes) {
+                Ok(doc) => {
+                    self.cache.insert(
+                        id.to_string(),
+                        Cached {
+                            stamp,
+                            read_at,
+                            doc: doc.clone(),
+                        },
+                    );
+                    return Ok(Loaded::Doc(doc));
+                }
+                Err(_) => {
+                    self.cache.remove(id);
+                    // Another writer may have been half-way through: if the file changed
+                    // while it was read, read it again before judging it.
+                    let now = fs::metadata(&path)
+                        .ok()
+                        .map(|m| (m.modified().ok(), m.len()));
+                    if now != Some(stamp) && attempt < 3 {
+                        attempt += 1;
+                        continue;
+                    }
+                    self.quarantine(&path)?;
+                    return Ok(Loaded::Quarantined);
+                }
+            }
+        }
+    }
+
+    fn validate(&self, doc: &Map) -> Result<(), String> {
+        for field in &self.fields {
+            let value = match doc.get(&field.name) {
+                None | Some(Value::Null) if field.optional => continue,
+                None | Some(Value::Null) => {
+                    return Err(format!("missing required field {}", field.name))
+                }
+                Some(value) => value,
+            };
+            let (ok, wanted) = match field.kind {
+                FieldType::String => (value.as_str().is_some(), "string"),
+                FieldType::Number => (value.is_number(), "number"),
+                FieldType::Bool => (value.as_bool().is_some(), "bool"),
+                FieldType::Array => (value.as_array().is_some(), "array"),
+                FieldType::Object => (value.as_object().is_some(), "object"),
+                FieldType::Any => (true, "any"),
+            };
+            if !ok {
+                return Err(format!(
+                    "field {} must be a {wanted}, got {}",
+                    field.name,
+                    value.type_name()
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Stamps `id` and `_v` (a higher `_v`, from a newer app, is kept), validates, writes.
+    fn save(&mut self, id: &str, mut doc: Map) -> Result<u64, String> {
+        doc.insert("id", id);
+        let newer = doc
+            .get("_v")
+            .and_then(Value::as_i64)
+            .is_some_and(|v| v > self.version);
+        if !newer {
+            doc.insert("_v", self.version);
+        }
+        self.validate(&doc)?;
+        fs::create_dir_all(&self.dir).map_err(|e| io_error("create", &self.dir, e))?;
+        let path = self.file_path(id);
+        self.cache.remove(id);
+        atomic_write(&path, Value::Object(doc).to_json().as_bytes())?;
+        Ok(self.bump())
+    }
+
+    fn get(&mut self, id: &str, query: Option<&Query>) -> Reply {
+        let mut out = Map::new();
+        match self.load(id)? {
+            Loaded::Missing => out.insert("doc", Value::Null),
+            Loaded::Doc(doc) => {
+                out.insert("doc", query.map_or(doc.clone(), |q| q.project(doc.clone())))
+            }
+            Loaded::Quarantined => {
+                out.insert("doc", Value::Null);
+                out.insert("quarantined", id_list(vec![id.to_string()]))
+            }
+        };
+        Ok(out)
+    }
+
+    fn query(&mut self, q: Option<&Value>) -> Reply {
+        let query = Query::parse(q)?;
+        if let Some(id) = query.id.clone() {
+            check_id(&id)?;
+            return self.get(&id, Some(&query));
+        }
+        let ids = self.list_ids()?;
+        let mut rows = Vec::new();
+        let mut quarantined = Vec::new();
+        for id in &ids {
+            match self.load(id)? {
+                Loaded::Missing => {}
+                Loaded::Doc(doc) => rows.push(doc),
+                Loaded::Quarantined => quarantined.push(id.clone()),
+            }
+        }
+        // Forget records whose files are gone.
+        if self.cache.len() > ids.len() {
+            let present: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
+            self.cache.retain(|id, _| present.contains(id.as_str()));
+        }
+        let mut out = body("rows", query.rows(rows));
+        if !quarantined.is_empty() {
+            out.insert("quarantined", id_list(quarantined));
+        }
+        Ok(out)
+    }
+
+    fn patch(&mut self, id: &str, changes: &Map) -> Reply {
+        let mut doc =
+            match self.load(id)? {
+                Loaded::Missing => Map::new(),
+                Loaded::Doc(Value::Object(map)) => map,
+                Loaded::Doc(_) => Map::new(),
+                Loaded::Quarantined => return Err(Fail {
+                    message: format!(
+                        "record {id} could not be parsed and was quarantined; nothing was written"
+                    ),
+                    quarantined: vec![id.to_string()],
+                }),
+            };
+        for (key, value) in changes.iter() {
+            if key == "id" || key == "_v" {
+                continue;
+            }
+            if value.is_null() {
+                doc.remove(key);
+            } else {
+                doc.insert(key, value.clone());
+            }
+        }
+        Ok(body("rev", self.save(id, doc)?))
+    }
+
+    fn delete(&mut self, id: &str) -> Reply {
+        let path = self.file_path(id);
+        self.cache.remove(id);
+        let existed = match fs::remove_file(&path) {
+            Ok(()) => true,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+            Err(e) => return Err(io_error("delete", &path, e).into()),
+        };
+        let mut out = body("rev", self.bump());
+        out.insert("existed", existed);
+        Ok(out)
+    }
+
+    fn append(&mut self, id: &str, line: &Value) -> Reply {
+        fs::create_dir_all(&self.dir).map_err(|e| io_error("create", &self.dir, e))?;
+        let path = self.file_path(id);
+        let fail = |e| io_error("append to", &path, e);
+        let mut file = fs::OpenOptions::new()
+            .read(true)
+            .append(true)
+            .create(true)
+            .open(&path)
+            .map_err(fail)?;
+        let mut bytes = Vec::new();
+        // A torn last line (a writer that died mid-line) must not swallow this one.
+        if file.metadata().map_err(fail)?.len() > 0 {
+            let mut last = [0u8; 1];
+            file.seek(SeekFrom::End(-1)).map_err(fail)?;
+            file.read_exact(&mut last).map_err(fail)?;
+            if last[0] != b'\n' {
+                bytes.push(b'\n');
+            }
+        }
+        bytes.extend_from_slice(line.to_json().as_bytes());
+        bytes.push(b'\n');
+        file.write_all(&bytes)
+            .and_then(|_| file.flush())
+            .map_err(fail)?;
+        Ok(body("rev", self.bump()))
+    }
+
+    fn lines(&self, id: &str, from: usize, limit: Option<usize>) -> Reply {
+        let path = self.file_path(id);
+        let mut lines = Vec::new();
+        let mut bad = 0u64;
+        let mut index = 0usize;
+        match fs::File::open(&path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(io_error("read", &path, e).into()),
+            Ok(file) => {
+                let mut reader = BufReader::new(file);
+                let mut buf = Vec::new();
+                while limit.is_none_or(|limit| lines.len() < limit) {
+                    buf.clear();
+                    let n = reader
+                        .read_until(b'\n', &mut buf)
+                        .map_err(|e| io_error("read", &path, e))?;
+                    // No newline: the end of the file, or a line still being written.
+                    if n == 0 || buf.last() != Some(&b'\n') {
+                        break;
+                    }
+                    if index >= from {
+                        match std::str::from_utf8(&buf)
+                            .ok()
+                            .and_then(|line| json::parse(line).ok())
+                        {
+                            Some(line) => lines.push(line),
+                            None => bad += 1,
+                        }
+                    }
+                    index += 1;
+                }
+            }
+        }
+        let mut out = body("lines", lines);
+        // Stopped by the limit: the index after the last line returned. Otherwise: the number
+        // of complete lines in the file.
+        out.insert("next", if limit == Some(0) { from } else { index });
+        out.insert("bad", bad);
+        Ok(out)
+    }
+}
+
+// ---------------------------------------------------------------- store
+
+impl Store {
+    /// Builds a store from the `roots` and `schema` of an `open` request. Touches no file.
+    pub fn open(roots: &Value, schema: &Value) -> Result<Store, String> {
+        let roots = roots.as_object().ok_or("roots must be an object")?;
+        for (name, path) in roots.iter() {
+            match path.as_str() {
+                Some(path) if Path::new(path).is_absolute() => {}
+                Some(path) => {
+                    return Err(format!(
+                        "root {name} must be an absolute path, got {path:?}"
+                    ))
+                }
+                None => return Err(format!("root {name} must be a string")),
+            }
+        }
+        let specs = match schema.get("collections") {
+            Some(Value::Array(specs)) => specs,
+            _ => return Err("schema.collections must be an array".to_string()),
+        };
+        let mut collections: Vec<Collection> = Vec::new();
+        for spec in specs {
+            let collection = parse_collection(spec, roots)?;
+            if collections.iter().any(|c| c.name == collection.name) {
+                return Err(format!("duplicate collection {}", collection.name));
+            }
+            collections.push(collection);
+        }
+        Ok(Store { collections })
+    }
+
+    /// Builds a store from a whole `open` request.
+    pub fn open_request(req: &Value) -> Result<Store, String> {
+        let roots = req.get("roots").ok_or("missing roots")?;
+        let schema = req.get("schema").ok_or("missing schema")?;
+        Store::open(roots, schema)
+    }
+
+    /// The `open` response: every collection's version, kind and access.
+    pub fn describe(&self) -> Value {
+        let mut collections = Map::new();
+        for c in &self.collections {
+            let mut info = Map::new();
+            info.insert("version", c.version);
+            info.insert("kind", c.kind.name());
+            info.insert("access", c.access.as_str());
+            collections.insert(c.name.as_str(), info);
+        }
+        respond(Ok(body("collections", collections)))
+    }
+
+    /// Runs one request and returns its response. `open` replaces this store when it succeeds.
+    pub fn handle(&mut self, req: &Value) -> Value {
+        if req.get("op").and_then(Value::as_str) == Some("open") {
+            return match Store::open_request(req) {
+                Ok(store) => {
+                    *self = store;
+                    self.describe()
+                }
+                Err(message) => error_response(&message),
+            };
+        }
+        respond(self.run(req))
+    }
+
+    fn collection(&mut self, req: &Value) -> Result<&mut Collection, String> {
+        let name = text(req, "c")?;
+        self.collections
+            .iter_mut()
+            .find(|c| c.name == name)
+            .ok_or_else(|| format!("unknown collection {name}"))
+    }
+
+    fn run(&mut self, req: &Value) -> Reply {
+        if req.as_object().is_none() {
+            return Err("the request must be a JSON object".to_string().into());
+        }
+        let op = text(req, "op")?;
+        match op {
+            "eval" => Ok(query::eval(req)?),
+            "revs" => {
+                let mut revs = Map::new();
+                for c in &self.collections {
+                    revs.insert(c.name.as_str(), c.rev);
+                }
+                Ok(body("revs", revs))
+            }
+            "touch" => Ok(body("rev", self.collection(req)?.bump())),
+            "get" | "put" | "patch" | "delete" | "ids" | "query" => {
+                let c = self.collection(req)?;
+                c.require(op, Kind::Docs)?;
+                match op {
+                    "ids" => Ok(body("ids", id_list(c.list_ids()?))),
+                    "query" => c.query(req.get("q")),
+                    "get" => c.get(record_id(req)?, None),
+                    "delete" => c.delete(record_id(req)?),
+                    _ => {
+                        let id = record_id(req)?;
+                        let doc = match req.get("doc") {
+                            Some(Value::Object(doc)) => doc,
+                            _ => return Err("doc must be an object".to_string().into()),
+                        };
+                        if op == "put" {
+                            Ok(body("rev", c.save(id, doc.clone())?))
+                        } else {
+                            c.patch(id, doc)
+                        }
+                    }
+                }
+            }
+            "append" | "lines" => {
+                let c = self.collection(req)?;
+                c.require(op, Kind::Log)?;
+                let id = record_id(req)?;
+                if op == "append" {
+                    let line = req.get("line").ok_or_else(|| "missing line".to_string())?;
+                    c.append(id, line)
+                } else {
+                    c.lines(id, count(req, "from")?.unwrap_or(0), count(req, "limit")?)
+                }
+            }
+            other => Err(format!("unknown op {other}").into()),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn parses(&self, collection: &str) -> u64 {
+        self.collections
+            .iter()
+            .find(|c| c.name == collection)
+            .map_or(0, |c| c.parses)
+    }
+}

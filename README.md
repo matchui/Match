@@ -29,6 +29,8 @@ Match/
 │   ├── ARCHITECTURE.md        # Wire contract, benchmarks, native slots
 │   ├── JSX.md                 # Authoring screens, OTA pipeline, packed i18n strings
 │   ├── DEV_SERVER.md          # Live reload on devices, feedback inbox, OTA + patch tier
+│   ├── DATA.md                # Match Data: one store for both apps, bindings, the data.* verbs
+│   ├── OTA_TARGETING.md       # requires, pinned builds, revoking a build
 │   └── LOOM.md                # Hooks, typed catalog keys, closure taps, decoders
 └── skills/match-ui/           # Agent skill: the screen loop, parity, live reload + feedback
 ```

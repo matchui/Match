@@ -103,6 +103,45 @@ export interface MatchHostInfo {
   /** What the app's engine draws beyond the first wire (`chart.segments`, `chart.bands`, `chart.scrub`). */
   ui: string[];
   subject: MatchSubject | null;
+  /** The data collections this app holds and their versions (`{trails: 2}`); empty without Match Data. */
+  data: Record<string, number>;
+}
+
+/** What a bundle needs from the app it lands in. A bundle is offered to, and loaded by, only the
+ *  apps that satisfy all of it; every other app keeps the newest build it does satisfy. */
+export interface MatchRequires {
+  /** App version ranges per platform, e.g. `{ios: ">=1.25 <1.27", android: ">=0.1.55"}`.
+   *  A platform left out takes any version. Comparators: `>= > <= < =`, all must hold. */
+  app?: { ios?: string; android?: string; [platform: string]: string | undefined };
+  /** App-wide verbs the app must perform (`host.caps`). */
+  caps?: string[];
+  /** Engine features the app must draw (`host.ui`). */
+  ui?: string[];
+  /** Data collections and the lowest version of each the app must hold. */
+  data?: Record<string, number>;
+}
+
+/** One comparison in a data query: a bare value means equality. */
+export type MatchDataMatch =
+  | string
+  | number
+  | boolean
+  | null
+  | { eq?: unknown; ne?: unknown; gt?: number | string; gte?: number | string; lt?: number | string; lte?: number | string; in?: unknown[]; contains?: string; exists?: boolean };
+
+/** A read of one collection. Every `where` entry must hold; a field may be a dotted path. A string
+ *  value of `$subject.<field>` is replaced by the screen's subject before the query runs. */
+export interface MatchDataQuery {
+  from: string;
+  /** One record by id: the binding is that record (or null), not a list. */
+  id?: string;
+  where?: Record<string, MatchDataMatch>;
+  /** Field to sort by, `-field` for descending; several sort in order. */
+  order?: string | string[];
+  limit?: number;
+  offset?: number;
+  /** Keep only these fields (and `id`). */
+  select?: string[];
 }
 
 export type TextStyle =
@@ -393,5 +432,7 @@ export interface MatchBundleExport {
   id: string;
   version: string;
   minSchema: number;
+  requires?: MatchRequires;
+  data?: Record<string, MatchDataQuery>;
   createSession(): MatchSessionAPI;
 }

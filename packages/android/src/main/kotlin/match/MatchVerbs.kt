@@ -113,6 +113,8 @@ object MatchVerbs {
         put("v", VERSION)
         put("caps", JSONArray(verbs))
         put("ui", JSONArray(engineFeatures))
+        val data = MatchData.versions
+        if (data.isNotEmpty()) put("data", JSONObject(data as Map<*, *>))
         if (subject != null) put("subject", subject.wire())
     }.toString()
 

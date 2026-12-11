@@ -50,6 +50,11 @@ public final class MatchJSXRuntime: MatchCoreSession {
     private var prevScreenVal: JSValueRef?
     private var prevNodes: [UnsafeRawPointer: MatchNode] = [:]
     private var sentEnv = ""
+    /// The stored data this bundle shows (its `data` bindings), and what it was last handed.
+    private let dataBindings: [String: [String: Any]]
+    private var dataSubject: [String: String] = [:]
+    private var sentDataKey = ""
+    private var sentData = ""
 
     public var onRuntimeError: ((String) -> Void)?
     public var onFault: (() -> Void)?
@@ -62,6 +67,7 @@ public final class MatchJSXRuntime: MatchCoreSession {
             throw NSError(domain: "MatchKit", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to create JSContext"])
         }
         self.ctx = ctx
+        self.dataBindings = MatchBundleMeta.read(script).data
         var bootErr: String?
         ctx.exceptionHandler = { _, ex in bootErr = Self.formatException(ex) }
         ctx.evaluateScript(script)
@@ -239,6 +245,7 @@ public final class MatchJSXRuntime: MatchCoreSession {
             sentEnv = env
             _ = setConfig(key: "env", json: env)
         }
+        sendDataIfChanged()
         if let updateFn {
             var arg: JSValueRef? = makeJSString(factsJSON)
             var ex: JSValueRef?
@@ -253,7 +260,30 @@ public final class MatchJSXRuntime: MatchCoreSession {
     @discardableResult
     public func setConfig(key: String, json: String) -> Bool {
         guard !hasFaulted else { return false }
+        if key == "host", !dataBindings.isEmpty { noteSubject(json) }
         return session.invokeMethod("setConfig", withArguments: [key, json])?.toBool() ?? false
+    }
+
+    /// The screen's subject, for bindings that name it (`$subject.id`).
+    private func noteSubject(_ hostJSON: String) {
+        let host = (try? JSONSerialization.jsonObject(with: Data(hostJSON.utf8))) as? [String: Any]
+        let subject = (host?["subject"] as? [String: Any])?.compactMapValues { $0 as? String } ?? [:]
+        if subject != dataSubject {
+            dataSubject = subject
+            sentDataKey = ""
+        }
+    }
+
+    /// Hands the bundle the rows of its bindings (config `data`) when the store or the subject
+    /// changed since they were last sent. The queries run only then, not on every update.
+    private func sendDataIfChanged() {
+        guard !dataBindings.isEmpty else { return }
+        let key = "\(MatchData.shared.revision)"
+        guard key != sentDataKey else { return }
+        sentDataKey = key
+        let json = MatchData.shared.bindingsJSON(dataBindings, subject: dataSubject)
+        guard json != sentData else { return }
+        if session.invokeMethod("setConfig", withArguments: ["data", json])?.toBool() == true { sentData = json }
     }
 
     @discardableResult

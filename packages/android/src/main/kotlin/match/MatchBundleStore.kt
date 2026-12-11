@@ -18,6 +18,11 @@ import java.util.Properties
  * Zero Android-specific dependencies: pass `cacheDir` (e.g. `File(context.filesDir, "match-bundles")`)
  * and an optional `validate` callback (e.g. QuickJS smoke-boot). Handles ETag caching,
  * SHA-256 verification, atomic writes, and automatic quarantine on bad bundles.
+ *
+ * The app says who it is (`platform`, `app` version) and the server offers the newest build of
+ * each bundle that this app satisfies (`requires`, see [MatchHost]). The app checks again itself:
+ * before it stores a download, and before it loads a cached one, since an app update changes what
+ * it satisfies. A build the server revoked, or no longer offers, is dropped.
  */
 class MatchBundleStore(
     private val cacheDir: File,
@@ -35,6 +40,8 @@ class MatchBundleStore(
     private data class ManifestResponse(
         val schemaVersion: Int = 1,
         val bundles: List<BundleEntry> = emptyList(),
+        /** SHA-256 of builds pulled back; absent from servers older than targeting. */
+        val revoked: List<String> = emptyList(),
     )
 
     @Serializable
@@ -46,6 +53,7 @@ class MatchBundleStore(
         val built: Long? = null,
         val sha256: String,
         val url: String,
+        val requires: MatchRequires? = null,
     )
 
     private fun cachedFile(id: String): File? {
@@ -91,8 +99,20 @@ class MatchBundleStore(
             dropCached(id)
             return null
         }
+        // Fetched by an app that satisfied it; this one (after an update, or with a verb gone) may not.
+        MatchHost.unmet(MatchBundleMeta.read(text).requires)?.let { lack ->
+            log("cached $id dropped: needs $lack")
+            dropCached(id)
+            return null
+        }
         return text
     }
+
+    private fun log(message: String) = runCatching { android.util.Log.i("Match", message) }
+
+    /** The ids with a cached copy. */
+    private fun cachedIds(): List<String> =
+        cacheDir.list()?.filter { it.endsWith(".js") }?.map { it.removeSuffix(".js") } ?: emptyList()
 
     /** Removes a cached bundle but keeps the manifest ETag (unlike [quarantineCached]). */
     private fun dropCached(id: String) {
@@ -126,14 +146,33 @@ class MatchBundleStore(
                 saveMeta(meta)
 
                 val trimmedBase = baseUrl.trimEnd('/')
-                val manifestUrl = "$trimmedBase/${manifestPath.trimStart('/')}?schema=$supportedSchemaVersion"
+                val who = "&platform=${MatchHost.PLATFORM}&app=${java.net.URLEncoder.encode(MatchHost.appVersion, "UTF-8")}"
+                val manifestUrl = "$trimmedBase/${manifestPath.trimStart('/')}?schema=$supportedSchemaVersion$who"
                 val etag = if (force) null else meta.getProperty("manifest.etag")
                 val (manifestBody, newTag) = fetch(manifestUrl, etag) ?: return@withContext
                 val manifest = runCatching { json.decodeFromString<ManifestResponse>(manifestBody) }.getOrNull()
                     ?: return@withContext
 
+                // A build pulled back, or one the server no longer offers this app, goes: the
+                // next load falls back to the copy compiled into the app.
+                val revoked = manifest.revoked.toSet()
+                val offered = manifest.bundles.map { it.id }.toSet()
+                for (id in cachedIds()) {
+                    val heldSha = meta.getProperty("sha.$id")
+                    if (id !in offered || (heldSha != null && heldSha in revoked)) {
+                        cachedFile(id)?.delete()
+                        meta.remove("sha.$id")
+                    }
+                }
+
                 for (entry in manifest.bundles) {
                     if (entry.minSchema > supportedSchemaVersion) continue
+                    if (entry.sha256 in revoked) continue
+                    val lack = entry.requires?.let { MatchHost.unmet(it) }
+                    if (lack != null) {
+                        log("${entry.id} ${entry.sha256.take(12)} not taken: needs $lack")
+                        continue
+                    }
                     val dest = cachedFile(entry.id) ?: continue
                     val bundledBuilt = bundledStamp(entry.id)
                     if (entry.built != null && entry.built <= bundledBuilt) {
@@ -151,6 +190,7 @@ class MatchBundleStore(
                     val (code, _) = fetch(bundleUrl, null) ?: continue
                     if (sha256Hex(code) != entry.sha256) continue
                     if (builtStamp(code) <= bundledBuilt) continue
+                    if (!MatchHost.satisfies(MatchBundleMeta.read(code).requires)) continue
                     if (!validate(code, entry.id)) continue
                     if (writeAtomically(dest, code)) {
                         meta.setProperty("sha.${entry.id}", entry.sha256)

@@ -1,0 +1,89 @@
+import Foundation
+
+// What a bundle needs from the app it lands in, and whether this app has it.
+//
+// A bundle may carry `requires` (an app version range per platform, app-wide verbs, engine
+// features, data collections) and `data` (the stored data it shows). build.mjs writes both into
+// the bundle's second line, `/*match-meta:{…}*/`, so they are read without running the bundle:
+// the server offers each app the newest build it satisfies, and the app checks again before it
+// stores a download and before it loads a cached one (an app update can change the answer).
+
+/// A bundle's `requires`.
+public struct MatchRequires: Equatable {
+    /// App version range per platform (`ios`, `android`); a platform left out takes any version.
+    public var app: [String: String] = [:]
+    public var caps: [String] = []
+    public var ui: [String] = []
+    /// Data collections and the lowest version of each.
+    public var data: [String: Int] = [:]
+
+    public var isEmpty: Bool { app.isEmpty && caps.isEmpty && ui.isEmpty && data.isEmpty }
+
+    public init() {}
+
+    init(json: [String: Any]) {
+        if let a = json["app"] as? [String: Any] { app = a.compactMapValues { $0 as? String } }
+        caps = (json["caps"] as? [Any])?.compactMap { $0 as? String } ?? []
+        ui = (json["ui"] as? [Any])?.compactMap { $0 as? String } ?? []
+        if let d = json["data"] as? [String: Any] { data = d.compactMapValues { ($0 as? NSNumber)?.intValue } }
+    }
+}
+
+/// What a bundle says about itself in its second line.
+public struct MatchBundleMeta {
+    public var requires = MatchRequires()
+    /// The stored data the screen shows: binding name to query (`{from, where, order, …}`).
+    public var data: [String: [String: Any]] = [:]
+
+    static let prefix = "/*match-meta:"
+
+    /// Reads the meta line of `code`; a bundle without one needs nothing and shows no stored data.
+    public static func read(_ code: String) -> MatchBundleMeta {
+        var meta = MatchBundleMeta()
+        // The header is one of the first two lines (after `/*match-built:…*/`).
+        var rest = Substring(code)
+        for _ in 0..<2 {
+            let line = rest.prefix { $0 != "\n" }
+            if line.hasPrefix(prefix), line.hasSuffix("*/") {
+                let json = line.dropFirst(prefix.count).dropLast(2)
+                if let obj = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] {
+                    if let r = obj["requires"] as? [String: Any] { meta.requires = MatchRequires(json: r) }
+                    if let d = obj["data"] as? [String: Any] { meta.data = d.compactMapValues { $0 as? [String: Any] } }
+                }
+                return meta
+            }
+            guard line.hasPrefix("/*"), line.count < rest.count else { break }
+            rest = rest.dropFirst(line.count + 1)
+        }
+        return meta
+    }
+}
+
+/// This app, as bundles' requirements see it.
+@MainActor
+public enum MatchHost {
+    public static let platform = "ios"
+
+    /// The app's version (`CFBundleShortVersionString`); set it to test another one.
+    public static var appVersion: String =
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0"
+
+    /// Whether this app has everything `requires` names.
+    public static func satisfies(_ requires: MatchRequires) -> Bool {
+        unmet(requires) == nil
+    }
+
+    /// The first requirement this app lacks, for the log; nil when it has them all.
+    public static func unmet(_ requires: MatchRequires) -> String? {
+        if let range = requires.app[platform], !MatchVersion.satisfies(appVersion, range: range) {
+            return "app \(appVersion) is outside \(range)"
+        }
+        for verb in requires.caps where MUVerbs.handlers[verb] == nil { return "verb \(verb)" }
+        for feature in requires.ui where !MUVerbs.engineFeatures.contains(feature) { return "engine feature \(feature)" }
+        let held = MatchData.shared.versions
+        for (collection, version) in requires.data.sorted(by: { $0.key < $1.key }) where (held[collection] ?? 0) < version {
+            return "data \(collection) v\(version)"
+        }
+        return nil
+    }
+}

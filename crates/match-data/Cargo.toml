@@ -1,0 +1,8 @@
+[package]
+name = "match-data"
+version = "0.1.0"
+edition = "2021"
+description = "Match Data: one JSON document store linked by both apps — schema, migrations, atomic files and queries written once, zero dependencies"
+publish = false
+
+[dependencies]
