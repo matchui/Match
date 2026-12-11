@@ -6,6 +6,7 @@
 //
 // Usage:
 //   node match-jsx/build.mjs           # build all screens
+//   node match-jsx/build.mjs --screen <id>  # rebuild only one screen and merge manifest
 //   node match-jsx/build.mjs --check   # verify committed bundles are up to date
 //   node match-jsx/build.mjs --rebaseline  # record the keys the apps being released compile in
 //
@@ -28,7 +29,8 @@ import { svgPlugin } from './svg.mjs';
 const cfg = loadMatchConfig();
 const ROOT = cfg.appRoot;
 const SCREENS_DIR = cfg.screens;
-const OUT_DIR = cfg.bundlesOut;
+const outIdx = process.argv.indexOf('--out');
+const OUT_DIR = (outIdx >= 0 && process.argv[outIdx + 1]) ? path.resolve(process.argv[outIdx + 1]) : cfg.bundlesOut;
 const RUNTIME_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'runtime');
 const CATALOG_TYPES_PATH = cfg.codegen.catalogTypes;
 
@@ -54,7 +56,12 @@ function builtStamp() {
   const env = Number(process.env.MATCH_BUNDLE_BUILT);
   if (Number.isFinite(env) && env > 0) return Math.trunc(env);
   try {
-    const t = Number(execFileSync('git', ['log', '-1', '--format=%ct'], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim());
+    const scoped = execFileSync(
+      'git',
+      ['log', '-1', '--format=%ct', '--', 'match-screens', 'match/packages/jsx', 'Shared/i18n', 'Shared/match-ui-schema.json'],
+      { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
+    ).trim();
+    const t = Number(scoped || execFileSync('git', ['log', '-1', '--format=%ct'], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim());
     if (Number.isFinite(t) && t > 0) return t;
   } catch {}
   return Math.floor(Date.now() / 1000);
@@ -64,6 +71,12 @@ const BUILT = builtStamp();
 const checkOnly = process.argv.includes('--check');
 const rebaseline = process.argv.includes('--rebaseline');
 const typesOnly = process.argv.includes('--types');
+const screenFilter = [];
+for (let i = 2; i < process.argv.length; i++) {
+  if (process.argv[i] === '--screen' && process.argv[i + 1]) {
+    screenFilter.push(process.argv[++i]);
+  }
+}
 
 const CATALOG_PATH = cfg.i18n.catalog;
 const BASELINE_PATH = cfg.i18n.baseline;
@@ -364,13 +377,32 @@ async function main() {
     console.log(`wrote Shared/i18n/match-baseline.json (${keys.length} keys)`);
     return;
   }
-  writeCatalogTypes(catalog);
   const baseline = loadBaseline(catalog);
-  const ids = fs
-    .readdirSync(SCREENS_DIR, { withFileTypes: true })
-    .filter((d) => d.isDirectory())
-    .map((d) => d.name)
-    .sort();
+  const manifestPath = path.join(OUT_DIR, 'manifest.json');
+  let existingManifest = null;
+  if (screenFilter.length > 0 && !checkOnly && fs.existsSync(manifestPath)) {
+    try {
+      existingManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    } catch {}
+  }
+  const uniqueScreens = [...new Set(screenFilter)].sort();
+  const incremental =
+    uniqueScreens.length > 0 &&
+    !checkOnly &&
+    existingManifest &&
+    existingManifest.schemaVersion === schemaVersion &&
+    Array.isArray(existingManifest.bundles) &&
+    uniqueScreens.every((id) => fs.existsSync(path.join(SCREENS_DIR, id, 'index.tsx')));
+
+  if (!incremental) writeCatalogTypes(catalog);
+
+  const ids = incremental
+    ? uniqueScreens
+    : fs
+        .readdirSync(SCREENS_DIR, { withFileTypes: true })
+        .filter((d) => d.isDirectory())
+        .map((d) => d.name)
+        .sort();
 
   const bundles = [];
   for (const id of ids) {
@@ -378,17 +410,24 @@ async function main() {
     if (built) bundles.push(built);
   }
 
+  let manifestBundles = bundles.map(({ id, version, minSchema, built, sha256: digest, bytes }) => ({
+    id,
+    version,
+    minSchema,
+    built,
+    sha256: digest,
+    bytes,
+    file: `${id}.js`,
+  }));
+  if (incremental) {
+    const byId = new Map(existingManifest.bundles.map((b) => [b.id, b]));
+    for (const entry of manifestBundles) byId.set(entry.id, entry);
+    manifestBundles = [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
+  }
+
   const manifest = {
     schemaVersion,
-    bundles: bundles.map(({ id, version, minSchema, built, sha256: digest, bytes }) => ({
-      id,
-      version,
-      minSchema,
-      built,
-      sha256: digest,
-      bytes,
-      file: `${id}.js`,
-    })),
+    bundles: manifestBundles,
   };
   const manifestJson = JSON.stringify(manifest, null, 2) + '\n';
 
@@ -415,12 +454,19 @@ async function main() {
   }
 
   fs.mkdirSync(OUT_DIR, { recursive: true });
+  const writeIfChanged = (filePath, content) => {
+    if (fs.existsSync(filePath) && fs.readFileSync(filePath, 'utf8') === content) return false;
+    fs.writeFileSync(filePath, content, 'utf8');
+    return true;
+  };
   for (const b of bundles) {
-    fs.writeFileSync(path.join(OUT_DIR, `${b.id}.js`), b.code, 'utf8');
-    console.log(`built Shared/match-bundles/${b.id}.js (${(b.bytes / 1024).toFixed(1)} KB, v${b.version}, ${b.packedKeys} packed key(s), sha256:${b.sha256.slice(0, 12)})`);
+    if (writeIfChanged(path.join(OUT_DIR, `${b.id}.js`), b.code)) {
+      console.log(`built Shared/match-bundles/${b.id}.js (${(b.bytes / 1024).toFixed(1)} KB, v${b.version}, ${b.packedKeys} packed key(s), sha256:${b.sha256.slice(0, 12)})`);
+    }
   }
-  fs.writeFileSync(path.join(OUT_DIR, 'manifest.json'), manifestJson, 'utf8');
-  console.log(`wrote Shared/match-bundles/manifest.json`);
+  if (writeIfChanged(path.join(OUT_DIR, 'manifest.json'), manifestJson)) {
+    console.log(`wrote Shared/match-bundles/manifest.json`);
+  }
 }
 
 main().catch((err) => {
