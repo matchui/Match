@@ -15,6 +15,14 @@ final class MUField: UITextField {
 }
 
 final class MUInputContent: MUContent, UITextFieldDelegate, UITextViewDelegate, PHPickerViewControllerDelegate {
+    /// The look's 1 pt outline ("line" is the hairline tone), or none.
+    static func outline(_ layer: CALayer, _ look: MUInputLook?) {
+        guard let b = look?.border else { layer.borderWidth = 0; return }
+        let c = MU.color(b) ?? (b == "line" ? UIColor.label.withAlphaComponent(0.14) : nil)
+        layer.borderWidth = c == nil ? 0 : 1
+        layer.borderColor = c?.cgColor
+    }
+
     private var kind = ""
     private var input: MatchInput?
     private var control: UIView?
@@ -220,6 +228,7 @@ final class MUInputContent: MUContent, UITextFieldDelegate, UITextViewDelegate, 
             t.textColor = MU.color(i.color) ?? look.flatMap { MU.color($0.ink) } ?? .label
             t.backgroundColor = MU.color(i.bg) ?? look.flatMap { MU.color($0.fill) } ?? UIColor.label.withAlphaComponent(0.08)
             t.layer.cornerRadius = i.radius.map { CGFloat($0) } ?? look?.radius ?? 12
+            Self.outline(t.layer, look)
             if let look { t.textContainerInset = UIEdgeInsets(top: look.padV, left: 12, bottom: look.padV, right: 12); setFieldLabel(i.label) }
             t.layer.cornerCurve = .continuous
             // A focused field keeps the user's draft unless the app really changed the value.
@@ -237,6 +246,7 @@ final class MUInputContent: MUContent, UITextFieldDelegate, UITextViewDelegate, 
             f.textColor = MU.color(i.color) ?? look.flatMap { MU.color($0.ink) } ?? .label
             f.backgroundColor = MU.color(i.bg) ?? look.flatMap { MU.color($0.fill) } ?? UIColor.label.withAlphaComponent(0.08)
             f.layer.cornerRadius = i.radius.map { CGFloat($0) } ?? look?.radius ?? 12
+            Self.outline(f.layer, look)
             if look != nil { setFieldLabel(i.label) }
             f.layer.cornerCurve = .continuous
             f.placeholder = i.placeholder?.renderedString

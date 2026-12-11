@@ -9,6 +9,7 @@ import android.view.View
 import android.view.ViewGroup
 import match.MatchNode
 import match.MatchNodeKind
+import match.MatchVerbs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -1379,6 +1380,15 @@ class MVButtonContent(host: MVNodeView) : MVRowContent(host) {
             host.setOnTouchListener(null)
             val items = menuItems
             host.setOnClickListener { anchor -> showButtonMenu(anchor, items, ctx) }
+        } else if (b.href != null || b.share != null) {
+            // A link or a share button: performed by the app's verbs (as MatchUIKit does), not the screen.
+            host.setOnTouchListener(null)
+            val href = b.href
+            val shr = b.share
+            host.setOnClickListener { v ->
+                if (href != null) MatchVerbs.call(v.context, "link.open", mapOf("url" to href))
+                else if (shr != null) MatchVerbs.call(v.context, "share.sheet", mapOf("text" to shr.text.orEmpty(), "url" to shr.url.orEmpty()))
+            }
         } else { host.setOnTouchListener(null); host.setOnClickListener { ctx.tap(tap) } }
         // attach/detach part views
         syncParts()

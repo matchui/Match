@@ -59,6 +59,23 @@ export interface MatchEnv {
   rtl: boolean;
 }
 
+/** What a screen is showing, as the host names it (`{kind: "trail", id: "…"}`); every value a string. */
+export interface MatchSubject {
+  kind: string;
+  id: string;
+  [field: string]: string;
+}
+
+/** What the host told the bundle about itself (config key `host`). An app too old to send it
+ *  reads as `{v: 0, caps: [], subject: null}`: no verbs, so a bundle hides what needs them. */
+export interface MatchHostInfo {
+  /** The host contract's version (1 = verbs + subject). */
+  v: number;
+  /** The app-wide verbs this app performs (`link.open`, `gpx.share`, …). */
+  caps: string[];
+  subject: MatchSubject | null;
+}
+
 export type TextStyle =
   | 'display'
   | 'title'

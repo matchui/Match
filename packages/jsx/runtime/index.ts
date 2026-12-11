@@ -13,6 +13,8 @@ import type {
   MatchCommandWire,
   MatchDialogWire,
   MatchEnv,
+  MatchHostInfo,
+  MatchSubject,
   MatchNodeWire,
   MatchNumWire,
   MatchPageWire,
@@ -218,6 +220,7 @@ interface RenderContext {
   effectQueue: EffectSlot[];
   viewport: { w: number; h: number; top: number; bottom: number };
   env: MatchEnv;
+  host: MatchHostInfo;
   pendingRequests: Map<string, { resolve: (v: any) => void; reject: (e: any) => void }>;
   nextReqId: number;
 }
@@ -610,6 +613,49 @@ export function useViewport(): { w: number; h: number; top: number; bottom: numb
 
 export function useEnv(): MatchEnv {
   return requireCtx('useEnv').env;
+}
+
+/** What the host performs and what the screen shows (config `host`). */
+export function useHost(): MatchHostInfo {
+  return requireCtx('useHost').host;
+}
+
+/** Whether this app performs the app-wide verb (`gpx.share`, `link.open`, …). Gate every
+ *  control that calls one on it: an older app lacks newer verbs and must not show a dead button. */
+export function canHost(verb: string): boolean {
+  return requireCtx('canHost').host.caps.indexOf(verb) >= 0;
+}
+
+/** Asks the app to perform an app-wide verb. A verb's name always has a dot; the host performs it
+ *  for any screen (no per-screen native code), with the screen's subject when no id is given. */
+export function hostCall(verb: string, params?: Record<string, string | number | boolean | undefined>): void {
+  if (verb.indexOf('.') < 0) throw new Error(`hostCall: "${verb}" is not a verb (a verb's name has a dot)`);
+  emitCommand(verb, params);
+}
+
+function parseHostInfo(json: string): MatchHostInfo | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(json);
+  } catch {
+    return null;
+  }
+  if (raw === null) return { v: 0, caps: [], subject: null };
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  const caps = Array.isArray(r.caps) ? r.caps.filter((c): c is string => typeof c === 'string') : [];
+  let subject: MatchSubject | null = null;
+  const s = r.subject;
+  if (s && typeof s === 'object' && !Array.isArray(s)) {
+    const fields: Record<string, string> = {};
+    for (const k in s as Record<string, unknown>) {
+      const v = (s as Record<string, unknown>)[k];
+      if (typeof v === 'string') fields[k] = v;
+      else if (typeof v === 'number' || typeof v === 'boolean') fields[k] = String(v);
+    }
+    if (fields.kind && fields.id) subject = fields as MatchSubject;
+  }
+  return { v: typeof r.v === 'number' ? r.v : 0, caps, subject };
 }
 
 // --- Tree Rendering ----------------------------------------------------------
@@ -2011,6 +2057,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
           locale: 'en',
           rtl: false,
         },
+        host: { v: 0, caps: [], subject: null },
         pendingRequests: new Map(),
         nextReqId: 0,
       };
@@ -2211,6 +2258,15 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
             }
             if (typeof code !== 'string' || !code) return false;
             locale = catalogLocale(code);
+            ctx.dirty = true;
+            cachedScreenObj = null;
+            cachedScreenJson = null;
+            return true;
+          }
+          if (key === 'host') {
+            const host = parseHostInfo(json);
+            if (!host) return false;
+            ctx.host = host;
             ctx.dirty = true;
             cachedScreenObj = null;
             cachedScreenJson = null;

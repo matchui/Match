@@ -1017,8 +1017,9 @@ final class MUButtonContent: MURowContent {
     private func fire() {
         guard let b = button else { return }
         host.performTapSideEffects()
-        if let href = b.href, let url = URL(string: href) {
-            UIApplication.shared.open(url)
+        if let href = b.href, URL(string: href) != nil {
+            // The app's `link.open`: its own links open in the app, the rest in the browser.
+            MUVerbs.call("link.open", ["url": href], presenter: ctx.presenter)
         } else if let shr = b.share {
             let item = shr.url ?? shr.text ?? ""
             let vc = UIActivityViewController(activityItems: [URL(string: item).flatMap { $0.scheme != nil ? $0 as Any : nil } ?? item], applicationActivities: nil)

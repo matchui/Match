@@ -33,17 +33,49 @@ public final class MatchEnv: @unchecked Sendable {
         update(contentSizeCategory: traits.preferredContentSizeCategory, dark: traits.userInterfaceStyle == .dark)
     }
 
+    /// The key window's size, safe area and size class, as last read.
+    private struct WindowMetrics { var size: CGSize; var insets: UIEdgeInsets; var regular: Bool }
+    @MainActor private var window: WindowMetrics?
+    @MainActor private var last: (category: UIContentSizeCategory, dark: Bool)?
+    @MainActor private var refreshQueued = false
+
     @MainActor
-    public func update(contentSizeCategory: UIContentSizeCategory, dark: Bool) {
+    private func readWindow() -> WindowMetrics {
         let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
-        let size = window?.bounds.size ?? .zero
-        let insets = window?.safeAreaInsets ?? .zero
+        let m = WindowMetrics(size: window?.bounds.size ?? .zero, insets: window?.safeAreaInsets ?? .zero,
+                              regular: window?.traitCollection.horizontalSizeClass == .regular)
+        self.window = m
+        return m
+    }
+
+    /// `readsWindow: false` is for a caller inside a SwiftUI update (a view's body): the key window's
+    /// safe area asks the status bar's owner, which can be the very hosting controller being updated,
+    /// and AttributeGraph then finds a cycle and stops updating that view for good (a presented
+    /// full-screen page froze on its first frame). Such a call keeps the last window metrics and
+    /// reads the window again right after the update.
+    @MainActor
+    public func update(contentSizeCategory: UIContentSizeCategory, dark: Bool, readsWindow: Bool = true) {
+        last = (contentSizeCategory, dark)
+        let m: WindowMetrics
+        if readsWindow {
+            m = readWindow()
+        } else {
+            m = window ?? WindowMetrics(size: UIScreen.main.bounds.size, insets: .zero, regular: false)
+            if !refreshQueued {
+                refreshQueued = true
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.refreshQueued = false
+                    if let last = self.last { self.update(contentSizeCategory: last.category, dark: last.dark) }
+                }
+            }
+        }
         let wire = Wire(
-            w: Int(size.width), h: Int(size.height), top: Int(insets.top), bottom: Int(insets.bottom),
+            w: Int(m.size.width), h: Int(m.size.height), top: Int(m.insets.top), bottom: Int(m.insets.bottom),
             scheme: dark ? "dark" : "light",
             dynamicType: Self.dynamicTypeName(contentSizeCategory),
             reduceMotion: UIAccessibility.isReduceMotionEnabled,
-            sizeClass: window?.traitCollection.horizontalSizeClass == .regular ? "regular" : "compact",
+            sizeClass: m.regular ? "regular" : "compact",
             locale: localeProvider(),
             rtl: UIApplication.shared.userInterfaceLayoutDirection == .rightToLeft
         )

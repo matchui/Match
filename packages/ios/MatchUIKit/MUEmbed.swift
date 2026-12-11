@@ -58,6 +58,9 @@ public struct MUInputLook {
     public var padV: CGFloat = 10
     public var radius: CGFloat = 12
     public var labelGap: CGFloat = 6
+    /// A tone or colour for a 1 pt outline, nil for none. Keeps a field visible where its fill
+    /// meets a background of the same darkness (a true-black sheet).
+    public var border: String? = nil
     public init() {}
 }
 
@@ -161,9 +164,7 @@ public extension UIView {
 
     /// Everything that resolves a colour, font or icon runs after this, so two fragments can differ.
     private func enter() {
-        MU.theme = theme
-        MU.traits = traitCollection
-        MU.scale = max(1, traitCollection.displayScale)
+        ctx.enter(traits: traitCollection)
     }
 
     private func contentChanged() {
@@ -235,6 +236,10 @@ public extension UIView {
     public override func layoutSubviews() {
         super.layoutSubviews()
         guard bounds.width > 0 else { return }
+        // Every pass runs under this fragment's own theme and traits, even when the height is
+        // cached: the node views laid out after this read the globals, and the last fragment to
+        // enter may be another page's (Explore's), which re-measured this page mid-pull.
+        enter()
         let before = height
         #if DEBUG
         // Self-check: the height a size query got (measured, nothing placed) must be the height
@@ -272,6 +277,7 @@ public extension UIView {
     /// The scroll source feeding this fragment's scroll effects, when it is embedded in a scrolling
     /// container the app owns; never called in a fixed embed, effects then stay identity.
     public func applyScroll(y: CGFloat, viewportHeight: CGFloat) {
+        enter()
         ctx.fxScrollY = y
         ctx.fxViewportH = viewportHeight
         ctx.applyScrollFx(root: self)

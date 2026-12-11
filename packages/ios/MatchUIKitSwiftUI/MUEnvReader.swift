@@ -3,10 +3,12 @@ import SwiftUI
 import UIKit
 
 public extension MatchEnv {
-    /// Updates `MatchEnv` from SwiftUI's `dynamicTypeSize` and `colorScheme` (with window size/safe area from the key window).
+    /// Updates `MatchEnv` from SwiftUI's `dynamicTypeSize` and `colorScheme`. Called from a view's body,
+    /// so it never reads the key window inside the update: the window size and safe area are the last
+    /// read, refreshed right after (see `readsWindow`).
     @MainActor
     func update(dynamicType: DynamicTypeSize, scheme: ColorScheme) {
-        update(contentSizeCategory: Self.category(dynamicType), dark: scheme == .dark)
+        update(contentSizeCategory: Self.category(dynamicType), dark: scheme == .dark, readsWindow: false)
     }
 
     static func category(_ d: DynamicTypeSize) -> UIContentSizeCategory {

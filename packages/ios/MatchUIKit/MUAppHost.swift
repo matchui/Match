@@ -496,9 +496,7 @@ struct MUPageSpec: Equatable {
     }
 
     private func apply() {
-        MU.theme = ctx.theme
-        MU.traits = traitCollection
-        MU.scale = max(1, traitCollection.displayScale)
+        ctx.enter(traits: traitCollection)
         let b = (sheet.bg ?? fallbackBg).flatMap { MU.backdrop($0) }
         backdrop.set(b)
         backdrop.isHidden = b == nil
@@ -594,8 +592,7 @@ struct MUPageSpec: Equatable {
     public override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
-        MU.traits = traitCollection
-        MU.scale = max(1, traitCollection.displayScale)
+        ctx.enter(traits: traitCollection)
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitPreferredContentSizeCategory.self, UITraitDisplayScale.self]) { (self: MUAppHostController, _: UITraitCollection) in
             self.traitsChanged()
         }
@@ -658,8 +655,7 @@ struct MUPageSpec: Equatable {
     }
 
     private func traitsChanged() {
-        MU.traits = traitCollection
-        MU.scale = max(1, traitCollection.displayScale)
+        ctx.enter(traits: traitCollection)
         MU.invalidateMetrics()
         allScreens().forEach { $0.refreshTraits() }
         sheetVC?.refreshTraits()
@@ -789,7 +785,7 @@ struct MUPageSpec: Equatable {
         var active = "_root"
         if let tb = tabBar {
             active = screen.tab ?? tabs.first?.x ?? ""
-            if MU.theme !== ctx.theme { MU.theme = ctx.theme }
+            ctx.enter()
             for (i, t) in tabs.enumerated() {
                 guard let nav: UIViewController = navs[t.x] ?? nativeRoots[t.x] else { continue }
                 let item = nav.tabBarItem ?? UITabBarItem()

@@ -177,8 +177,6 @@ open class MUPageController: UIViewController {
             let floating = screenDriver.screen?.floatsBar == true
             let adjust: UIScrollView.ContentInsetAdjustmentBehavior = floating ? .never : .always
             if scroll.contentInsetAdjustmentBehavior != adjust { scroll.contentInsetAdjustmentBehavior = adjust }
-            // Over a hero the bar is clear: no edge blur smearing the top of the picture.
-            if #available(iOS 26.0, *), scroll.topEdgeEffect.isHidden != floating { scroll.topEdgeEffect.isHidden = floating }
             let bottom = floating ? view.safeAreaInsets.bottom : 0
             if scroll.contentInset.bottom != bottom { scroll.contentInset.bottom = bottom }
             var contentH = h + 2 * vpad
@@ -196,7 +194,15 @@ open class MUPageController: UIViewController {
 
     /// Feeds the screen's scroll effects (`fade`, `scale`, `parallax`, `hero`) from the page's scroll.
     private func applyScrollFx() {
-        bodyView.applyScroll(y: scroll.contentOffset.y + scroll.adjustedContentInset.top, viewportHeight: scroll.bounds.height)
+        let y = scroll.contentOffset.y + scroll.adjustedContentInset.top
+        bodyView.applyScroll(y: y, viewportHeight: scroll.bounds.height)
+        // A floating bar is clear over the hero at rest (no edge blur smearing the picture); once the
+        // content scrolls under it, the soft glass edge comes in so the title and buttons stay readable.
+        if #available(iOS 26.0, *), pageOptions.layout == .scroll {
+            let hidden = screenDriver.screen?.floatsBar == true && y <= 4
+            if scroll.topEdgeEffect.isHidden != hidden { scroll.topEdgeEffect.isHidden = hidden }
+            if scroll.topEdgeEffect.style != .soft { scroll.topEdgeEffect.style = .soft }
+        }
     }
 
     private func contentHeightChanged() {

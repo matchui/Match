@@ -28,6 +28,8 @@ public final class MUScreenDriver {
     public var onScreen: (() -> Void)?
     /// Presents the dialog and the toast.
     public weak var presenter: UIViewController?
+    /// What the screen shows: sent to the bundle (config `host`) and handed to every verb it queues.
+    public var subject: MUSubject? { didSet { render() } }
 
     public private(set) var screen: MatchScreen?
 
@@ -116,9 +118,12 @@ public final class MUScreenDriver {
     public func render() {
         guard started else { return }
         var configChanged = false
-        for (key, json) in configEntries where sentConfig[key, default: "null"] != json {
+        let host = ("host", MUVerbs.hostConfigJSON(subject: subject))
+        for (key, json) in configEntries + [host] where sentConfig[key, default: "null"] != json {
             if core.setConfig(key: key, json: json) {
                 sentConfig[key] = json
+            } else if key == host.0 {
+                sentConfig[key] = json // a bundle older than the host contract: it never will take it
             } else {
                 print("Match: \(screenId) refused config \(key)")
             }
@@ -169,6 +174,7 @@ public final class MUScreenDriver {
         if interceptTap?(action, arg) == true { return }
         let handled = core.tap(action, arg)
         let json = core.commandsJSON()
+        MUVerbs.perform(json, screenId: screenId, subject: subject, presenter: presenter)
         for cmd in MUHostCommand.parseAll(json) {
             switch cmd {
             case .toast(let k, let v): showToast(MUHost.toastText(k, v))

@@ -32,6 +32,26 @@ struct MUEnv: Equatable {
     /// The palette of this host. Node views make it current before they resolve a colour, font or icon,
     /// so hosts with different themes can live side by side.
     public var theme = MUTheme.standard
+    /// The host's traits and display scale, recorded by the root whenever it enters.
+    var traits: UITraitCollection?
+    var scale: CGFloat = 0
+
+    /// Makes this host's theme, traits and scale the engine's current ones. The engine's style
+    /// globals (`MU.theme`, `MU.traits`, `MU.scale`) are shared by every host on screen, so each
+    /// measure, layout and configure enters its own host first: a pass that starts inside a node
+    /// must never run under the palette and metrics another page left behind.
+    func enter() {
+        if MU.theme !== theme { MU.theme = theme }
+        if let traits, MU.traits !== traits { MU.traits = traits }
+        if scale > 0, MU.scale != scale { MU.scale = scale }
+    }
+
+    /// Records the host's current traits and enters it.
+    func enter(traits t: UITraitCollection) {
+        traits = t
+        scale = max(1, t.displayScale)
+        enter()
+    }
 
     func tap(_ t: MatchTap?) { if let t { onTap(t.action, t.arg) } }
 
@@ -300,7 +320,7 @@ struct MUChromeDefaults {
     // MARK: configure
 
     private func configure() {
-        if MU.theme !== ctx.theme { MU.theme = ctx.theme }
+        ctx.enter()
         let n = node
         content.configure(n)
         let d = content.chrome
@@ -796,6 +816,7 @@ struct MUChromeDefaults {
     // MARK: measure
 
     func measure(_ proposed: MUProposal) -> CGSize {
+        ctx.enter()
         var p = proposed
         if let mw = maxW { p.w = min(p.w ?? mw, mw) }
         switch node.fixedSize {
@@ -1045,6 +1066,7 @@ extension UIViewController {
     /// Lays out and returns the total height. With a definite height, spacers and height-greedy nodes share the slack.
     @discardableResult
     func layout(width: CGFloat, height: CGFloat? = nil, visible: CGRect? = nil, origin: CGPoint = .zero) -> CGFloat {
+        ctx.enter()
         dirty = false
         let w = max(0, width - insets.left - insets.right)
         var y = origin.y + insets.top
@@ -1095,6 +1117,7 @@ extension UIViewController {
     /// sizeThatFits) must not move views: placing an embedded SwiftUI slot from inside SwiftUI's own
     /// update re-enters its graph and aborts the app.
     func measureHeight(width: CGFloat) -> CGFloat {
+        ctx.enter()
         let w = max(0, width - insets.left - insets.right)
         var y = insets.top
         for i in items.indices {
