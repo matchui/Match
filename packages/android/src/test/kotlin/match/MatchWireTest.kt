@@ -69,6 +69,8 @@ class MatchWireTest {
         "tb" -> "toolbar"
         "sr" -> "search"
         "ser" -> "chartSeries"
+        "seg" -> if (parent == "chart") "chartSegment" else null
+        "bnd" -> if (parent == "chart") "chartBand" else null
         "args" -> "textArg"
         "l", "t", "b" -> if (parent == "swipeActions") "buttonObject" else null
         "p" -> if (parent == "vector") "vecPath" else null

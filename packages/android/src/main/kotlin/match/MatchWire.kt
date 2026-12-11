@@ -34,6 +34,12 @@ data class MatchChoiceItem(val x: String, val label: MatchText, val on: Boolean?
 
 data class MatchChartSeries(val name: String? = null, val points: List<Double>, val color: String? = null)
 
+/** A stretch of a line chart in its own colour: points [from]..[to] (indices, inclusive); [dash] draws it dashed. */
+data class MatchChartSegment(val from: Int, val to: Int, val color: String, val dash: Boolean? = null)
+
+/** A horizontal band behind a line chart: y values [from]..[to] in the data's units. */
+data class MatchChartBand(val from: Double, val to: Double, val color: String? = null, val label: String? = null)
+
 sealed interface MatchChartDomain {
     data class Range(val lo: Double, val hi: Double) : MatchChartDomain
     data object Padded : MatchChartDomain
@@ -343,7 +349,15 @@ data class MatchChart(
     val area: Boolean? = null,
     val selectAction: String? = null,
     val children: List<MatchNode>? = null,
-)
+    val segments: List<MatchChartSegment>? = null,
+    val bands: List<MatchChartBand>? = null,
+    /** The callout's text for each point while a finger scrubs; "\n" breaks a line. */
+    val scrubLabels: List<String>? = null,
+    /** Fired with the scrubbed point's index as it changes, and "-1" when the finger lifts. */
+    val scrubAction: String? = null,
+) {
+    val scrubs: Boolean get() = scrubAction != null || !scrubLabels.isNullOrEmpty()
+}
 
 data class MatchSlot(
     val name: String,

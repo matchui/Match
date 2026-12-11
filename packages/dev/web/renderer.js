@@ -489,6 +489,26 @@ function renderChartSvg(n) {
     gridSvg += `<line x1="${plotW}" y1="${padT}" x2="${plotW}" y2="${padT + plotH}" stroke="${gridColor}" stroke-width="1"/>`
   }
 
+  // Chart layers (seg / bnd / scl): bands behind, stretches over the line; the scrub callout is a title.
+  const cssCol = (c) => (!c ? accent : /^(#|rgb)/.test(c) ? c : `var(--m-${c}, ${c})`)
+  const yOf = (v) => padT + plotH * (1 - (Math.max(minV, Math.min(maxV, v)) - minV) / span)
+  let bandSvg = ''
+  for (const b of Array.isArray(n.bnd) ? n.bnd : []) {
+    const y0 = yOf(Math.max(b.f, b.t)), y1 = yOf(Math.min(b.f, b.t))
+    bandSvg += `<rect x="0" y="${y0.toFixed(1)}" width="${plotW}" height="${Math.max(0, y1 - y0).toFixed(1)}" fill="${cssCol(b.c)}" fill-opacity="${/^#[0-9a-f]{8}$/i.test(b.c || '') ? 1 : 0.12}"/>`
+  }
+  let segSvg = ''
+  for (const sg of Array.isArray(n.seg) ? n.seg : []) {
+    const lo = Math.max(0, sg.f), hi = Math.min(coords.length - 1, sg.t)
+    if (hi <= lo) continue
+    const part = coords.slice(lo, hi + 1)
+    const d = part.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ')
+    if (kind === 'area' || n.area) {
+      segSvg += `<path d="${d} L${part[part.length - 1][0].toFixed(1)},${(padT + plotH).toFixed(1)} L${part[0][0].toFixed(1)},${(padT + plotH).toFixed(1)} Z" fill="${cssCol(sg.c)}"/>`
+    }
+    segSvg += `<path d="${d}" fill="none" stroke="${cssCol(sg.c)}" stroke-width="${bw}" stroke-linecap="round"${sg.d ? ' stroke-dasharray="4 4"' : ''} vector-effect="non-scaling-stroke"/>`
+  }
+
   let dotSvg = ''
   if (n.dot && coords.length) {
     const [lx, ly] = coords[coords.length - 1]
@@ -502,10 +522,13 @@ function renderChartSvg(n) {
   svgHost.innerHTML = `<svg viewBox="0 0 ${vw} ${vh}" preserveAspectRatio="none" style="width:100%;height:100%;overflow:visible">
     ${(kind === 'area' || n.area) && dArea ? `<defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${accent}" stop-opacity="0.25"/><stop offset="1" stop-color="${accent}" stop-opacity="0"/></linearGradient></defs>` : ''}
     ${gridSvg}
-    ${(kind === 'area' || n.area) && dArea ? `<path d="${dArea}" fill="url(#${gid})"/>` : ''}
+    ${bandSvg}
+    ${(kind === 'area' || n.area) && dArea && !segSvg ? `<path d="${dArea}" fill="url(#${gid})"/>` : ''}
     ${dLine ? `<path d="${dLine}" fill="none" stroke="${accent}" stroke-width="${bw}" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>` : ''}
+    ${segSvg}
     ${dotSvg}
   </svg>`
+  if (Array.isArray(n.scl) && n.scl.length) svgHost.title = n.scl[n.scl.length - 1]
   top.append(svgHost)
 
   if (yLabels.length && n.ax !== 'none') {

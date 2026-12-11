@@ -917,6 +917,43 @@ private enum MatchJSCDecoder {
         return out
     }
 
+    /// The objects of a JS array, each as its property map (non-objects skipped).
+    private static func objectEntries(_ ctx: JSContextRef, _ val: JSValueRef, _ each: ([UInt64: JSValueRef]) -> Void) {
+        guard JSValueIsArray(ctx, val), let arr = JSValueToObject(ctx, val, nil) else { return }
+        for i in 0..<arrayLength(ctx, arr) {
+            guard let el = JSObjectGetPropertyAtIndex(ctx, arr, UInt32(i), nil),
+                  JSValueIsObject(ctx, el), let obj = JSValueToObject(ctx, el, nil) else { continue }
+            let names = JSObjectCopyPropertyNames(ctx, obj)
+            var props: [UInt64: JSValueRef] = [:]
+            for j in 0..<JSPropertyNameArrayGetCount(names) {
+                let keyRef = JSPropertyNameArrayGetNameAtIndex(names, j)!
+                if let pv = JSObjectGetProperty(ctx, obj, keyRef, nil) { props[packKey(keyRef)] = pv }
+            }
+            JSPropertyNameArrayRelease(names)
+            each(props)
+        }
+    }
+
+    static func decodeChartSegments(_ ctx: JSContextRef, _ val: JSValueRef) -> [MatchChartSegment]? {
+        var out: [MatchChartSegment] = []
+        objectEntries(ctx, val) { p in
+            guard let f = p[k("f")].flatMap({ jsInt(ctx, $0) }), let t = p[k("t")].flatMap({ jsInt(ctx, $0) }),
+                  let c = p[k("c")].flatMap({ jsString(ctx, $0) }) else { return }
+            out.append(MatchChartSegment(from: f, to: t, color: c, dash: p[k("d")].flatMap { jsBool(ctx, $0) }))
+        }
+        return out
+    }
+
+    static func decodeChartBands(_ ctx: JSContextRef, _ val: JSValueRef) -> [MatchChartBand]? {
+        var out: [MatchChartBand] = []
+        objectEntries(ctx, val) { p in
+            guard let f = p[k("f")].flatMap({ jsDouble(ctx, $0) }), let t = p[k("t")].flatMap({ jsDouble(ctx, $0) }) else { return }
+            out.append(MatchChartBand(from: f, to: t, color: p[k("c")].flatMap { jsString(ctx, $0) },
+                                      label: p[k("l")].flatMap { jsString(ctx, $0) }))
+        }
+        return out
+    }
+
     static func decodeToolbar(
         _ ctx: JSContextRef,
         _ val: JSValueRef,
@@ -1282,6 +1319,7 @@ private enum MatchJSCDecoder {
         var numVal: Double?; var points: [Double]?; var series: [MatchChartSeries]?
         var xLabels: [String]?; var yLabels: [String]?; var sweep: Double?; var grid: Int?
         var domain: MatchChartDomain?; var axis: String?; var area: Bool?; var selectAction: String?
+        var segments: [MatchChartSegment]?; var bands: [MatchChartBand]?; var scrubLabels: [String]?; var scrubAction: String?
         var slotName: String?; var slotState: String?; var slotBox: [Double]?; var slotProps: [String: String]?
 
         let isImage = (t == "image")
@@ -1479,6 +1517,10 @@ private enum MatchJSCDecoder {
             case k("ax"): axis = jsString(ctx, pv)
             case k("area"): area = jsBool(ctx, pv)
             case k("sa"): selectAction = jsString(ctx, pv)
+            case k("seg"): segments = decodeChartSegments(ctx, pv)
+            case k("bnd"): bands = decodeChartBands(ctx, pv)
+            case k("scl"): scrubLabels = decodeStringArray(ctx, pv)
+            case k("ska"): scrubAction = jsString(ctx, pv)
             case k("slot"): slotName = jsString(ctx, pv)
             case k("state"): slotState = jsString(ctx, pv)
             case k("n"):
@@ -1577,7 +1619,8 @@ private enum MatchJSCDecoder {
                 kind: kindStr, value: numVal, points: points, series: series,
                 xLabels: xLabels, yLabels: yLabels, h: h, size: size, strokeWidth: borderWidth,
                 sweep: sweep, color: color, bg: bg, grid: grid, dot: dot, domain: domain,
-                axis: axis, area: area, selectAction: selectAction, children: children
+                axis: axis, area: area, selectAction: selectAction, children: children,
+                segments: segments, bands: bands, scrubLabels: scrubLabels, scrubAction: scrubAction
             ))
         case "slot":
             kind = .slot(MatchSlot(

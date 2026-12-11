@@ -4,7 +4,8 @@ import MatchCore
 #endif
 
 // Hand-drawn charts (Swift Charts is a SwiftUI framework): bar, ring, line/area, bars, multi-series, pie/donut,
-// with drag selection reporting the nearest x index.
+// with drag selection reporting the nearest x index. A single line also takes coloured stretches, bands
+// and a scrub callout (MUChartLayers.swift).
 
 final class MUChartCanvas: UIView {
     var chart: MatchChart?
@@ -12,6 +13,13 @@ final class MUChartCanvas: UIView {
     var track: UIColor = .systemGray
     var selected: Int?
     var onSelect: ((Int) -> Void)?
+    /// The scrubbed point's index (nil: no finger down), and what hears it change (-1: lifted).
+    var scrubIndex: Int?
+    var onScrub: ((Int) -> Void)?
+    /// The single line's geometry from the last draw: the scrub maps a finger to a point with it.
+    var lineGeom: MUChartLineGeom?
+    lazy var scrubPress: UILongPressGestureRecognizer = makeScrubPress()
+    var scrubStart = CGPoint.zero
     /// Plot rect inside bounds for kinds that draw their own axes.
     private var plot = CGRect.zero
     private var count = 0
@@ -226,6 +234,9 @@ final class MUChartCanvas: UIView {
         let plotW = size.width - 6
         let plotH = size.height - padY * 2
         let gridCount = chart.grid ?? 3
+        let geom = MUChartLineGeom(count: pts.count, minV: minV, maxV: maxV, padY: padY, plotW: plotW, plotH: plotH)
+        lineGeom = geom
+        drawBands(chart, geom: geom, ctx: ctx)
         if chart.axis != "none" {
             ctx.saveGState()
             ctx.setStrokeColor(MU.cg(track))
@@ -248,7 +259,10 @@ final class MUChartCanvas: UIView {
             last = CGPoint(x: plotW * CGFloat(idx) / CGFloat(pts.count - 1), y: padY + plotH * (1 - CGFloat((val - minV) / span)))
             if idx == 0 { line.move(to: last) } else { line.addLine(to: last) }
         }
-        if chart.area == true || kind == "area" {
+        let segments = chart.segments ?? []
+        if (chart.area == true || kind == "area") && !segments.isEmpty {
+            fillSegments(segments, pts: pts, geom: geom, ctx: ctx)
+        } else if chart.area == true || kind == "area" {
             let area = line.mutableCopy()!
             area.addLine(to: CGPoint(x: plotW, y: padY + plotH))
             area.addLine(to: CGPoint(x: 0, y: padY + plotH))
@@ -262,13 +276,16 @@ final class MUChartCanvas: UIView {
             }
             ctx.restoreGState()
         }
-        ctx.addPath(line)
+        ctx.addPath(segments.isEmpty ? line : uncoveredLine(segments, pts: pts, geom: geom))
         ctx.setStrokeColor(MU.cg(accent))
         ctx.setLineWidth(CGFloat(chart.strokeWidth ?? 2))
         ctx.setLineCap(.round)
         ctx.setLineJoin(.round)
         ctx.strokePath()
-        if chart.dot ?? false {
+        strokeSegments(segments, pts: pts, geom: geom, width: CGFloat(chart.strokeWidth ?? 2), ctx: ctx)
+        if let i = scrubIndex, pts.indices.contains(i) {
+            drawScrub(chart, index: i, pts: pts, geom: geom, ctx: ctx)
+        } else if chart.dot ?? false {
             ctx.setFillColor(MU.cg(accent.withAlphaComponent(0.18)))
             ctx.fillEllipse(in: CGRect(x: last.x - 13, y: last.y - 13, width: 26, height: 26))
             ctx.setFillColor(MU.cg(accent))
@@ -348,7 +365,8 @@ final class MUChartContent: MUContent {
             let action = c.selectAction
             canvas.onSelect = { i in if let action { ctx.onTap(action, String(i)) } }
         } else { canvas.onSelect = nil }
-        canvas.isUserInteractionEnabled = interactive
+        canvas.configureScrub(c, ctx: ctx)
+        canvas.isUserInteractionEnabled = interactive || c.scrubs
         canvas.setNeedsDisplay()
         let axes = simpleLine && c.axis != "none"
         labels(axes ? (c.yLabels ?? []) : [], into: &yLabels, mono: true)

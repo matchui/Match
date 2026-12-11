@@ -109,7 +109,7 @@ class MatchWireDecoder {
         )
         private val chartKeys = setOf(
             "kind", "v", "pts", "ser", "xl", "yl", "h", "sz", "bw", "swp", "color", "bg",
-            "grid", "dot", "dom", "ax", "area", "sa", "c",
+            "grid", "dot", "dom", "ax", "area", "sa", "c", "seg", "bnd", "scl", "ska",
         )
         private val slotKeys = setOf("slot", "label", "state", "x", "n", "box", "p")
 
@@ -142,6 +142,8 @@ class MatchWireDecoder {
             "share" to setOf("text", "url"),
             "choiceItem" to setOf("x", "label", "on"),
             "chartSeries" to setOf("name", "points", "color"),
+            "chartSegment" to setOf("f", "t", "c", "d"),
+            "chartBand" to setOf("f", "t", "c", "l"),
             "dialog" to setOf("id", "title", "body", "s", "actions", "dismiss"),
             "sheet" to setOf("id", "title", "bg", "bleed", "dt", "cv", "dd", "cr", "body", "foot", "dismiss"),
             "toolbar" to setOf("l", "t", "b"),
@@ -1138,6 +1140,10 @@ class MatchWireDecoder {
         var grid: Int? = null
         var domArr: List<Double>? = null
         var domSeen = false
+        var seg: List<MatchChartSegment>? = null
+        var bnd: List<MatchChartBand>? = null
+        var scl: List<String>? = null
+        var ska: String? = null
         var ax: String? = null
         var area: Boolean? = null
         var sa: String? = null
@@ -1564,6 +1570,28 @@ class MatchWireDecoder {
                 "ax" -> ax = strOrNull()
                 "area" -> area = boolOrNull()
                 "sa" -> sa = strOrNull()
+                "seg" -> {
+                    ws()
+                    seg = if (peek() == '[') arr { parseChartSegment() }.filterNotNull() else {
+                        skipValue()
+                        null
+                    }
+                }
+                "bnd" -> {
+                    ws()
+                    bnd = if (peek() == '[') arr { parseChartBand() }.filterNotNull() else {
+                        skipValue()
+                        null
+                    }
+                }
+                "scl" -> {
+                    ws()
+                    scl = if (peek() == '[') stringArr() else {
+                        skipValue()
+                        null
+                    }
+                }
+                "ska" -> ska = strOrNull()
                 "slot" -> slotName = strOrNull()
                 "state" -> state = strOrNull()
                 "box" -> box = doubleArrOrNull()
@@ -1690,6 +1718,7 @@ class MatchWireDecoder {
                         else -> null
                     },
                     axis = ax, area = area, selectAction = sa, children = children,
+                    segments = seg, bands = bnd, scrubLabels = scl, scrubAction = ska,
                 )
             )
             "slot" -> MatchNodeKind.Slot(
@@ -1716,6 +1745,44 @@ class MatchWireDecoder {
             }
         }
         return MatchChartSeries(name, points, color)
+    }
+
+    private fun parseChartSegment(): MatchChartSegment? {
+        ws()
+        if (peek() != '{') { skipValue(); return null }
+        var f: Int? = null
+        var t: Int? = null
+        var c: String? = null
+        var d: Boolean? = null
+        objEntries { k ->
+            when (k) {
+                "f" -> f = numOrNull()?.toInt()
+                "t" -> t = numOrNull()?.toInt()
+                "c" -> c = strOrNull()
+                "d" -> d = boolOrNull()
+                else -> skipValue()
+            }
+        }
+        return if (f != null && t != null && c != null) MatchChartSegment(f!!, t!!, c!!, d) else null
+    }
+
+    private fun parseChartBand(): MatchChartBand? {
+        ws()
+        if (peek() != '{') { skipValue(); return null }
+        var f: Double? = null
+        var t: Double? = null
+        var c: String? = null
+        var l: String? = null
+        objEntries { k ->
+            when (k) {
+                "f" -> f = numOrNull()
+                "t" -> t = numOrNull()
+                "c" -> c = strOrNull()
+                "l" -> l = strOrNull()
+                else -> skipValue()
+            }
+        }
+        return if (f != null && t != null) MatchChartBand(f!!, t!!, c, l) else null
     }
 
     private fun parseChoiceItem(): MatchChoiceItem {
