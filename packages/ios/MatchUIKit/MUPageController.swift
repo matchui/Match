@@ -336,6 +336,7 @@ private final class ScrollFxDelegate: NSObject, UIScrollViewDelegate {
 /// interactive leading-edge swipe to dismiss.
 @MainActor
 public final class MUPushTransition: NSObject, UIViewControllerTransitioningDelegate, UIGestureRecognizerDelegate {
+    private nonisolated(unsafe) static var assocKey: UInt8 = 0
     private weak var controller: UIViewController?
     private var edgePan: UIScreenEdgePanGestureRecognizer?
     private var interaction: UIPercentDrivenInteractiveTransition?
@@ -346,6 +347,12 @@ public final class MUPushTransition: NSObject, UIViewControllerTransitioningDele
         self.controller = controller
         controller.modalPresentationStyle = .fullScreen
         controller.transitioningDelegate = self
+        objc_setAssociatedObject(controller, &Self.assocKey, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
+
+    private static func hasPushedChild(in vc: UIViewController) -> Bool {
+        if let nav = vc as? UINavigationController, nav.viewControllers.count > 1 { return true }
+        return vc.children.contains { hasPushedChild(in: $0) }
     }
 
     private func installEdgeSwipeIfNeeded(on controller: UIViewController) {
@@ -379,7 +386,7 @@ public final class MUPushTransition: NSObject, UIViewControllerTransitioningDele
 
     public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard let controller, controller.presentedViewController == nil else { return false }
-        if let nav = controller as? UINavigationController, nav.viewControllers.count > 1 { return false }
+        if Self.hasPushedChild(in: controller) { return false }
         return true
     }
 
@@ -453,6 +460,7 @@ private final class MUPushAnimator: NSObject, UIViewControllerAnimatedTransition
             dim.alpha = 0
             container.addSubview(dim)
             container.addSubview(toView)
+            toView.layoutIfNeeded()
             toView.layer.shadowColor = UIColor.black.cgColor
             toView.layer.shadowOpacity = 0.18
             toView.layer.shadowRadius = 14
