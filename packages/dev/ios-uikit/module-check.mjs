@@ -28,7 +28,8 @@ r = sh('./client', [], { env: { ...process.env, DYLD_LIBRARY_PATH: work } })
 const want = ['tr(hello.key)', '[1.0, 2.5, 1.0, 0.0]', 'tr(go.key)']
 if (r.status !== 0 || !want.every((w) => r.stdout.includes(w))) fail('client output is wrong', r)
 // The SwiftUI bridge is its own module on top of the public API.
-r = sh('xcrun', ['swiftc', '-parse-as-library', '-typecheck', '-module-name', 'MatchUIKitSwiftUI', ...flags, '-I', '.', path.join(here, '../../ios/MatchUIKitSwiftUI/MUFragment.swift')])
+const swiftuiSrcs = fs.readdirSync(path.join(ios, 'MatchUIKitSwiftUI')).filter((f) => f.endsWith('.swift')).map((f) => path.join(ios, 'MatchUIKitSwiftUI', f))
+r = sh('xcrun', ['swiftc', '-parse-as-library', '-typecheck', '-module-name', 'MatchUIKitSwiftUI', ...flags, '-I', '.', ...swiftuiSrcs])
 if (r.status !== 0) fail('MatchUIKitSwiftUI does not compile against the public API', r)
 console.log('module ok: public API compiles from another module, resolver and theme reach the labels, no SwiftUI linked; the SwiftUI bridge compiles on top')
 fs.rmSync(work, { recursive: true, force: true })

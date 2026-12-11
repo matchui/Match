@@ -189,7 +189,7 @@ const iosSources = () => {
   const ui = path.join(root, 'OnlyTrails/MatchUI')
   return [
     // The renderer and its theme only (the hosts, live reload and patch store need the whole app).
-    ...['MatchNode', 'MatchFormat', 'MatchTheme', 'MatchUIKitBridge', 'MatchEnginePart', 'MatchAnim'].map((f) => path.join(ui, f + '.swift')),
+    ...['MatchNode', 'MatchFormat', 'MatchTheme', 'MatchUIKitBridge', 'MatchAnim'].map((f) => path.join(ui, f + '.swift')),
     // The host's bar (<Screen title onBack>), as the app draws it; an app without one skips it.
     ...['MatchTitleBar', 'MatchScreenChrome'].map((f) => path.join(ui, f + '.swift')).filter((p) => fs.existsSync(p)),
     ...['SwipeBack', 'SwipeBack+View'].map((f) => path.join(root, 'OnlyTrails/Support', f + '.swift')).filter((p) => fs.existsSync(p)),
@@ -213,12 +213,14 @@ const iosApp = path.join(cache, 'ios/MatchDevHost.app')
 /** The app's UIKit engine (MatchUIKit, then MatchUIKitSwiftUI) as static modules the host links.
  *  They declare MatchNode/MatchScreen… like the app's generated schema, so each is its own module. */
 function buildEngineModules() {
-  const pkg = path.join(root, 'Packages/MatchUIKit')
+  const ios = path.join(root, 'match/packages/ios')
   const dir = path.join(cache, 'ios/modules')
   const swiftFiles = (d) => fs.readdirSync(d).filter((f) => f.endsWith('.swift')).sort().map((f) => path.join(d, f))
+  const coreFiles = ['MatchBundleStore', 'MatchIconMap', 'MatchPatchStore', 'MatchRuntime', 'MatchWire']
+    .map((f) => path.join(ios, 'MatchUI', f + '.swift'))
   const mods = [
-    { name: 'MatchUIKit', srcs: swiftFiles(path.join(pkg, 'Sources')) },
-    { name: 'MatchUIKitSwiftUI', srcs: swiftFiles(path.join(pkg, 'SwiftUI')) },
+    { name: 'MatchUIKit', srcs: [...coreFiles, ...swiftFiles(path.join(ios, 'MatchUIKit'))] },
+    { name: 'MatchUIKitSwiftUI', srcs: swiftFiles(path.join(ios, 'MatchUIKitSwiftUI')) },
   ]
   const all = mods.flatMap((m) => m.srcs)
   const key = hashFiles(all, 'modules-v1')

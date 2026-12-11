@@ -1,4 +1,7 @@
 import UIKit
+#if canImport(MatchCore)
+import MatchCore
+#endif
 
 // MatchUIKit: SwiftUI-free renderer for the Match wire tree.
 // Style tokens, colour/font/symbol caches and backdrop parsing shared by every node view.
@@ -400,12 +403,14 @@ import UIKit
     static func alert(_ dlg: MatchDialog, sheet: Bool, source: UIView?, onTap: @escaping (String, String) -> Void, done: @escaping () -> Void = {}) -> UIAlertController {
         let ac = UIAlertController(title: dlg.title.renderedString, message: dlg.body?.renderedString, preferredStyle: sheet ? .actionSheet : .alert)
         for act in dlg.actions {
-            let style: UIAlertAction.Style = act.tone == "red" ? .destructive : (act.style == "cancel" ? .cancel : .default)
+            let style: UIAlertAction.Style = act.style == "cancel" ? .cancel : (act.tone == "red" ? .destructive : .default)
             let tap = act.tap
-            ac.addAction(UIAlertAction(title: act.label?.renderedString ?? "OK", style: style) { _ in
+            let action = UIAlertAction(title: act.label?.renderedString ?? "OK", style: style) { _ in
                 if let tap { onTap(tap.action, tap.arg) }
                 done()
-            })
+            }
+            action.isEnabled = !(act.off ?? false)
+            ac.addAction(action)
         }
         if dlg.actions.isEmpty { ac.addAction(UIAlertAction(title: "OK", style: .default) { _ in done() }) }
         if let source, let pop = ac.popoverPresentationController { pop.sourceView = source; pop.sourceRect = source.bounds }

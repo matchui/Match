@@ -1,0 +1,27 @@
+load("@rules_swift//swift:swift.bzl", "swift_library")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files(["AppDevFeedback/AppDevFeedback.swift"])
+
+# The Match UIKit renderer (no SwiftUI): MatchUIKit + the wire model and JS runtime from MatchUI.
+# Built directly from the match submodule so no vendored copy drifts.
+swift_library(
+    name = "MatchUIKit",
+    srcs = glob(["MatchUIKit/*.swift"]) + [
+        "MatchUI/MatchBundleStore.swift",
+        "MatchUI/MatchIconMap.swift",
+        "MatchUI/MatchPatchStore.swift",
+        "MatchUI/MatchRuntime.swift",
+        "MatchUI/MatchWire.swift",
+    ],
+    module_name = "MatchUIKit",
+)
+
+# MatchUIKit inside a SwiftUI shell (MUFragment, MUHostedSlotView, MatchEnvReader).
+swift_library(
+    name = "MatchUIKitSwiftUI",
+    srcs = glob(["MatchUIKitSwiftUI/*.swift"]),
+    module_name = "MatchUIKitSwiftUI",
+    deps = [":MatchUIKit"],
+)

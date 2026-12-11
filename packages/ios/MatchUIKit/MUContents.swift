@@ -1,4 +1,7 @@
 import UIKit
+#if canImport(MatchCore)
+import MatchCore
+#endif
 
 @MainActor enum MUContentFactory {
     static func make(_ kind: MUKind, host: MUNodeView) -> MUContent {

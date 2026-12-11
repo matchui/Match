@@ -1,4 +1,7 @@
 import UIKit
+#if canImport(MatchCore)
+import MatchCore
+#endif
 
 // Hand-drawn charts (Swift Charts is a SwiftUI framework): bar, ring, line/area, bars, multi-series, pie/donut,
 // with drag selection reporting the nearest x index.

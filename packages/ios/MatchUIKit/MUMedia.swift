@@ -1,4 +1,7 @@
 import UIKit
+#if canImport(MatchCore)
+import MatchCore
+#endif
 import MapKit
 import AVFoundation
 

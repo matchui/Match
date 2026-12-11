@@ -1,4 +1,7 @@
 import UIKit
+#if canImport(MatchCore)
+@_exported import MatchCore
+#endif
 
 // Embedding Match in an app that keeps its own screens: a fragment view that draws a list of nodes and
 // reports its height, and the theme an app gives it. No bundle, no navigation: the app owns the session
@@ -295,5 +298,114 @@ public extension UIView {
         theme.colorCache.removeAll()
         column.refreshTraits()
         contentChanged()
+    }
+}
+
+// MARK: - Host helpers
+
+/// Which regions of a Match screen a fragment view renders.
+public enum MUScreenPart: Sendable {
+    case lead, peek, body, bodyWithoutHeader, foot, sheetBody, sheetFoot
+}
+
+public extension MatchScreen {
+    /// `<Screen animate>`: changes between screens animate.
+    var animates: Bool { anim == true }
+    var hasFoot: Bool { !foot.isEmpty }
+    var hasSheet: Bool { sheet != nil }
+    var hasDialog: Bool { dialog != nil }
+    /// `<Screen bleed>`: the screen runs to the window's edges; the host adds no padding of its own.
+    var bleeds: Bool { bleed == true }
+    /// `<Screen barOver>`: the bar floats over the content, which starts under it.
+    var floatsBar: Bool { (barOver ?? 0) > 0 }
+
+    func nodes(_ parts: [MUScreenPart]) -> [MatchNode] {
+        var out: [MatchNode] = []
+        for p in parts {
+            switch p {
+            case .lead: if let l = lead { out.append(l) }
+            case .peek: out += peek
+            case .body: out += body
+            // A subpage's back row (`page_back_header`) is the way back, never a duplicate title: kept.
+            case .bodyWithoutHeader:
+                out += body.first?.id == "page_back_header" ? body : Array(body.dropFirst())
+            case .foot: out += foot
+            case .sheetBody: out += sheet?.body ?? []
+            case .sheetFoot: out += sheet?.foot ?? []
+            }
+        }
+        return out
+    }
+}
+
+public extension MUFragmentView {
+    /// Draws some regions of a screen; nothing while there is no screen.
+    func show(_ screen: MatchScreen?, _ parts: [MUScreenPart], animated: Bool = false) {
+        set(screen?.nodes(parts) ?? [], vectors: screen?.vecs ?? [:], animated: animated)
+    }
+}
+
+/// A slot the app draws nothing for: zero tall (a plain `UIView` gets the engine's default slot height).
+public final class MUEmptySlotView: UIView {
+    public override var intrinsicContentSize: CGSize { CGSize(width: UIView.noIntrinsicMetric, height: 0) }
+}
+
+public extension UIApplication {
+    /// The controller on top of the active window (what a UIKit page presents from).
+    @MainActor
+    var muTopViewController: UIViewController? {
+        let scene = connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive }
+            ?? connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        return scene?.windows.first(where: \.isKeyWindow)?.rootViewController?.mu_top
+    }
+}
+
+/// Host commands any Match screen may queue (`HOST_COMMANDS`).
+public enum MUHostCommand: Equatable, Sendable {
+    case toast(key: String, literal: String)
+    case clearError
+
+    public static func parseAll(_ data: Data) -> [MUHostCommand] {
+        guard let arr = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return [] }
+        func str(_ d: [String: Any], _ k: String) -> String {
+            if let s = d[k] as? String { return s }
+            if let b = d[k] as? Bool { return b ? "true" : "false" }
+            if let n = d[k] as? NSNumber { return n.stringValue }
+            return ""
+        }
+        return arr.compactMap { d in
+            switch d["c"] as? String {
+            case "toast": return .toast(key: str(d, "k"), literal: str(d, "v"))
+            case "clear_error": return .clearError
+            default: return nil
+            }
+        }
+    }
+}
+
+/// App-wide wiring for `MUScreenDriver` and `MUPageController` (localized words, toast colors, tracing).
+@MainActor
+public enum MUHost {
+    public static let environmentChangedNotification = Notification.Name("matchHostEnvironmentChanged")
+
+    /// Optional performance span hook (`beginSpan(name)` returns an end-of-span closure).
+    public static var beginSpan: ((String) -> (() -> Void))?
+    public static var toastText: (_ key: String, _ literal: String) -> String = { k, v in k.isEmpty ? v : v }
+    public static var backButtonLabel: () -> String = { "Back" }
+    public static var closeButtonLabel: () -> String = { "Close" }
+    public static var toastBackground: UIColor = .label
+    public static var toastTextColor: UIColor = .systemBackground
+
+    public static func notifyEnvironmentChanged() {
+        NotificationCenter.default.post(name: environmentChangedNotification, object: nil)
+    }
+
+    @discardableResult
+    static func span<T>(_ name: String, _ body: () throws -> T) rethrows -> T {
+        let end = beginSpan?(name)
+        defer { end?() }
+        return try body()
     }
 }

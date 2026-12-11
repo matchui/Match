@@ -1,4 +1,7 @@
 import UIKit
+#if canImport(MatchCore)
+import MatchCore
+#endif
 
 // The vector wire model lives in MatchUI/MatchVector.swift, which imports SwiftUI. SwiftUI-free builds get the same
 // types from here; builds that also compile the SwiftUI renderer define MATCH_WITH_SWIFTUI and use the original.

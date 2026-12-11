@@ -1299,15 +1299,16 @@ public struct MatchScreen: Codable, Equatable, Sendable {
         bleed: Bool? = nil, scheme: String? = nil, tint: String? = nil, back: MatchNode? = nil,
         fit: Bool? = nil, layout: String? = nil, head: [MatchNode] = [], scrollYAction: String? = nil,
         scrollStep: Double? = nil, barOver: Double? = nil, title: MatchText? = nil, titleMode: String? = nil,
-        toolbar: MatchToolbar? = nil, search: MatchSearch? = nil, refreshAction: String? = nil,
-        pages: [MatchPage]? = nil, tabs: [MatchTabItem]? = nil, tab: String? = nil, tabAction: String? = nil
+        backAction: String? = nil, toolbar: MatchToolbar? = nil, search: MatchSearch? = nil,
+        refreshAction: String? = nil, pages: [MatchPage]? = nil, tabs: [MatchTabItem]? = nil,
+        tab: String? = nil, tabAction: String? = nil
     ) {
         self.v = v; self.lead = lead; self.peek = peek; self.body = body; self.foot = foot
         self.vecs = vecs; self.dialog = dialog; self.sheet = sheet; self.bg = bg
         self.footFloat = footFloat; self.anim = anim; self.bleed = bleed; self.scheme = scheme
         self.tint = tint; self.back = back; self.fit = fit; self.layout = layout; self.head = head
         self.scrollYAction = scrollYAction; self.scrollStep = scrollStep; self.barOver = barOver; self.title = title
-        self.titleMode = titleMode; self.toolbar = toolbar; self.search = search
+        self.titleMode = titleMode; self.backAction = backAction; self.toolbar = toolbar; self.search = search
         self.refreshAction = refreshAction; self.pages = pages; self.tabs = tabs
         self.tab = tab; self.tabAction = tabAction
     }

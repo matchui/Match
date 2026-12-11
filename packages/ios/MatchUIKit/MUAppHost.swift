@@ -1,4 +1,7 @@
 import UIKit
+#if canImport(MatchCore)
+import MatchCore
+#endif
 
 // UIKit app host for a Match bundle: tab bar, one navigation stack per tab, pushed pages, sheets, dialogs,
 // search, pull to refresh, toolbars, colour scheme and tint. The JS runtime owns all state; UIKit controls
@@ -405,10 +408,11 @@ struct MUPageSpec: Equatable {
 
 // MARK: - Sheet
 
-@MainActor final class MUSheetController: UIViewController {
+@MainActor public final class MUSheetController: UIViewController, UIAdaptivePresentationControllerDelegate {
     let ctx: MUContext
     private(set) var sheet: MatchSheet
     private let fallbackBg: String?
+    public var onSwipeDown: (() -> Void)?
     private let backdrop = MUBackdropView()
     private let scroll = UIScrollView()
     private let titleLabel = UILabel()
@@ -421,9 +425,27 @@ struct MUPageSpec: Equatable {
         super.init(nibName: nil, bundle: nil)
     }
 
+    public convenience init(
+        screen: MatchScreen,
+        theme: MUTheme? = nil,
+        fallbackBg: String? = nil,
+        onTap: @escaping (String, String) -> Void,
+        slot: @escaping (MatchSlot) -> UIView? = { _ in nil }
+    ) {
+        let ctx = MUContext()
+        ctx.theme = theme ?? .standard
+        ctx.vectors = screen.vecs ?? [:]
+        ctx.onTap = onTap
+        ctx.slot = slot
+        self.init(sheet: screen.sheet ?? MatchSheet(id: "", body: [], foot: [], dismiss: ""), ctx: ctx, fallbackBg: fallbackBg)
+        ctx.presenter = self
+        configurePresentation()
+        presentationController?.delegate = self
+    }
+
     required init?(coder: NSCoder) { fatalError() }
 
-    override func viewDidLoad() {
+    public override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .secondarySystemBackground
         view.addSubview(backdrop)
@@ -445,10 +467,15 @@ struct MUPageSpec: Equatable {
         if isViewLoaded { apply() }
     }
 
+    public func update(screen: MatchScreen) {
+        ctx.vectors = screen.vecs ?? [:]
+        if let s = screen.sheet { set(s) }
+    }
+
     func invalidate() { if isViewLoaded { column.markDirty(); view.setNeedsLayout() } }
     func refreshTraits() { if isViewLoaded { column.refreshTraits(); apply() } }
 
-    func configurePresentation() {
+    public func configurePresentation() {
         if sheet.cover == true { modalPresentationStyle = .fullScreen; return }
         modalPresentationStyle = .pageSheet
         isModalInPresentation = sheet.dismissDisabled == true
@@ -469,6 +496,9 @@ struct MUPageSpec: Equatable {
     }
 
     private func apply() {
+        MU.theme = ctx.theme
+        MU.traits = traitCollection
+        MU.scale = max(1, traitCollection.displayScale)
         let b = (sheet.bg ?? fallbackBg).flatMap { MU.backdrop($0) }
         backdrop.set(b)
         backdrop.isHidden = b == nil
@@ -480,7 +510,7 @@ struct MUPageSpec: Equatable {
         view.setNeedsLayout()
     }
 
-    override func viewDidLayoutSubviews() {
+    public override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let b = view.bounds
         backdrop.frame = b
@@ -495,6 +525,10 @@ struct MUPageSpec: Equatable {
         column.insets = UIEdgeInsets(top: 0, left: pad, bottom: pad, right: pad)
         let h = column.layout(width: b.width, origin: CGPoint(x: 0, y: y))
         scroll.contentSize = CGSize(width: b.width, height: y + h)
+    }
+
+    public func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        onSwipeDown?()
     }
 }
 
@@ -601,23 +635,6 @@ struct MUPageSpec: Equatable {
         reportEnv()
     }
 
-    private static func dynamicTypeName(_ c: UIContentSizeCategory) -> String {
-        switch c {
-        case .extraSmall: return "xSmall"
-        case .small: return "small"
-        case .medium: return "medium"
-        case .extraLarge: return "xLarge"
-        case .extraExtraLarge: return "xxLarge"
-        case .extraExtraExtraLarge: return "xxxLarge"
-        case .accessibilityMedium: return "accessibility1"
-        case .accessibilityLarge: return "accessibility2"
-        case .accessibilityExtraLarge: return "accessibility3"
-        case .accessibilityExtraExtraLarge: return "accessibility4"
-        case .accessibilityExtraExtraExtraLarge: return "accessibility5"
-        default: return "large"
-        }
-    }
-
     private func reportEnv() {
         let size = view.bounds.size
         guard size.width > 0 else { return }
@@ -626,7 +643,7 @@ struct MUPageSpec: Equatable {
         guard key != envKey else { return }
         envKey = key
         model.setEnv(size: size, safeArea: view.safeAreaInsets, dark: dark,
-                     dynamicType: Self.dynamicTypeName(traitCollection.preferredContentSizeCategory),
+                     dynamicType: MatchEnv.dynamicTypeName(traitCollection.preferredContentSizeCategory),
                      reduceMotion: UIAccessibility.isReduceMotionEnabled,
                      regular: traitCollection.horizontalSizeClass == .regular)
     }

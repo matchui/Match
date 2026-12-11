@@ -1,10 +1,35 @@
 import Foundation
 import JavaScriptCore
 
+/// Common session surface implemented by both a compiled core and `MatchJSXRuntime`.
+public protocol MatchCoreSession: AnyObject {
+    @discardableResult func setConfig(key: String, json: String) -> Bool
+    @discardableResult func update(factsJSON: String) -> Bool
+    func tap(_ action: String, _ arg: String) -> Bool
+    func screenJSON(_ part: String) -> Data
+    func commandsJSON() -> Data
+    func screen(part: String) -> MatchScreen?
+}
+
+public extension MatchCoreSession {
+    func tap(_ action: String) -> Bool { tap(action, "") }
+    func screenJSON() -> Data { screenJSON("") }
+
+    func screen(part: String) -> MatchScreen? {
+        let data = screenJSON(part)
+        guard !data.isEmpty else { return nil }
+        return try? JSONDecoder().decode(MatchScreen.self, from: data)
+    }
+}
+
 /// High-performance JavaScriptCore runner for any compiled Match JSX bundle (`globalThis.__MATCH_BUNDLE__`).
 /// Uses direct JSC C-API (`JSObjectRef`) decoding to bypass `JSON.stringify` + UTF-8 copy + `JSONDecoder`
 /// whenever the bundle exposes `session.screenObject()`, falling back to `screenJson()` for older bundles.
-public final class MatchJSXRuntime {
+public final class MatchJSXRuntime: MatchCoreSession {
+    /// Supplies the host's current `env` JSON (size, safe area, scheme, dynamic type, locale, rtl).
+    /// Wired by `MatchEnv` in `MatchUIKit` so `MatchCore` stays UIKit-free.
+    public nonisolated(unsafe) static var envProvider: () -> String = { "" }
+
     private let ctx: JSContext
     private let session: JSValue
     private let ctxRef: JSContextRef
@@ -20,12 +45,15 @@ public final class MatchJSXRuntime {
     private let emptyStringVal: JSValueRef
     private var prevScreenVal: JSValueRef?
     private var prevNodes: [UnsafeRawPointer: MatchNode] = [:]
+    private var sentEnv = ""
 
     public var onRuntimeError: ((String) -> Void)?
+    public var onFault: (() -> Void)?
+    public private(set) var hasFaulted = false
     public private(set) var lastJsError: String?
     public private(set) var lastDecodeError: String?
 
-    public init(script: String) throws {
+    public init(script: String, expectedId: String? = nil, locale: String? = nil, initialUpdate: Bool = true) throws {
         guard let vm = JSVirtualMachine(), let ctx = JSContext(virtualMachine: vm) else {
             throw NSError(domain: "MatchKit", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to create JSContext"])
         }
@@ -38,11 +66,16 @@ public final class MatchJSXRuntime {
         }
         // build.mjs sets globalThis.__matchBundle; older hosts' bundles set __MATCH_BUNDLE__
         let named = ctx.objectForKeyedSubscript("__MATCH_BUNDLE__")
-        guard let bundle = (named == nil || named!.isUndefined) ? ctx.objectForKeyedSubscript("__matchBundle") : named, !bundle.isUndefined,
-              let sess = bundle.invokeMethod("createSession", withArguments: []), !sess.isUndefined,
+        guard let bundle = (named == nil || named!.isUndefined) ? ctx.objectForKeyedSubscript("__matchBundle") : named, !bundle.isUndefined else {
+            throw NSError(domain: "MatchKit", code: 3, userInfo: [NSLocalizedDescriptionKey: "Missing __MATCH_BUNDLE__.createSession"])
+        }
+        if let expectedId, let actualId = bundle.objectForKeyedSubscript("id")?.toString(), actualId != expectedId {
+            throw NSError(domain: "MatchKit", code: 4, userInfo: [NSLocalizedDescriptionKey: "Bundle id mismatch: expected \(expectedId), got \(actualId)"])
+        }
+        guard let sess = bundle.invokeMethod("createSession", withArguments: []), !sess.isUndefined, !sess.isNull, bootErr == nil,
               let ctxRef = ctx.jsGlobalContextRef,
               let sessObj = JSValueToObject(ctxRef, sess.jsValueRef, nil) else {
-            throw NSError(domain: "MatchKit", code: 3, userInfo: [NSLocalizedDescriptionKey: "Missing __MATCH_BUNDLE__.createSession"])
+            throw NSError(domain: "MatchKit", code: 3, userInfo: [NSLocalizedDescriptionKey: bootErr ?? "Missing __MATCH_BUNDLE__.createSession"])
         }
         self.session = sess
         self.ctxRef = ctxRef
@@ -81,13 +114,47 @@ public final class MatchJSXRuntime {
         JSValueProtect(ctxRef, emptyVal)
         self.emptyStringVal = emptyVal
 
-        ctx.exceptionHandler = { [weak self] _, ex in
-            let msg = Self.formatException(ex)
-            self?.lastJsError = msg
-            NSLog("[MatchJS] %@", msg)
-            self?.onRuntimeError?(msg)
+        if let locale, !locale.isEmpty {
+            _ = sess.invokeMethod("setConfig", withArguments: ["locale", "\"\(locale)\""])
         }
-        update(factsJson: "{}")
+
+        ctx.exceptionHandler = { [weak self] _, ex in
+            guard let self else { return }
+            let msg = Self.formatException(ex)
+            self.markFault(msg)
+        }
+        if initialUpdate {
+            update(factsJson: "{}")
+        }
+    }
+
+    /// Smoke-validates that a freshly downloaded bundle evaluates, creates a session, and renders a decodable `MatchScreen`.
+    public static func validateBundle(code: String, expectedId: String) -> Bool {
+        guard let rt = try? MatchJSXRuntime(script: code, expectedId: expectedId, initialUpdate: false) else { return false }
+        let ok = rt.screen(part: "") != nil
+        return ok && !rt.hasFaulted
+    }
+
+    /// 3-tier JSX cascade: live patch -> OTA cache -> compiled-in bundle.
+    /// A tier that fails to boot, render, or faults later (`onFault`) clears/quarantines itself.
+    @MainActor
+    public static func load(screenId: String, locale: String? = nil) -> MatchJSXRuntime? {
+        let store = MatchBundleStore.shared
+        let candidates: [(String?, () -> Void)] = [
+            (MatchPatchStore.shared.source(for: screenId), { MatchPatchStore.shared.clear() }),
+            (store.cachedSource(for: screenId), { store.quarantineCached(id: screenId) }),
+            (store.bundledSource(for: screenId), {}),
+        ]
+        for (source, onBad) in candidates {
+            guard let code = source else { continue }
+            if let rt = try? MatchJSXRuntime(script: code, expectedId: screenId, locale: locale, initialUpdate: false),
+               rt.screen(part: "") != nil, !rt.hasFaulted {
+                rt.onFault = { Task { @MainActor in onBad() } }
+                return rt
+            }
+            onBad()
+        }
+        return nil
     }
 
     deinit {
@@ -120,12 +187,18 @@ public final class MatchJSXRuntime {
         return JSValueMakeString(ctxRef, js)
     }
 
-    private func reportException(_ ex: JSValueRef?) {
-        guard let ex, let val = JSValue(jsValueRef: ex, in: ctx) else { return }
-        let msg = Self.formatException(val)
+    private func markFault(_ msg: String) {
+        let first = !hasFaulted
+        hasFaulted = true
         lastJsError = msg
         NSLog("[MatchJS] %@", msg)
         onRuntimeError?(msg)
+        if first { onFault?() }
+    }
+
+    private func reportException(_ ex: JSValueRef?) {
+        guard let ex, let val = JSValue(jsValueRef: ex, in: ctx) else { return }
+        markFault(Self.formatException(val))
     }
 
     private static func formatException(_ ex: JSValue?) -> String {
@@ -143,6 +216,7 @@ public final class MatchJSXRuntime {
     }
 
     public func update(factsJson: String) {
+        guard !hasFaulted else { return }
         if let updateFn {
             var arg: JSValueRef? = makeJSString(factsJson)
             var ex: JSValueRef?
@@ -154,8 +228,28 @@ public final class MatchJSXRuntime {
     }
 
     @discardableResult
+    public func update(factsJSON: String) -> Bool {
+        guard !hasFaulted else { return false }
+        let env = Self.envProvider()
+        if !env.isEmpty, env != sentEnv {
+            sentEnv = env
+            _ = setConfig(key: "env", json: env)
+        }
+        if let updateFn {
+            var arg: JSValueRef? = makeJSString(factsJSON)
+            var ex: JSValueRef?
+            let res = JSObjectCallAsFunction(ctxRef, updateFn, sessionObj, 1, &arg, &ex)
+            if ex != nil { reportException(ex); return false }
+            return !hasFaulted && (res.map { JSValueToBoolean(ctxRef, $0) } ?? true)
+        }
+        let ok = session.invokeMethod("update", withArguments: [factsJSON])?.toBool() ?? false
+        return !hasFaulted && ok
+    }
+
+    @discardableResult
     public func setConfig(key: String, json: String) -> Bool {
-        session.invokeMethod("setConfig", withArguments: [key, json])?.toBool() ?? false
+        guard !hasFaulted else { return false }
+        return session.invokeMethod("setConfig", withArguments: [key, json])?.toBool() ?? false
     }
 
     @discardableResult
@@ -202,6 +296,7 @@ public final class MatchJSXRuntime {
 
     @discardableResult
     public func tap(action: String, arg: String = "") -> Bool {
+        guard !hasFaulted else { return false }
         let ok: Bool
         if let tapFn {
             var args: [JSValueRef?] = [makeJSString(action), makeJSString(arg)]
@@ -216,7 +311,26 @@ public final class MatchJSXRuntime {
         return ok
     }
 
+    public func tap(_ action: String, _ arg: String) -> Bool {
+        tap(action: action, arg: arg)
+    }
+
+    public func screenJSON(_ part: String) -> Data {
+        guard !hasFaulted,
+              let str = session.invokeMethod("screenJson", withArguments: [part])?.toString(),
+              !hasFaulted else {
+            return Data()
+        }
+        return Data(str.utf8)
+    }
+
+    public func commandsJSON() -> Data {
+        guard !hasFaulted else { return Data("[]".utf8) }
+        return Data(drainCommandsJson().utf8)
+    }
+
     public func screen(part: String = "") -> MatchScreen? {
+        guard !hasFaulted else { return nil }
         // Fast path: direct JSC C-API decode (zero JSON.stringify, zero UTF-8 copy, zero JSONDecoder)
         if let screenObjectFn {
             var arg: JSValueRef? = makeJSString(part)
@@ -230,6 +344,10 @@ public final class MatchJSXRuntime {
             }
             if ex != nil {
                 reportException(ex)
+                return nil
+            }
+            if JSValueIsNull(ctxRef, res) || JSValueIsUndefined(ctxRef, res) {
+                lastDecodeError = nil
                 return nil
             }
             var nextNodes: [UnsafeRawPointer: MatchNode] = [:]
@@ -255,6 +373,10 @@ public final class MatchJSXRuntime {
             let msg = "Empty screenJson"
             lastDecodeError = msg
             onRuntimeError?(msg)
+            return nil
+        }
+        if json.trimmingCharacters(in: .whitespacesAndNewlines) == "null" {
+            lastDecodeError = nil
             return nil
         }
         do {
@@ -473,6 +595,35 @@ private enum MatchJSCDecoder {
 
     // MARK: - Sub-object decoders
 
+    static func decodeTextArgs(_ ctx: JSContextRef, _ val: JSValueRef) -> [MatchTextArg]? {
+        guard JSValueIsArray(ctx, val), let arr = JSValueToObject(ctx, val, nil) else { return nil }
+        let n = arrayLength(ctx, arr)
+        var out: [MatchTextArg] = []
+        out.reserveCapacity(n)
+        for i in 0..<n {
+            guard let el = JSObjectGetPropertyAtIndex(ctx, arr, UInt32(i), nil),
+                  JSValueIsObject(ctx, el), let obj = JSValueToObject(ctx, el, nil) else { continue }
+            let names = JSObjectCopyPropertyNames(ctx, obj)
+            defer { JSPropertyNameArrayRelease(names) }
+            var decoded: MatchTextArg?
+            for j in 0..<JSPropertyNameArrayGetCount(names) {
+                let keyRef = JSPropertyNameArrayGetNameAtIndex(names, j)!
+                guard let pv = JSObjectGetProperty(ctx, obj, keyRef, nil) else { continue }
+                switch packKey(keyRef) {
+                case k("n"): if let d = decodeDoubleArray(ctx, pv) { decoded = .num(d) }
+                case k("v"): if let s = jsString(ctx, pv) { decoded = .literal(s) }
+                case k("k"): if let s = jsString(ctx, pv) { decoded = .key(s) }
+                case k("i"): if let v = jsInt(ctx, pv) { decoded = .int(v) }
+                case k("text"): if let t = decodeText(ctx, pv) { decoded = .text(t) }
+                default: break
+                }
+                if decoded != nil { break }
+            }
+            if let decoded { out.append(decoded) }
+        }
+        return out
+    }
+
     static func decodeText(_ ctx: JSContextRef, _ val: JSValueRef) -> MatchText? {
         guard JSValueIsObject(ctx, val), let obj = JSValueToObject(ctx, val, nil) else { return nil }
         let names = JSObjectCopyPropertyNames(ctx, obj)
@@ -487,6 +638,7 @@ private enum MatchJSCDecoder {
         var underline: Bool?; var strike: Bool?; var contentTransition: String?
         var minScale: Double?; var selectable: Bool?; var markdown: Bool?
         var timer: Double?; var timerStyle: String?; var gradient: String?; var marquee: Bool?
+        var num: [Double]?; var args: [MatchTextArg]?; var fallback: String?
 
         for i in 0..<count {
             let keyRef = JSPropertyNameArrayGetNameAtIndex(names, i)!
@@ -519,6 +671,9 @@ private enum MatchJSCDecoder {
             case k("ts"): timerStyle = jsString(ctx, pv)
             case k("gr"): gradient = jsString(ctx, pv)
             case k("mq"): marquee = jsBool(ctx, pv)
+            case k("n"): num = decodeDoubleArray(ctx, pv)
+            case k("args"): args = decodeTextArgs(ctx, pv)
+            case k("d"): fallback = jsString(ctx, pv)
             case k("spans"):
                 if JSValueIsArray(ctx, pv), let arr = JSValueToObject(ctx, pv, nil) {
                     let n = arrayLength(ctx, arr)
@@ -539,7 +694,8 @@ private enum MatchJSCDecoder {
             casing: casing, background: background, radius: radius, underline: underline,
             strike: strike, contentTransition: contentTransition,
             minScale: minScale, selectable: selectable, markdown: markdown,
-            timer: timer, timerStyle: timerStyle, gradient: gradient, marquee: marquee
+            timer: timer, timerStyle: timerStyle, gradient: gradient, marquee: marquee,
+            num: num, args: args, fallback: fallback
         )
     }
 
@@ -577,7 +733,7 @@ private enum MatchJSCDecoder {
         var surface: String?; var tone: String?; var bg: String?; var color: String?
         var border: String?; var radius: Double?; var w: Double?; var h: Double?
         var pad: Double?; var padX: Double?; var padY: Double?
-        var items: [MatchButton]?; var compact: Bool?; var href: String?
+        var items: [MatchButton]?; var compact: Bool?; var menuStyle: String?; var href: String?
         var share: MatchShareSpec?; var holdMs: Double?; var holdColor: String?
         var holdLabel: MatchText?; var children: [MatchNode]?
 
@@ -608,6 +764,7 @@ private enum MatchJSCDecoder {
             case k("py"): padY = jsDouble(ctx, pv)
             case k("items"): items = decodeButtonArray(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
             case k("compact"): compact = jsBool(ctx, pv)
+            case k("ms"): menuStyle = jsString(ctx, pv)
             case k("href"): href = jsString(ctx, pv)
             case k("shr"): share = decodeShareSpec(ctx, pv)
             case k("hm"): holdMs = jsDouble(ctx, pv)
@@ -622,7 +779,8 @@ private enum MatchJSCDecoder {
             style: style, lit: lit, off: off, busy: busy, fill: fill, surface: surface,
             tone: tone, bg: bg, color: color, border: border, radius: radius, w: w, h: h,
             pad: pad, padX: padX, padY: padY, items: items, compact: compact, href: href,
-            share: share, holdMs: holdMs, holdColor: holdColor, holdLabel: holdLabel, children: children
+            share: share, holdMs: holdMs, holdColor: holdColor, holdLabel: holdLabel, children: children,
+            menuStyle: menuStyle
         )
     }
 
@@ -1101,9 +1259,10 @@ private enum MatchJSCDecoder {
         var casing: String?; var underline: Bool?; var strikeOrSticky: Bool?; var contentTransition: String?
         var minScale: Double?; var selectable: Bool?; var markdown: Bool?
         var timer: Double?; var timerStyle: String?; var gradient: String?; var marquee: Bool?
+        var textNum: [Double]?; var textArgs: [MatchTextArg]?; var textFallback: String?
         // button / input / toggle / image / list / chart / slot
         var label: MatchText?; var icon: String?; var trailingIcon: String?
-        var lit: Bool?; var busy: Bool?; var compact: Bool?; var href: String?
+        var lit: Bool?; var busy: Bool?; var compact: Bool?; var menuStyle: String?; var href: String?
         var share: MatchShareSpec?; var holdMs: Double?; var holdColor: String?; var holdLabel: MatchText?
         var btnItems: [MatchButton]?; var choiceItems: [MatchChoiceItem]?
         var placeholder: MatchText?; var kindStr: String?; var live: Bool?; var focus: Bool?
@@ -1234,7 +1393,9 @@ private enum MatchJSCDecoder {
             case k("ul"): underline = jsBool(ctx, pv)
             case k("st"): strikeOrSticky = jsBool(ctx, pv)
             case k("ct"): contentTransition = jsString(ctx, pv)
-            case k("ms"): if isText { minScale = jsDouble(ctx, pv) }
+            case k("ms"):
+                if isText { minScale = jsDouble(ctx, pv) }
+                else { menuStyle = jsString(ctx, pv) }
             case k("sel"): selectable = jsBool(ctx, pv)
             case k("tm"): timer = jsDouble(ctx, pv)
             case k("ts"): timerStyle = jsString(ctx, pv)
@@ -1316,7 +1477,11 @@ private enum MatchJSCDecoder {
             case k("sa"): selectAction = jsString(ctx, pv)
             case k("slot"): slotName = jsString(ctx, pv)
             case k("state"): slotState = jsString(ctx, pv)
-            case k("n"): numVal = jsDouble(ctx, pv)
+            case k("n"):
+                if isText { textNum = decodeDoubleArray(ctx, pv) }
+                else { numVal = jsDouble(ctx, pv) }
+            case k("args"): textArgs = decodeTextArgs(ctx, pv)
+            case k("d"): textFallback = jsString(ctx, pv)
             case k("box"): slotBox = decodeDoubleArray(ctx, pv)
             case k("p"): slotProps = decodeStringDict(ctx, pv)
             default: break
@@ -1349,7 +1514,8 @@ private enum MatchJSCDecoder {
                 casing: casing, background: bg, radius: radius, underline: underline,
                 strike: strikeOrSticky, contentTransition: contentTransition,
                 minScale: minScale, selectable: selectable, markdown: markdown,
-                timer: timer, timerStyle: timerStyle, gradient: gradient, marquee: marquee
+                timer: timer, timerStyle: timerStyle, gradient: gradient, marquee: marquee,
+                num: textNum, args: textArgs, fallback: textFallback
             ))
         case "stack":
             kind = .stack(MatchStack(
@@ -1371,7 +1537,8 @@ private enum MatchJSCDecoder {
                 style: style, lit: lit, off: disabled, busy: busy, fill: fill, surface: surface,
                 tone: tone, bg: bg, color: color, border: border, radius: radius, w: w, h: h,
                 pad: pad, padX: padX, padY: padY, items: btnItems, compact: compact, href: href,
-                share: share, holdMs: holdMs, holdColor: holdColor, holdLabel: holdLabel, children: children
+                share: share, holdMs: holdMs, holdColor: holdColor, holdLabel: holdLabel, children: children,
+                menuStyle: menuStyle
             ))
         case "image":
             kind = .image(MatchImage(
@@ -1440,7 +1607,7 @@ private enum MatchJSCDecoder {
         var bleed: Bool?; var scheme: String?; var tint: String?; var back: MatchNode?
         var fit: Bool?; var layout: String?; var head: [MatchNode] = []; var scrollYAction: String?
         var scrollStep: Double?; var barOver: Double?; var title: MatchText?; var titleMode: String?
-        var toolbar: MatchToolbar?; var search: MatchSearch?; var refreshAction: String?
+        var backAction: String?; var toolbar: MatchToolbar?; var search: MatchSearch?; var refreshAction: String?
         var pages: [MatchPage]?; var tabs: [MatchTabItem]?; var tab: String?; var tabAction: String?
 
         for i in 0..<count {
@@ -1470,6 +1637,7 @@ private enum MatchJSCDecoder {
             case k("bo"): barOver = jsDouble(ctx, pv)
             case k("tt"): title = decodeText(ctx, pv)
             case k("tm"): titleMode = jsString(ctx, pv)
+            case k("ba"): backAction = jsString(ctx, pv)
             case k("tb"): toolbar = decodeToolbar(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
             case k("sr"): search = decodeSearch(ctx, pv)
             case k("rf"): refreshAction = jsString(ctx, pv)
@@ -1487,9 +1655,9 @@ private enum MatchJSCDecoder {
             v: v, lead: lead, peek: peek, body: body, foot: foot, vecs: vecs, dialog: dialog,
             sheet: sheet, bg: bg, footFloat: footFloat, anim: anim, bleed: bleed, scheme: scheme,
             tint: tint, back: back, fit: fit, layout: layout, head: head, scrollYAction: scrollYAction,
-            scrollStep: scrollStep, barOver: barOver, title: title, titleMode: titleMode, toolbar: toolbar,
-            search: search, refreshAction: refreshAction, pages: pages, tabs: tabs, tab: tab,
-            tabAction: tabAction
+            scrollStep: scrollStep, barOver: barOver, title: title, titleMode: titleMode, backAction: backAction,
+            toolbar: toolbar, search: search, refreshAction: refreshAction, pages: pages, tabs: tabs,
+            tab: tab, tabAction: tabAction
         )
     }
 }

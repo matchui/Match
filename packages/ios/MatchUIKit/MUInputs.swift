@@ -1,4 +1,7 @@
 import UIKit
+#if canImport(MatchCore)
+import MatchCore
+#endif
 import PhotosUI
 
 // Native UIKit controls for every Match input kind. The wire value is the source of truth; a control only
