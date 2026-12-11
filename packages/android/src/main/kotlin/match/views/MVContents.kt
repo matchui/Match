@@ -1453,11 +1453,13 @@ class MVSlotContent(host: MVNodeView) : MVContent(host) {
         }
     }
 
-    override val greedyW: Boolean get() = bw == null
+    /** A slot view with a fixed width of its own hugs it (iOS's MUSlotHugging) instead of taking the row's leftover. */
+    private val hugW: Float? get() = slotView?.layoutParams?.width?.takeIf { it > 0 }?.toFloat()
+    override val greedyW: Boolean get() = bw == null && hugW == null
 
     // Compose's slot is a Box: the box's size, else its content's (a map that fills the width fills it).
     override fun measure(p: MVProposal): Pair<Float, Float> {
-        val fw = bw; val fh = bh
+        val fw = bw ?: hugW; val fh = bh
         if (slotView == null) return (fw ?: 0f) to (fh ?: 0f)
         if (fw != null && fh != null) return fw to fh
         val ws = when {
