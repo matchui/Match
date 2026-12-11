@@ -512,6 +512,10 @@ export function share(value: { text?: string; url?: string }): void {
   emitCommand('share', { text: value.text, url: value.url });
 }
 
+/** Asks the host for something and waits for its answer (an app-wide verb registered to answer,
+ *  or any verb: those answer `true` once they ran; a verb the app lacks rejects). The callbacks given
+ *  to `.then` / `.catch` run inside the screen, so they may set state and call `hostCall` (an
+ *  `await` does not: use `.then`). */
 export function request<T = any>(
   cmd: string,
   params?: Record<string, string | boolean | number | undefined>,
@@ -519,9 +523,30 @@ export function request<T = any>(
   const ctx = requireCtx('request');
   const id = `r${++ctx.nextReqId}`;
   emitCommand(cmd, { ...params, _rid: id });
-  return new Promise<T>((resolve, reject) => {
+  return inScreen(new Promise<T>((resolve, reject) => {
     ctx.pendingRequests.set(id, { resolve, reject });
-  });
+  }), ctx);
+}
+
+/** A promise whose callbacks (and theirs, down the chain) run with `ctx` as the screen. */
+function inScreen<T>(p: Promise<T>, ctx: RenderContext): Promise<T> {
+  const wrap = <A extends unknown[], R>(f: ((...a: A) => R) | null | undefined) =>
+    typeof f === 'function'
+      ? (...a: A): R => {
+          const prev = activeCtx;
+          activeCtx = ctx;
+          try {
+            return f(...a);
+          } finally {
+            activeCtx = prev;
+            ctx.dirty = true;
+          }
+        }
+      : f;
+  const then = p.then.bind(p);
+  (p as any).then = (ok?: any, bad?: any) => inScreen(then(wrap(ok) as any, wrap(bad) as any), ctx);
+  (p as any).catch = (bad?: any) => (p as any).then(undefined, bad);
+  return p;
 }
 
 function depsChanged(a: readonly unknown[] | undefined, b: readonly unknown[] | undefined): boolean {

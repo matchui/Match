@@ -9,9 +9,13 @@ public protocol MatchCoreSession: AnyObject {
     func screenJSON(_ part: String) -> Data
     func commandsJSON() -> Data
     func screen(part: String) -> MatchScreen?
+    /// An event for the bundle (`useEvent`, a request's `@reply`); true when something took it.
+    @discardableResult func event(json: String) -> Bool
 }
 
 public extension MatchCoreSession {
+    /// A core with no events (a compiled Rust core) takes none.
+    @discardableResult func event(json: String) -> Bool { false }
     func tap(_ action: String) -> Bool { tap(action, "") }
     func screenJSON() -> Data { screenJSON("") }
 

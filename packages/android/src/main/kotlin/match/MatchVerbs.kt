@@ -14,6 +14,7 @@ import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
 import org.json.JSONArray
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 // App-wide verbs: commands any screen may queue that the app performs itself, for every
@@ -38,15 +39,37 @@ class MatchSubject(
     }
 }
 
-/** One verb call: its fields (every value a string), the screen's subject and a context to start from. */
+/** One verb call: its fields (every value a string), the screen's subject and a context to start from.
+ *  A call made with `request()` in the bundle waits for its answer: [resolve] or [reject] it. */
 class MatchVerbCall(
     val verb: String,
     val fields: Map<String, String>,
     val subject: MatchSubject?,
     val screenId: String,
     val context: Context,
+    /** The request's id (`_rid`) and where its answer goes (the screen's core); null for a plain call. */
+    private val rid: String? = null,
+    private val answer: ((String) -> Unit)? = null,
 ) {
     fun str(key: String): String = fields[key].orEmpty()
+
+    /** Whether the bundle waits for an answer (`request(verb)`). */
+    val wantsAnswer: Boolean get() = rid != null && answer != null
+
+    /** Answers the bundle's `request()`: its promise resolves with [data] (a JSON value). */
+    fun resolve(data: Any? = true) = send(true, data, null)
+
+    /** Answers the bundle's `request()` with a failure: its promise rejects with [message]. */
+    fun reject(message: String) = send(false, null, message)
+
+    private fun send(ok: Boolean, data: Any?, error: String?) {
+        val id = rid ?: return
+        val to = answer ?: return
+        val d = JSONObject().put("e", "@reply").put("id", id).put("ok", ok)
+        if (data != null) d.put("data", data)
+        if (error != null) d.put("error", error)
+        to(d.toString())
+    }
 }
 
 object MatchVerbs {
@@ -54,11 +77,28 @@ object MatchVerbs {
     const val VERSION = 1
 
     private val handlers = LinkedHashMap<String, (MatchVerbCall) -> Unit>()
+    /** Verbs that answer a `request()` themselves; any other verb is answered `true` once it ran. */
+    private val answering = HashSet<String>()
+    private val scope = kotlinx.coroutines.MainScope()
 
     /** Adds or replaces a verb. Its name must have a dot. */
     fun register(verb: String, handler: (MatchVerbCall) -> Unit) {
         require('.' in verb) { "a verb's name has a dot: $verb" }
         handlers[verb] = handler
+        answering.remove(verb)
+    }
+
+    /** Adds a verb whose result goes back to the bundle: what [handler] returns resolves the
+     *  bundle's `request(verb)`, what it throws rejects it (a plain `hostCall` ignores both). */
+    fun registerRequest(verb: String, handler: suspend (MatchVerbCall) -> Any?) {
+        register(verb) { call ->
+            scope.launch {
+                runCatching { handler(call) }
+                    .onSuccess { call.resolve(it ?: JSONObject.NULL) }
+                    .onFailure { call.reject(it.message ?: it.toString()) }
+            }
+        }
+        answering += verb
     }
 
     /** The verbs this app performs: what bundles see as `caps`, so the list is always the truth. */
@@ -71,16 +111,29 @@ object MatchVerbs {
         if (subject != null) put("subject", subject.wire())
     }.toString()
 
-    /** Performs the verbs among a screen's queued commands; the rest are the screen's own. */
-    fun perform(context: Context, commandsJson: String, screenId: String, subject: MatchSubject?) {
+    /** Performs the verbs among a screen's queued commands; the rest are the screen's own.
+     *  [answer] takes a request's reply (an `@reply` event for the screen's core). */
+    fun perform(context: Context, commandsJson: String, screenId: String, subject: MatchSubject?, answer: ((String) -> Unit)? = null) {
         val arr = runCatching { JSONArray(commandsJson) }.getOrNull() ?: return
         for (i in 0 until arr.length()) {
             val d = arr.optJSONObject(i) ?: continue
             val verb = d.optString("c")
             if ('.' !in verb) continue
             val fields = HashMap<String, String>()
-            for (k in d.keys()) if (k != "c") fields[k] = d.optString(k)
-            call(context, verb, fields, screenId, subject)
+            for (k in d.keys()) if (k != "c" && k != "_rid") fields[k] = d.optString(k)
+            val call = MatchVerbCall(verb, fields, subject, screenId, context, d.optString("_rid").ifEmpty { null }, answer)
+            val handler = handlers[verb]
+            if (handler == null) {
+                Log.w("Match", "$screenId queued verb $verb, which this app does not perform")
+                call.reject("unsupported: $verb")
+                continue
+            }
+            runCatching { handler(call) }.onFailure {
+                Log.w("Match", "verb $verb failed", it)
+                call.reject(it.message ?: "failed")
+                continue
+            }
+            if (verb !in answering) call.resolve(true)
         }
     }
 

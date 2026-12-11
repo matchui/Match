@@ -59,3 +59,39 @@ fn boots_updates_taps_and_drains_commands() {
 fn rejects_mismatched_bundle_id() {
     assert!(JsCore::new(SAMPLE_BUNDLE, "other").is_none());
 }
+
+const PROMISE_BUNDLE: &str = r#"
+globalThis.__matchBundle = {
+  id: "asks",
+  schemaVersion: 1,
+  createSession: function () {
+    var state = "idle";
+    var pending = null;
+    return {
+      update: function () { return true; },
+      tap: function () {
+        state = "asking";
+        new Promise(function (resolve) { pending = resolve; }).then(function (v) { state = "got " + v; });
+        return true;
+      },
+      event: function (json) {
+        var e = JSON.parse(json);
+        if (e.e === "@reply" && pending) { pending(e.data); pending = null; return true; }
+        return false;
+      },
+      screenJson: function () { return JSON.stringify({ v: 1, body: [{ t: "text", lit: state }] }); },
+      commandsJson: function () { return "[]"; },
+      setConfig: function () { return true; }
+    };
+  }
+};
+"#;
+
+#[test]
+fn runs_promise_jobs_after_an_event() {
+    let mut core = JsCore::new(PROMISE_BUNDLE, "asks").expect("bundle should boot");
+    assert!(core.tap("ask", ""));
+    assert!(core.screen_json("").contains("asking"));
+    core.event(r#"{"e":"@reply","id":"r1","ok":true,"data":"yes"}"#).expect("event should be taken");
+    assert!(core.screen_json("").contains("got yes"), "{}", core.screen_json(""));
+}

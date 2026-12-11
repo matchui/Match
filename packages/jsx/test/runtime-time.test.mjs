@@ -150,3 +150,38 @@ test('memo skips unchanged subtrees, preserves tap handlers, and updates on loca
   assert.equal(globalThis.__childRenders(), 2);
   assert.ok(texts(obj3).includes('A:1'));
 });
+
+test('request answers come back through @reply and run inside the screen', async () => {
+  const mod = await bundleApp(`
+    import { createMatchBundle, useState, useAction, request, hostCall } from 'match-jsx';
+    import { Screen, Text } from 'match-jsx/components';
+    function App() {
+      const [state, setState] = useState('idle');
+      useAction('go', () => {
+        setState('asking');
+        request('thing.ask', { q: '1' }).then(
+          (v) => { setState('got ' + v); hostCall('sheet.close', { key: 'done' }); },
+          (e) => setState('failed ' + e.message),
+        );
+      });
+      return <Screen><Text v={state} /></Screen>;
+    }
+    export default createMatchBundle({ id: 't', version: '1', render: App });
+  `);
+  const s = mod.default.createSession();
+  s.screenJson();
+  assert.equal(s.tap('go', ''), true);
+  const [cmd] = JSON.parse(s.commandsJson());
+  assert.equal(cmd.c, 'thing.ask');
+  assert.ok(texts(JSON.parse(s.screenJson())).includes('asking'));
+  assert.equal(s.event(JSON.stringify({ e: '@reply', id: cmd._rid, ok: true, data: 'yes' })), true);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.ok(texts(JSON.parse(s.screenJson())).includes('got yes'));
+  assert.deepEqual(JSON.parse(s.commandsJson()), [{ c: 'sheet.close', key: 'done' }]);
+
+  assert.equal(s.tap('go', ''), true);
+  const [again] = JSON.parse(s.commandsJson());
+  s.event(JSON.stringify({ e: '@reply', id: again._rid, ok: false, error: 'nope' }));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.ok(texts(JSON.parse(s.screenJson())).includes('failed nope'));
+});

@@ -30,6 +30,7 @@ public struct MUSubject {
 }
 
 /// One verb call: its fields (every value a string), the screen's subject and who presents.
+/// A call made with `request()` in the bundle waits for its answer: `resolve` or `reject` it.
 @MainActor
 public struct MUVerbCall {
     public let verb: String
@@ -37,8 +38,41 @@ public struct MUVerbCall {
     public let subject: MUSubject?
     public let screenId: String
     public weak var presenter: UIViewController?
+    /// The request's id (`_rid`) and where its answer goes (the screen's core); nil for a plain call.
+    let rid: String?
+    let answer: ((String) -> Void)?
+
+    public init(verb: String, fields: [String: String], subject: MUSubject?, screenId: String,
+                presenter: UIViewController?, rid: String? = nil, answer: ((String) -> Void)? = nil) {
+        self.verb = verb
+        self.fields = fields
+        self.subject = subject
+        self.screenId = screenId
+        self.presenter = presenter
+        self.rid = rid
+        self.answer = answer
+    }
 
     public func str(_ key: String) -> String { fields[key] ?? "" }
+
+    /// Whether the bundle waits for an answer (`request(verb)`).
+    public var wantsAnswer: Bool { rid != nil && answer != nil }
+
+    /// Answers the bundle's `request()`: its promise resolves with `data` (JSON-serializable).
+    public func resolve(_ data: Any? = true) { send(ok: true, data: data, error: nil) }
+
+    /// Answers the bundle's `request()` with a failure: its promise rejects with `message`.
+    public func reject(_ message: String) { send(ok: false, data: nil, error: message) }
+
+    private func send(ok: Bool, data: Any?, error: String?) {
+        guard let rid, let answer else { return }
+        var d: [String: Any] = ["e": "@reply", "id": rid, "ok": ok]
+        if let data, JSONSerialization.isValidJSONObject([data]) { d["data"] = data }
+        if let error { d["error"] = error }
+        guard let json = try? JSONSerialization.data(withJSONObject: d),
+              let s = String(data: json, encoding: .utf8) else { return }
+        answer(s)
+    }
 
     /// The controller to present a sheet from: the screen's presenter, else the top one.
     public var presentingController: UIViewController? {
@@ -54,11 +88,25 @@ public enum MUVerbs {
     /// Every verb this app performs. The app adds its own at launch (`MUVerbs.register`);
     /// the keys are what bundles see as `caps`, so the list is always the truth.
     public private(set) static var handlers: [String: (MUVerbCall) -> Void] = builtIn
+    /// Verbs that answer a `request()` themselves; any other verb is answered `true` once it ran.
+    private static var answering: Set<String> = []
 
     /// Adds or replaces a verb. Its name must have a dot.
     public static func register(_ verb: String, _ handler: @escaping (MUVerbCall) -> Void) {
         precondition(verb.contains("."), "a verb's name has a dot: \(verb)")
         handlers[verb] = handler
+        answering.remove(verb)
+    }
+
+    /// Adds a verb whose result goes back to the bundle: what `handler` returns resolves the
+    /// bundle's `request(verb)`, what it throws rejects it (a plain `hostCall` ignores both).
+    public static func registerRequest(_ verb: String, _ handler: @escaping (MUVerbCall) async throws -> Any?) {
+        register(verb) { call in
+            Task { @MainActor in
+                do { call.resolve(try await handler(call) ?? NSNull()) } catch { call.reject(error.localizedDescription) }
+            }
+        }
+        answering.insert(verb)
     }
 
     /// The `host` config for a screen showing `subject`.
@@ -71,21 +119,27 @@ public enum MUVerbs {
     }
 
     /// Performs the verbs among a screen's queued commands; the rest are the screen's own.
-    public static func perform(_ json: Data, screenId: String, subject: MUSubject?, presenter: UIViewController?) {
+    /// `answer` takes a request's reply (an `@reply` event for the screen's core).
+    public static func perform(_ json: Data, screenId: String, subject: MUSubject?, presenter: UIViewController?,
+                               answer: ((String) -> Void)? = nil) {
         guard let arr = (try? JSONSerialization.jsonObject(with: json)) as? [[String: Any]] else { return }
         for d in arr {
             guard let verb = d["c"] as? String, verb.contains(".") else { continue }
+            var fields: [String: String] = [:]
+            for (k, v) in d where k != "c" && k != "_rid" {
+                if let s = v as? String { fields[k] = s } else if let n = v as? NSNumber { fields[k] = n.stringValue }
+            }
+            let call = MUVerbCall(verb: verb, fields: fields, subject: subject, screenId: screenId,
+                                  presenter: presenter, rid: d["_rid"] as? String, answer: answer)
             guard let handler = handlers[verb] else {
                 #if DEBUG
                 print("Match: \(screenId) queued verb \(verb), which this app does not perform")
                 #endif
+                call.reject("unsupported: \(verb)")
                 continue
             }
-            var fields: [String: String] = [:]
-            for (k, v) in d where k != "c" {
-                if let s = v as? String { fields[k] = s } else if let n = v as? NSNumber { fields[k] = n.stringValue }
-            }
-            handler(MUVerbCall(verb: verb, fields: fields, subject: subject, screenId: screenId, presenter: presenter))
+            handler(call)
+            if !answering.contains(verb) { call.resolve(true) }
         }
     }
 

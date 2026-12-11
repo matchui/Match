@@ -89,6 +89,17 @@ static int call_cached(Qjs *q, int method_id, JSValueConst *argv, int argc, JSVa
     if (JS_IsUndefined(fn)) return 1;
     arm_deadline(q);
     *out = JS_Call(q->ctx, fn, q->session, argc, argv);
+    /* Run the promise jobs the call queued (a request's `.then` after its `@reply`), as
+       JavaScriptCore does when a call returns; a job that throws is dropped, not a fault. */
+    for (int jobs = 0; jobs < 1000; jobs++) {
+        JSContext *jctx;
+        int r = JS_ExecutePendingJob(JS_GetRuntime(q->ctx), &jctx);
+        if (r == 0) break;
+        if (r < 0) {
+            JSValue e = JS_GetException(jctx);
+            JS_FreeValue(jctx, e);
+        }
+    }
     return 0;
 }
 

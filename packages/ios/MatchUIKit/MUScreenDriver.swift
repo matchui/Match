@@ -175,8 +175,27 @@ public final class MUScreenDriver {
     public func tap(_ action: String, _ arg: String) {
         if interceptTap?(action, arg) == true { return }
         let handled = core.tap(action, arg)
+        drainCommands()
+        if handled {
+            rev &+= 1
+            render()
+        }
+    }
+
+    /// Hands the bundle an event (`useEvent`, a request's answer), then performs what it queued and redraws.
+    public func event(_ json: String) {
+        guard started, core.event(json: json) else { return }
+        drainCommands()
+        rev &+= 1
+        render()
+    }
+
+    /// Performs the commands the core queued: app-wide verbs (a request's answer comes back
+    /// through `event`), host commands, then the screen's own.
+    private func drainCommands() {
         let json = core.commandsJSON()
-        MUVerbs.perform(json, screenId: screenId, subject: subject, presenter: presenter)
+        MUVerbs.perform(json, screenId: screenId, subject: subject, presenter: presenter,
+                        answer: { [weak self] reply in DispatchQueue.main.async { self?.event(reply) } })
         for cmd in MUHostCommand.parseAll(json) {
             switch cmd {
             case .toast(let k, let v): showToast(MUHost.toastText(k, v))
@@ -185,10 +204,6 @@ public final class MUScreenDriver {
             }
         }
         onCommandsJSON(json)
-        if handled {
-            rev &+= 1
-            render()
-        }
     }
 
     private func patchChanged() {
