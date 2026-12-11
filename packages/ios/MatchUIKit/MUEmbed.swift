@@ -139,8 +139,10 @@ public extension UIView {
     /// Told when a size query's answer and the placed height differ (the self-check above).
     public static var onMeasureMismatch: ((CGFloat, CGFloat) -> Void)?
     #endif
-    public var spacing: CGFloat = 14 { didSet { column.spacing = spacing; contentChanged() } }
-    public var insets: UIEdgeInsets = .zero { didSet { column.insets = insets; contentChanged() } }
+    // Setting the same value changes nothing: a host that sets these in its own layout pass
+    // (onboarding's foot) would otherwise ask for layout again from inside it, forever.
+    public var spacing: CGFloat = 14 { didSet { guard spacing != oldValue else { return }; column.spacing = spacing; contentChanged() } }
+    public var insets: UIEdgeInsets = .zero { didSet { guard insets != oldValue else { return }; column.insets = insets; contentChanged() } }
 
     private let ctx = MUContext()
     private var column: MUColumn!
