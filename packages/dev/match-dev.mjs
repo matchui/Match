@@ -741,7 +741,7 @@ async function main() {
       console.error('usage: match-dev.mjs batch-new <id1> [id2 ...] [--spec file.json] [--force]')
       process.exit(2)
     }
-    const res = scaffoldBatch(root, specs, { force: !!o.force, screensDir: cfg.screens })
+    const res = scaffoldBatch(root, specs, { force: !!o.force, screensDir: cfg.screens, schemaPath: cfg.schema })
     for (const f of res.created) console.log('created:', f)
     for (const f of res.skipped) console.log('skipped (exists):', f)
     console.log(`scaffolded ${res.created.length} file(s); next: node tools/match-dev/match-dev.mjs fast ${specs.map((s) => (typeof s === 'string' ? s : s.id)).join(',')}`)

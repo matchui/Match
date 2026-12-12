@@ -5,10 +5,8 @@ import android.app.Dialog
 import android.content.Context
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
-import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.view.WindowManager
 import android.widget.ScrollView
 import match.MatchButton
 import match.MatchNode
@@ -262,7 +260,13 @@ class MVPage(context: Context, val theme: MVTheme) : ViewGroup(context) {
 }
 
 /** A screen's sheet and dialog as Android presents them: a bottom-sheet window and an alert. */
-class MVPresented(private val context: Context) {
+class MVPresented(private val context: Context, private val cancelable: Boolean = true) {
+    /** A source whose entire UI is a system alert or sheet. Stop it when the owner leaves. */
+    fun bind(source: MVPageSource, theme: MVTheme): () -> Unit {
+        source.start { sync(it, theme, source::tap, source::slot) }
+        return { dismissAll(); source.stop() }
+    }
+
     private var sheet: Dialog? = null
     private var sheetId: String? = null
     private var sheetFrag: MVFragmentView? = null
@@ -279,7 +283,7 @@ class MVPresented(private val context: Context) {
         var tapped = false
         fun press(b: MatchButton) { tapped = true; b.tap?.let { onTap(it.action, it.arg) } }
         val acts = d.actions
-        val builder = AlertDialog.Builder(context).setTitle(d.title.renderedString).setMessage(d.body?.renderedString)
+        val builder = AlertDialog.Builder(context).setCancelable(cancelable).setTitle(d.title.renderedString).setMessage(d.body?.renderedString)
         acts.lastOrNull()?.let { b -> builder.setPositiveButton(b.label?.renderedString ?: "") { _, _ -> press(b) } }
         acts.getOrNull(acts.size - 2)?.let { b -> builder.setNegativeButton(b.label?.renderedString ?: "") { _, _ -> press(b) } }
         acts.getOrNull(acts.size - 3)?.let { b -> builder.setNeutralButton(b.label?.renderedString ?: "") { _, _ -> press(b) } }
@@ -312,28 +316,17 @@ class MVPresented(private val context: Context) {
         frag.set(nodes, vecs)
         val scroll = ScrollView(context).apply { isVerticalScrollBarEnabled = false; addView(frag, ViewGroup.LayoutParams(-1, -2)) }
         val radius = MV.dp((s.cornerRadius ?: 24.0).toFloat())
+        val surface = s.bg?.let { MV.color(theme, it) } ?: theme.surfaces["sheet"] ?: theme.surfaces["raised"] ?: android.graphics.Color.WHITE
         scroll.background = GradientDrawable().apply {
-            setColor(s.bg?.let { MV.color(theme, it) } ?: theme.surfaces["sheet"] ?: theme.surfaces["raised"] ?: android.graphics.Color.WHITE)
+            setColor(surface)
             cornerRadii = if (s.cover == true) null else floatArrayOf(radius, radius, radius, radius, 0f, 0f, 0f, 0f)
         }
         scroll.clipToOutline = true
-        val d = Dialog(context, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar)
-        d.setContentView(scroll)
+        val d = Dialog(context, android.R.style.Theme_Translucent_NoTitleBar)
+        val cover = s.cover == true
+        val frac = if (cover) 1.0 else s.detents?.maxOfOrNull { detentFraction(it) } ?: 0.92
         d.setCancelable(s.dismissDisabled != true)
-        d.setCanceledOnTouchOutside(s.dismissDisabled != true)
-        d.window?.let { w ->
-            w.setBackgroundDrawable(ColorDrawable(0))
-            w.setGravity(Gravity.BOTTOM)
-            w.setWindowAnimations(android.R.style.Animation_InputMethod)
-            val screenH = context.resources.displayMetrics.heightPixels
-            val frac = s.detents?.maxOfOrNull { detentFraction(it) } ?: 0.92
-            val h = if (s.cover == true) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT
-            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, h)
-            scroll.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
-                val max = (screenH * frac).toInt()
-                if (v.height > max) w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, max)
-            }
-        }
+        d.setSheetContent(scroll, surface, s.dismissDisabled != true, frac, cover)
         d.setOnDismissListener { if (sheet === d) { sheet = null; sheetId = null; onTap(s.dismiss, "") } }
         sheet = d
         d.show()
@@ -591,6 +584,7 @@ class MVSheetDialog(
         addView(bodyFrag, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
     private val presented = MVPresented(context)
+    private val panelBackground = GradientDrawable()
     private var maxFrac = 0.92
     private var dialog: Dialog? = null
     private var closed = false
@@ -630,14 +624,15 @@ class MVSheetDialog(
 
     fun show() {
         if (dialog != null || closed) return
-        val bg = GradientDrawable().apply {
+        val surface = theme.surfaces["sheet"] ?: theme.surfaces["raised"] ?: android.graphics.Color.WHITE
+        val bg = panelBackground.apply {
             val r = MV.dp(24f)
-            setColor(theme.surfaces["sheet"] ?: theme.surfaces["raised"] ?: android.graphics.Color.WHITE)
+            setColor(surface)
             cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
         }
         sheetView.background = bg
         sheetView.clipToOutline = true
-        val d = object : Dialog(context, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar) {
+        val d = object : Dialog(context, android.R.style.Theme_Translucent_NoTitleBar) {
             override fun cancel() {
                 if (!canDismiss()) return
                 val back = currentScreen?.backAction
@@ -645,29 +640,7 @@ class MVSheetDialog(
             }
         }
         d.window?.let(onPrepareWindow)
-        sheetView.setOnApplyWindowInsetsListener { v, ins ->
-            val bottom = if (android.os.Build.VERSION.SDK_INT >= 30) {
-                val ime = ins.getInsets(android.view.WindowInsets.Type.ime()).bottom
-                val nav = ins.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom
-                if (ime > 0) 0 else nav
-            } else {
-                @Suppress("DEPRECATION")
-                ins.systemWindowInsetBottom
-            }
-            if (v.paddingBottom != bottom) v.setPadding(0, 0, 0, bottom)
-            ins
-        }
-        d.setContentView(sheetView)
-        d.setCancelable(true)
-        d.setCanceledOnTouchOutside(true)
-        d.window?.let { w ->
-            w.setBackgroundDrawable(ColorDrawable(0))
-            w.setGravity(Gravity.BOTTOM)
-            w.setWindowAnimations(android.R.style.Animation_InputMethod)
-            @Suppress("DEPRECATION")
-            w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        }
+        d.setSheetContent(sheetView, surface)
         d.setOnDismissListener { finish() }
         dialog = d
         started = true
@@ -706,7 +679,7 @@ class MVSheetDialog(
             }
         } ?: 0.92
         s.bg?.let { MV.color(theme, it) }?.let { c ->
-            (sheetView.background as? GradientDrawable)?.setColor(c)
+            panelBackground.setColor(c)
         }
         presented.sync(s, theme, onTap, slot)
         sheetView.requestLayout()

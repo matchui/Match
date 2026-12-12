@@ -64,21 +64,28 @@ public enum MUFormat {
         return f.string(from: Date(timeIntervalSince1970: epochSeconds))
     }
 
+    /// Canonical wire codes from `Shared/match-ui-schema.json` (`numKinds`).
+    private enum NumKind: Int {
+        case dash = 0
+        case number = 1
+        case clock = 2
+        case time = 3
+        case arrived = 4
+    }
+
     /// Formats a wire number tuple `[kind, value, decimals, unit]`.
-    /// Kind codes: 0=number, 1=clock, 2=time, 3=dash, 4=arrived.
     public static func num(_ n: [Double]) -> String {
-        guard let loc = locale, n.count >= 4 else { return "" }
-        let kind = Int(n[0]), val = n[1], decimals = Int(n[2]), unit = Int(n[3])
+        guard let loc = locale, n.count >= 4, let kind = NumKind(rawValue: Int(n[0])) else { return "" }
+        let val = n[1], decimals = Int(n[2]), unit = Int(n[3])
         let value: String
         switch kind {
-        case 3: return "—"
-        case 4: return loc.tr(loc.arrivedKey)
-        case 2: return shortTime(val)
-        case 1: value = clock(val)
-        case 0: value = loc.number(val, decimals)
-        default: return ""
+        case .dash: return "—"
+        case .arrived: return loc.tr(loc.arrivedKey)
+        case .time: return shortTime(val)
+        case .clock: value = clock(val)
+        case .number: value = loc.number(val, decimals)
         }
-        guard (kind == 0 || kind == 1), let key = loc.unitKey(unit) else { return value }
+        guard (kind == .number || kind == .clock), let key = loc.unitKey(unit) else { return value }
         return value + (loc.isPercentUnit(unit) ? "" : "\u{00A0}") + loc.tr(key)
     }
 

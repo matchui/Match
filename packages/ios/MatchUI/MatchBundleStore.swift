@@ -21,6 +21,8 @@ public final class MatchBundleStore: ObservableObject {
     public static let supportedSchemaVersion = 2
 
     public var baseURL: URL?
+    /// Set to false in DEBUG builds so remote production OTA bundles never shadow local dev builds.
+    public var otaEnabled: Bool = true
     public var manifestPath: String = "api/match-bundles/manifest"
     public var refreshInterval: TimeInterval = 6 * 3600
     /// Optional custom bundle validator; defaults to smoke-booting `MatchJSXRuntime`.
@@ -118,6 +120,7 @@ public final class MatchBundleStore: ObservableObject {
     /// copy. An older or same-age cache is deleted: it was fetched before this app was built (or
     /// from a server behind it) and would hide the screens this build ships.
     public func cachedSource(for id: String) -> String? {
+        guard otaEnabled else { return nil }
         guard let url = Self.cachedURL(for: id),
               let data = try? Data(contentsOf: url),
               let text = String(data: data, encoding: .utf8),
@@ -179,7 +182,7 @@ public final class MatchBundleStore: ObservableObject {
 
     /// Checks the server manifest in the background when due, downloading and verifying any compatible updated bundles.
     public func refreshIfStale(force: Bool = false) async {
-        guard let baseURL, !refreshing else { return }
+        guard otaEnabled, let baseURL, !refreshing else { return }
         let defaults = UserDefaults.standard
         let now = Date().timeIntervalSince1970
         if !force && now - defaults.double(forKey: Self.manifestAttemptKey) < refreshInterval { return }

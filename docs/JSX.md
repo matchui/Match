@@ -26,7 +26,8 @@ Native Host (MatchHostView.swift / MatchScreenHost.kt)
 Because the native renderers already diff the `MatchScreen` tree, the JS runtime does not need a React Native-style imperative host bridge. Intrinsic primitives (`Col`, `Row`, `Grid`, `Card`, `Box`, `Image`, `Text`, `Num`, `Button`, `Switch`, `Choice`, `Tabs`, `Input`, `Avatar`, `Menu`, `Lead`, `List`, `HScroll`, `Section`, `Chip`, `Stat`, `Icon`, `Tile`, `Slot`, `Bar`, `Stars`, `Dot`, `Spacer`, `Divider`, plus `Screen` `dialog`/`sheet`, `Dialog`, `ErrorDialog`, `Sheet`, and composable kit helpers `GlassCard`, `GlassPill`, `AvatarStack`, `SplitMetrics`, `Badge`) lower directly to Match UI v1 wire JSON in a single pass (~0.14–0.26 ms) — sharing the exact same wire format and native Liquid Glass (`surface="glass"` / `"glass-tint"` / `"inset"` / `"solid"`, `Button style="glass"` / `"glass-prominent"`, `Tabs style="scroll"` / `"glass"`) as `rust/nav-core`.
 
 ### 2-Tier JSX-Only Delivery (Zero Rust Fallback)
-Every screen implemented in Match JSX uses `match_jsx_screen!` in `rust/nav-core` (keeping only its wire schema tables for Swift/Kotlin codegen — no duplicated Rust UI or session fallback). Both iOS and Android (`MatchJSXCore.makeWithFallback`) cascade:
+The shared schema registers JSX screens and their config keys with the native runtime.
+Swift, Kotlin and the Rust session registry read the same declarations. Both iOS and Android (`MatchJSXCore.makeWithFallback`) cascade:
 1. **Validated OTA cache** (`Application Support/match-bundles/<id>.js` or `filesDir/match-bundles/<id>.js`). Before any downloaded bundle is written to disk, its SHA-256 is verified against the manifest and it is smoke-rendered & decoded. If a cached copy ever faults at runtime, it is quarantined immediately.
 2. **Compiled-in prebuilt bundle** (`Shared/match-bundles/<id>.js` in the app bundle / APK assets). Instant cold start, 100% offline, no login.
 

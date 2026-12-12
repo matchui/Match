@@ -1,9 +1,4 @@
-// Batch scaffolder for Match UI screens (`match-dev.mjs batch-new`).
-// Generates a Match JSX screen (<screens>/<id>/index.tsx), its self-registering
-// schema rust/nav-core/src/<id>.rs (rust/nav-core/build.rs discovers
-// crate::match_jsx_screen!) and Tests/match-fixtures/<id>.json, with zero
-// central files to edit.
-
+// Scaffold a JSX screen, its shared schema declarations and render fixtures.
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -17,87 +12,53 @@ function toCamel(id) {
 }
 
 function sanitizeId(id) {
-  if (!/^[a-z][a-z0-9_]*$/.test(id)) {
+  if (!/^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/.test(id)) {
     throw new Error(`Invalid screen id "${id}" (use lowercase snake_case: a-z, 0-9, _)`)
   }
   return id
 }
 
-function rustTemplate(spec) {
+function declareScreen(schema, spec) {
   const id = sanitizeId(spec.id)
-  const pascal = toPascal(id)
-  const facts = spec.facts && spec.facts.length
-    ? spec.facts
-    : [
-        { field: 'ready', key: 'ready', type: 'flag', doc: 'true when content is loaded' },
-        { field: 'title', key: 'title', type: 'str', doc: 'optional display title' },
-      ]
-  const taps = spec.taps && spec.taps.length
-    ? spec.taps
-    : [{ name: `${id}_primary`, args: [], doc: 'primary action' }]
-  const commands = spec.commands && spec.commands.length
-    ? spec.commands
-    : [{ name: `${id}_done`, fields: [], doc: 'complete flow' }]
-  const slots = spec.slots || []
-
-  const structFields = facts.map((f) => {
-    const ty = f.type === 'flag' ? 'bool' : f.type === 'num' ? 'f64' : f.type === 'count' ? 'u32' : 'String'
-    return `    pub ${f.field}: ${ty},`
-  }).join('\n')
-
-  const factEntries = facts.map((f) => {
-    const key = f.key || toCamel(f.field)
-    const setter = f.type === 'flag'
-      ? `FactSet::Flag(|f, v| f.${f.field} = v)`
-      : f.type === 'num'
-        ? `FactSet::Num(|f, v| f.${f.field} = v)`
-        : f.type === 'count'
-          ? `FactSet::Count(|f, v| f.${f.field} = v)`
-          : `FactSet::Text(|f, v| { f.${f.field} = v; Ok(()) })`
-    return `    Fact { key: "${key}", set: ${setter}, doc: "${(f.doc || '').replace(/"/g, '\\"')}" },`
-  }).join('\n')
-
-  const tapEntries = taps.map((t) => {
-    const args = (t.args || []).map((a) => `"${a}"`).join(', ')
-    return `    Name::new("${t.name}", &[${args}], "${(t.doc || '').replace(/"/g, '\\"')}"),`
-  }).join('\n')
-
-  const cmdEntries = commands.map((c) => {
-    const fields = (c.fields || []).map((a) => `"${a}"`).join(', ')
-    return `    Name::new("${c.name}", &[${fields}], "${(c.doc || '').replace(/"/g, '\\"')}"),`
-  }).join('\n')
-
-  const slotEntries = slots.map((s) => `"${s}"`).join(', ')
-
-  const needsString = facts.some((f) => !['flag', 'num', 'count'].includes(f.type))
-
-  return `//! ${spec.doc || `${pascal}: schema for the Match JSX screen \`${id}\`.`}
-
-${needsString ? 'use alloc::string::String;\n\n' : ''}use crate::schema::{Fact, FactSet, Name};
-
-#[derive(Clone, Debug, Default)]
-pub struct Facts {
-${structFields}
+  const prefix = toCamel(id)
+  if (schema.screens.some(s => s.id === id)) return false
+  if (schema[prefix + 'Facts'] || ['host', 'cockpit', 'radio'].includes(prefix)) {
+    throw new Error('Reserved or duplicate screen prefix: ' + prefix)
+  }
+  const facts = spec.facts?.length ? spec.facts : [
+    { key: 'ready', type: 'flag', doc: 'content is loaded' },
+    { key: 'title', type: 'text', doc: 'optional display title' },
+  ]
+  const taps = spec.taps?.length ? spec.taps : [{ name: id + '_primary', doc: 'primary action' }]
+  const commands = spec.commands?.length ? spec.commands : [{ name: id + '_done', doc: 'complete flow' }]
+  schema.screens.push({ id, prefix })
+  schema.screens.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+  schema[prefix + 'Facts'] = facts.map(f => ({
+    key: f.key || toCamel(f.field), type: f.type === 'str' ? 'text' : f.type, doc: f.doc || '',
+  }))
+  const actions = rows => rows.map(r => ({ name: r.name, fields: r.fields || r.args || [], doc: r.doc || '' }))
+  schema[prefix + 'Taps'] = actions(taps)
+  schema[prefix + 'Commands'] = actions(commands)
+  schema[prefix + 'Slots'] = spec.slots || []
+  return true
 }
 
-pub const FACTS: &[Fact<Facts>] = &[
-${factEntries}
-];
-
-pub const TAPS: &[Name] = &[
-${tapEntries}
-];
-
-pub const COMMANDS: &[Name] = &[
-${cmdEntries}
-];
-
-pub const SLOTS: &[&str] = &[${slotEntries}];
-
-crate::match_jsx_screen! {
-    id: "${id}",
-}
-`
+// Keep the native sections in place and the screen sections in registry order.
+// The canonical format puts one declaration per line and nested records inline.
+function formatSchema(schema) {
+  const keys = schema.screens.flatMap(({ prefix }) =>
+    ['Facts', 'Taps', 'Events', 'Commands', 'Parts', 'Slots', 'Config']
+      .map(s => prefix + s).filter(k => Object.hasOwn(schema, k)))
+  const screenKeys = new Set(keys)
+  const order = [...Object.keys(schema).filter(k => !screenKeys.has(k)), ...keys]
+  const lines = order.map(k => {
+    const v = schema[k]
+    const multi = Array.isArray(v) && !['args', 'common', 'choiceItem', 'sheet', 'dialog'].includes(k)
+      && !k.endsWith('Parts') && !k.endsWith('Slots')
+    const value = multi ? '[' + v.map(row => '\n  ' + JSON.stringify(row)).join(',') + '\n]' : JSON.stringify(v)
+    return JSON.stringify(k) + ':' + value
+  })
+  return '{\n' + lines.join(',\n') + '\n}\n'
 }
 
 function jsxTemplate(spec) {
@@ -106,7 +67,7 @@ function jsxTemplate(spec) {
   const titleKey = spec.titleKey || 'common.title'
   const tap = spec.taps && spec.taps.length ? spec.taps[0].name : `${id}_primary`
   const cmd = spec.commands && spec.commands.length ? spec.commands[0].name : `${id}_done`
-  return `// Match JSX bundle for \`${id}\`; its schema is rust/nav-core/src/${id}.rs.
+  return `// Match JSX bundle for \`${id}\`; its contract lives in the shared Match schema.
 
 import { createMatchBundle, emitCommand, keyText, useAction } from 'match-jsx';
 import { Button, Card, Screen, Text } from 'match-jsx/components';
@@ -159,15 +120,15 @@ function fixtureTemplate(spec) {
  * specs: [{ id, doc?, titleKey?, facts?, taps?, commands?, slots?, cases? }]
  * screensDir: where the JSX screens live (match.config.json "screens").
  */
-export function scaffoldBatch(root, specs, { force = false, screensDir = path.join(root, 'match-screens/screens') } = {}) {
+export function scaffoldBatch(root, specs, { force = false, screensDir = path.join(root, 'match-screens/screens'), schemaPath = path.join(root, 'Shared/match-ui-schema.json') } = {}) {
+  const schema = JSON.parse(fs.readFileSync(schemaPath, 'utf8'))
+  let changed = false
   const created = []
   const skipped = []
   for (const raw of specs) {
     const spec = typeof raw === 'string' ? { id: raw } : raw
     const id = sanitizeId(spec.id)
-    const flatRsPath = path.join(root, 'rust/nav-core/src', `${id}.rs`)
-    const dirRsPath = path.join(root, 'rust/nav-core/src', id, 'mod.rs')
-    const rsPath = fs.existsSync(dirRsPath) ? dirRsPath : flatRsPath
+    if (declareScreen(schema, spec)) changed = true
     const fxPath = path.join(root, 'Tests/match-fixtures', `${id}.json`)
     const jsxPath = path.join(screensDir, id, 'index.tsx')
 
@@ -179,19 +140,17 @@ export function scaffoldBatch(root, specs, { force = false, screensDir = path.jo
       created.push(path.relative(root, jsxPath))
     }
 
-    if (!force && fs.existsSync(rsPath)) {
-      skipped.push(path.relative(root, rsPath))
-    } else {
-      fs.writeFileSync(rsPath, rustTemplate(spec))
-      created.push(path.relative(root, rsPath))
-    }
-
     if (!force && fs.existsSync(fxPath)) {
       skipped.push(path.relative(root, fxPath))
     } else {
+      fs.mkdirSync(path.dirname(fxPath), { recursive: true })
       fs.writeFileSync(fxPath, fixtureTemplate(spec))
       created.push(path.relative(root, fxPath))
     }
+  }
+  if (changed) {
+    fs.writeFileSync(schemaPath, formatSchema(schema))
+    created.push(path.relative(root, schemaPath))
   }
   return { created, skipped }
 }

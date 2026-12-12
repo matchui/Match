@@ -65,6 +65,12 @@ function builtStamp() {
   const env = Number(process.env.MATCH_BUNDLE_BUILT);
   if (Number.isFinite(env) && env > 0) return Math.trunc(env);
   try {
+    const dirty = execFileSync(
+      'git',
+      ['status', '--porcelain', '--', 'match-screens', 'match/packages/jsx', 'Shared/i18n', 'Shared/match-ui-schema.json'],
+      { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] },
+    ).trim();
+    if (dirty) return Math.floor(Date.now() / 1000);
     const scoped = execFileSync(
       'git',
       ['log', '-1', '--format=%ct', '--', 'match-screens', 'match/packages/jsx', 'Shared/i18n', 'Shared/match-ui-schema.json'],

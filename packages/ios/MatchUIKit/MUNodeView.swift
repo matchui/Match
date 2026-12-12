@@ -1127,6 +1127,17 @@ extension UIViewController {
         return (items.isEmpty ? y : y - spacing) + insets.bottom
     }
 
+    func measureWidth(maxWidth: CGFloat) -> CGFloat {
+        ctx.enter()
+        let avail = max(0, maxWidth - insets.left - insets.right)
+        var maxW: CGFloat = 0
+        for i in items.indices {
+            let v = materialize(i)
+            maxW = max(maxW, min(avail, v.measure(MUProposal(nil, nil)).width))
+        }
+        return maxW > 0 ? maxW + insets.left + insets.right : 0
+    }
+
     /// True when a lazy column still has nodes without views (the owner should lay out again as it scrolls).
     var hasPending: Bool { lazy && items.contains { $0.view == nil } }
 

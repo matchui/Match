@@ -12,6 +12,7 @@ interface MVPartSession {
     val fellBack: Boolean
     fun setConfig(key: String, json: String): Boolean
     fun update(factsJson: String): Boolean
+    fun tap(action: String, arg: String): Boolean = false
     fun screenJson(part: String): String
     fun close()
 }
@@ -25,47 +26,69 @@ open class MVJSXParts(
     private var lastView = ""
     private val lastJson = HashMap<String, String>()
     private val decoders = HashMap<String, MatchWireDecoder>()
-    private var env = ""
+    private val configs = mutableMapOf<String, String>()
+    private val screens = mutableMapOf<String, MatchScreen>()
 
-    fun env(json: String) {
-        if (json == env) return
-        env = json
-        core?.setConfig("env", json)
+    fun env(json: String) = config("env", json)
+
+    fun config(key: String, json: String) {
+        if (configs[key] == json) return
+        configs[key] = json
+        core?.setConfig(key, json)
         lastView = ""
     }
 
-    fun redraw(view: String, parts: List<String>): Map<String, MatchScreen?> {
-        if (view == lastView && core?.fellBack != true) return emptyMap()
+    fun tap(action: String, arg: String): Boolean {
+        val jsx = core ?: return false
+        val handled = jsx.tap(action, arg)
+        if (handled) lastView = ""
+        return handled && !jsx.fellBack
+    }
+
+    private fun update(view: String): MVPartSession? {
         if (core == null || core?.fellBack == true) {
-            if (reloads >= 3) return emptyMap()
+            if (reloads >= 4) return null
             reloads++
             core?.close()
-            core = loadCore()?.also { if (env.isNotEmpty()) it.setConfig("env", env) }
+            core = loadCore()?.also { next -> configs.forEach { (k, v) -> next.setConfig(k, v) } }
+            lastView = ""
         }
-        val jsx = core ?: return emptyMap()
-        if (!jsx.update(view) || jsx.fellBack) return emptyMap()
+        val jsx = core ?: return null
+        if (view != lastView && (!jsx.update(view) || jsx.fellBack)) return null
+        lastView = view
+        return jsx
+    }
+
+    /** A host-selected part. A fault keeps its last good tree while a lower bundle tier loads. */
+    fun screen(view: String, part: String = ""): MatchScreen? {
+        val jsx = update(view) ?: return screens[part]
+        val json = jsx.screenJson(part)
+        if (!jsx.fellBack && json.isNotEmpty() && json != "null" && lastJson[part] != json) {
+            runCatching { decoders.getOrPut(part) { MatchWireDecoder() }.decode(json) }
+                .onFailure { if (strictDecode) throw it }
+                .onSuccess { screens[part] = it; lastJson[part] = json }
+        }
+        return screens[part]
+    }
+
+    /** A core-selected set of parts. Omitted parts are removed from the host. */
+    fun redraw(view: String, parts: List<String>): Map<String, MatchScreen?> {
+        if (view == lastView && core?.fellBack != true) return emptyMap()
+        val jsx = update(view) ?: return emptyMap()
         val shown = runCatching {
             Json.parseToJsonElement(view).jsonObject["parts"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty().toSet()
         }.getOrDefault(emptySet())
         val changes = HashMap<String, MatchScreen?>()
         for (part in parts) {
             if (part !in shown) {
-                if (lastJson.remove(part) != null) changes[part] = null
+                if (lastJson.remove(part) != null) { screens.remove(part); changes[part] = null }
                 continue
             }
-            val json = jsx.screenJson(part)
-            if (jsx.fellBack) {
-                lastView = ""
-                return changes
-            }
-            if (lastJson[part] == json) continue
-            val screen = runCatching { decoders.getOrPut(part) { MatchWireDecoder() }.decode(json) }
-                .onFailure { if (strictDecode) throw it }
-                .getOrNull() ?: continue
-            lastJson[part] = json
-            changes[part] = screen
+            val before = lastJson[part]
+            val tree = screen(view, part)
+            if (jsx.fellBack) break
+            if (before != lastJson[part]) changes[part] = tree
         }
-        lastView = view
         return changes
     }
 
@@ -73,4 +96,19 @@ open class MVJSXParts(
         core?.close()
         core = null
     }
+}
+
+
+/** Present a part kept current by an existing session without starting a second core. */
+class MVLivePage(initial: MatchScreen, private val onTap: (String, String) -> Unit) : MVPageSource {
+    private var render: ((MatchScreen) -> Unit)? = null
+    var screen: MatchScreen = initial
+        set(value) {
+            if (value === field) return
+            field = value
+            render?.invoke(value)
+        }
+    override fun start(show: (MatchScreen) -> Unit) { render = show; show(screen) }
+    override fun tap(action: String, arg: String) = onTap(action, arg)
+    override fun stop() { render = null }
 }

@@ -66,17 +66,12 @@ public final class MUPartView: UIView {
         return h > 0 ? h + contentInsets.top + contentInsets.bottom : 0
     }
 
-    /// The narrowest width up to `maxWidth` the content takes without growing taller.
+    /// The natural width up to `maxWidth` the content wants (uses Match's real node measurement
+    /// rather than height-based binary search, which collapsed single-line buttons and pills).
     public func huggingWidth(max maxWidth: CGFloat) -> CGFloat {
         let insetsH = contentInsets.left + contentInsets.right
-        let full = fragment.fittingHeight(forWidth: max(0, maxWidth - insetsH))
-        guard full > 0 else { return 0 }
-        var lo: CGFloat = 24, hi = max(24, maxWidth - insetsH)
-        while hi - lo > 1 {
-            let mid = ((lo + hi) / 2).rounded(.down)
-            if fragment.fittingHeight(forWidth: mid) > full + 0.5 { lo = mid } else { hi = mid }
-        }
-        return min(maxWidth, hi.rounded(.up) + insetsH)
+        let w = fragment.fittingWidth(maxWidth: max(0, maxWidth - insetsH))
+        return w > 0 ? min(maxWidth, ceil(w) + insetsH) : 0
     }
 
     public override var intrinsicContentSize: CGSize {

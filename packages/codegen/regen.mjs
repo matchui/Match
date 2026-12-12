@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-// Rebuild every file generated from the Match core: the schema (from the Rust
-// tables, via the match_schema test) and the Swift/Kotlin types (codegen/build.mjs).
+// Refresh Rust-owned sections while preserving JSX declarations, then emit Swift and Kotlin.
 //
 //   node match/packages/codegen/regen.mjs          regenerate
 //   node match/packages/codegen/regen.mjs --stage  regenerate and git add them

@@ -220,8 +220,8 @@ open class MVRowContent(host: MVNodeView) : MVContent(host) {
             it.fill = ctx.theme.surfaces["raised"]
             it.radius = 999f
             it.padH = 6f; it.padV = 6f
-            it.elevationDp = 6f
-            it.marginH = 2f; it.marginT = 2f; it.marginB = 8f
+            it.elevationDp = 3f
+            it.marginH = 6f; it.marginT = 6f; it.marginB = 10f
         }
     }
 

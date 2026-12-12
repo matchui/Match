@@ -160,7 +160,7 @@ public struct MUInputLook {
         var menuLink = MUButtonLook(padH: 11, padV: 6, radius: 999, labelSize: 13, iconSize: 12, gap: 5, fill: nil, ink: "tone:green")
         menuLink.minHeight = 32
         var menuCircle = MUButtonLook(padH: 0, padV: 0, radius: 999, iconSize: 17, iconWeight: .bold, fill: "glass", ink: "tone:ink")
-        menuCircle.hidesLabel = true; menuCircle.minWidth = 50; menuCircle.minHeight = 50; menuCircle.fallbackIcon = "ellipsis"
+        menuCircle.hidesLabel = true; menuCircle.minWidth = 48; menuCircle.minHeight = 48; menuCircle.fallbackIcon = "ellipsis"
         for (name, base) in [("fill", menuFill), ("chip", menuChip), ("link", menuLink)] {
             looks["menu." + name] = base
             var compact = base
@@ -282,6 +282,12 @@ public extension UIView {
         measuredWidth = width
         measuredHeight = column.measureHeight(width: width)
         return measuredHeight
+    }
+
+    /// The natural width the content wants, up to `maxWidth`.
+    public func fittingWidth(maxWidth: CGFloat) -> CGFloat {
+        enter()
+        return column.measureWidth(maxWidth: maxWidth)
     }
 
     /// Re-resolves every text, colour and font without a new screen: call after the app's language,

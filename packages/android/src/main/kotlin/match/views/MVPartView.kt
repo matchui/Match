@@ -1,6 +1,9 @@
 package match.views
 
+import android.app.Dialog
 import android.content.Context
+import android.graphics.drawable.ColorDrawable
+import android.view.ViewGroup
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
@@ -22,7 +25,7 @@ open class MVOverlayChrome(
 /** A single Match screen part hosted in a FrameLayout with optional surface chrome or centered layout. */
 open class MVPartView(
     context: Context,
-    theme: MVTheme,
+    private val theme: MVTheme,
     private val source: MVPageSource,
     gapDp: Float = 14f,
     chrome: MVOverlayChrome? = null,
@@ -30,6 +33,8 @@ open class MVPartView(
 ) : FrameLayout(context) {
     protected val frag = MVFragmentView(context, theme).apply { spacing = gapDp }
     private var started = false
+    private val presented = MVPresented(context)
+    var onContent: ((Boolean) -> Unit)? = null
     private val density = resources.displayMetrics.density
     private fun dp(v: Float) = (v * density).roundToInt()
 
@@ -60,11 +65,57 @@ open class MVPartView(
         super.onAttachedToWindow()
         if (started) return
         started = true
-        source.start { s -> frag.set(s.body + s.foot, s.vecs.orEmpty(), s.anim == true) }
+        source.start { s ->
+            frag.set(s.body + s.foot, s.vecs.orEmpty(), s.anim == true)
+            presented.sync(s, theme, source::tap, source::slot)
+            onContent?.invoke(s.body.isNotEmpty() || s.foot.isNotEmpty())
+        }
     }
 
     fun release() {
+        presented.dismissAll()
         if (started) source.stop()
         started = false
+    }
+}
+
+/** A centered part in its own window. Back and outside taps respect a live busy guard. */
+open class MVPartDialog<V : MVPartView>(
+    val view: V,
+    private val canDismiss: () -> Boolean = { true },
+    private val onDismissRequest: () -> Unit,
+) {
+    private val context = view.context
+    private fun dp(value: Float) = (value * context.resources.displayMetrics.density).roundToInt()
+    private val dialog = object : Dialog(context) {
+        // Back and the outside tap both cancel: only while the card allows it.
+        override fun cancel() { if (canDismiss()) super.cancel() }
+    }
+
+    init {
+        val frame = object : FrameLayout(context) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val max = dp(420f) + paddingLeft + paddingRight
+                val w = minOf(MeasureSpec.getSize(widthMeasureSpec), max)
+                super.onMeasure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), heightMeasureSpec)
+            }
+        }
+        val side = dp(24f)
+        frame.setPadding(side, 0, side, 0)
+        frame.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        dialog.setContentView(frame)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        dialog.window?.setLayout(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        dialog.setCanceledOnTouchOutside(true)
+        dialog.setOnCancelListener { onDismissRequest() }
+    }
+
+    fun show() = dialog.show()
+
+    fun dismiss() {
+        view.release()
+        dialog.setOnCancelListener(null)
+        dialog.dismiss()
     }
 }

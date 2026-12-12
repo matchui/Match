@@ -1120,6 +1120,10 @@ export function RouteSketch(props: {
   secondary?: Array<[number, number]>;
   /** Treat input pairs as `[lat, lon]` geographic coordinates (cos-lat aspect projection). */
   geo?: boolean;
+  /** Stretch X and Y axes independently (for 2D charts like elevation/speed over distance/time). */
+  stretch?: boolean;
+  /** Fill available horizontal width in the parent container. */
+  fill?: boolean;
   /** Draw a soft wide halo stroke under the main line. */
   halo?: boolean;
   /** Draw a ringed start dot at the beginning of `points`. */
@@ -1165,10 +1169,13 @@ export function RouteSketch(props: {
   }
   const spanX = Math.max(1e-6, maxX - minX);
   const spanY = Math.max(1e-6, maxY - minY);
-  const scale = Math.min((w - 2 * pad) / spanX, (h - 2 * pad) / spanY);
-  const ox = (w - spanX * scale) / 2;
-  const oy = (h - spanY * scale) / 2;
-  const pt = (x: number, y: number): [number, number] => [ox + (x - minX) * scale, oy + (maxY - y) * scale];
+  const sx = (w - 2 * pad) / spanX;
+  const sy = (h - 2 * pad) / spanY;
+  const scaleX = props.stretch ? sx : Math.min(sx, sy);
+  const scaleY = props.stretch ? sy : Math.min(sx, sy);
+  const ox = (w - spanX * scaleX) / 2;
+  const oy = (h - spanY * scaleY) / 2;
+  const pt = (x: number, y: number): [number, number] => [ox + (x - minX) * scaleX, oy + (maxY - y) * scaleY];
   const toPath = (pts: Array<[number, number]>) =>
     pts.map(([x, y], i) => {
       const [px, py] = pt(x, y);
@@ -1207,8 +1214,9 @@ export function RouteSketch(props: {
   return jsx('image', {
     id: props.id,
     svg: { id: vecId, vb: [0, 0, w, h], p: paths },
-    w,
+    w: props.fill ? undefined : w,
     h,
+    fill: props.fill,
     radius: props.radius ?? 12,
     bg: props.bg,
     border: props.border,

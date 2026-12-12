@@ -35,22 +35,28 @@ object MVFormat {
         return if (h > 0) "%d:%02d:%02d".format(Locale.ROOT, h, m, ss) else "%d:%02d".format(Locale.ROOT, m, ss)
     }
 
-    /** Formats a wire number tuple `[kind, value, decimals, unit]`. Kind: 0=number, 1=clock, 2=time, 3=dash, 4=arrived. */
+    private const val KIND_DASH = 0
+    private const val KIND_NUMBER = 1
+    private const val KIND_CLOCK = 2
+    private const val KIND_TIME = 3
+    private const val KIND_ARRIVED = 4
+
+    /** Formats a wire number tuple `[kind, value, decimals, unit]`. Canonical `numKinds`: 0=dash, 1=number, 2=clock, 3=time, 4=arrived. */
     fun numParts(kind: Int, value: Double, decimals: Int, unitCode: Int): Pair<String, String> {
         val l = loc ?: return "" to ""
         val unit = l.unitKey(unitCode)?.let { l.tr(it, emptyArray()) }.orEmpty()
         return when (kind) {
-            0 -> {
+            KIND_DASH -> "—" to ""
+            KIND_NUMBER -> {
                 val f = NumberFormat.getNumberInstance(l.locale()).apply {
                     minimumFractionDigits = decimals.coerceAtLeast(0)
                     maximumFractionDigits = decimals.coerceAtLeast(0)
                 }
                 f.format(value) to unit
             }
-            1 -> clock(value) to unit
-            2 -> l.formatTime((value * 1000).toLong()) to ""
-            4 -> l.tr(l.arrivedKey, emptyArray()) to ""
-            3 -> "—" to ""
+            KIND_CLOCK -> clock(value) to unit
+            KIND_TIME -> l.formatTime((value * 1000).toLong()) to ""
+            KIND_ARRIVED -> l.tr(l.arrivedKey, emptyArray()) to ""
             else -> "" to ""
         }
     }

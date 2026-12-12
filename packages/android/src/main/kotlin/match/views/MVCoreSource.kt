@@ -98,7 +98,12 @@ open class MVCoreSource(
         publish()
     }
 
-    override fun stop() { core?.close(); core = null; show = null }
+    override fun stop() {
+        match.MatchDevLiveReload.forgetActiveScreen(screenId, part)
+        core?.close()
+        core = null
+        show = null
+    }
 
     override fun slot(s: MatchSlot, old: View?): View? = slots(s, old)
 
@@ -125,6 +130,7 @@ open class MVCoreSource(
         if (drainOnPublish) dispatchCommands(c.commandsJson())
         val json = runCatching { c.screenJson(part) }.getOrDefault("")
         if (json.isEmpty() || json == lastJson) return
+        match.MatchDevLiveReload.recordActiveScreen(screenId, part, factsJson, json.length)
         lastJson = json
         runCatching { decoder.decode(json) }.onSuccess(s)
     }

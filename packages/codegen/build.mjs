@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 
-// Emit the Match UI platform types from the ONE schema the Rust core keeps.
+// Emit the Match UI platform types from the shared schema.
 //
 //   node tools/match-ui/build.mjs          # write
 //   node tools/match-ui/build.mjs check    # fail if stale (also re-derives the
 //                                          # schema from the core when cargo is here)
 //   node tools/match-ui/build.mjs list     # what the schema holds, by section
 //
-// Source: Shared/match-ui-schema.json, written from the core's own tables
+// JSX contracts live in Shared/match-ui-schema.json alongside native tables
 // (rust/nav-core/src/schema.rs gathers them: the node fields, the enums, the
 // cockpit's facts and actions, the radio's facts, events, taps and commands;
 // `cargo test -p nav-core --test match_schema` pins the file to them and holds
@@ -649,7 +649,7 @@ function renderSwift() {
       out.push('')
     }
   }
-  // Every registered screen (Shared/match-ui-schema.json `screens`, from rust/nav-core/build.rs).
+  // Every registered screen (Shared/match-ui-schema.json `screens`).
   for (const screen of schema.screens) {
     swiftFeature(...featureArgs(screen))
     const cfg = configOf(screen)
@@ -1249,7 +1249,7 @@ function renderKotlin() {
       out.push('')
     }
   }
-  // Every registered screen (Shared/match-ui-schema.json `screens`, from rust/nav-core/build.rs).
+  // Every registered screen (Shared/match-ui-schema.json `screens`).
   for (const screen of schema.screens) {
     kotlinFeature(...featureArgs(screen))
     const cfg = configOf(screen)

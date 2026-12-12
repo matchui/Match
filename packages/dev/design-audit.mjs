@@ -135,9 +135,105 @@ function auditNode(node, where, ctx) {
     }
   }
 
+  // 8. Text/background contrast: `surface="soft"` + `lit` puts dark-on-accent text onto a dark
+  //    translucent tinted background (unreadable in dark mode); also check explicit hex color/bg pairs.
+  if (node.surface === 'soft' && node.lit === true) {
+    add('low-contrast-surface', where, 'surface="soft" combined with lit={true} is unreadable in dark mode (uses onAccent foreground on soft tinted background). Remove lit or use a filled surface.');
+  }
+  if (typeof node.color === 'string' && typeof node.bg === 'string') {
+    const parseHex = (h) => {
+      const m = h.trim().match(/^#([0-9a-fA-F]{6})$/);
+      if (!m) return null;
+      const n = parseInt(m[1], 16);
+      const ch = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((c) => {
+        const s = c / 255;
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+    };
+    const l1 = parseHex(node.color);
+    const l2 = parseHex(node.bg);
+    if (l1 !== null && l2 !== null) {
+      const ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      if (ratio < 3.0) {
+        add('low-contrast-surface', where, `Text color ${node.color} on background ${node.bg} has contrast ratio ${ratio.toFixed(2)}:1 (< 3.0:1).`);
+      }
+    }
+  }
+  const hexAlpha = (h) => {
+    if (typeof h !== 'string') return null;
+    const m = h.trim().match(/^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})$/);
+    return m ? parseInt(m[1], 16) / 255 : null;
+  };
+  const bgAlpha = hexAlpha(node.bg);
+  const isTranslucent = ctx.inTranslucent || node.surface === 'glass' || (bgAlpha !== null && bgAlpha > 0 && bgAlpha < 0.65);
+  if (ctx.inTranslucent && node.t === 'text') {
+    const fgAlpha = hexAlpha(node.color);
+    if (fgAlpha !== null && fgAlpha < 0.72) {
+      add(
+        'low-contrast-surface',
+        where,
+        `Low-opacity text (${node.color}, ${(fgAlpha * 100).toFixed(0)}% alpha) on a translucent/glass background washes out over live camera/map content. Use >= 75% alpha.`
+      );
+    }
+  }
+
+  // 9. Interactive layout shift: a compact pill (`row` with pill radius >= 16) that contains a
+  //    button (or interactive child taller than caption/icon height) without an explicit fixed `h`
+  //    will jump vertically when that child toggles in/out. Give the pill a fixed `h` (e.g. 28).
+  if (
+    node.t === 'row' &&
+    typeof node.radius === 'number' &&
+    node.radius >= 16 &&
+    node.h == null &&
+    Array.isArray(node.c) &&
+    node.c.some((c) => c && c.t === 'button') &&
+    node.c.some((c) => c && c.t === 'text' && (c.style === 'caption' || c.style === 'badge'))
+  ) {
+    add(
+      'interactive-layout-shift',
+      where,
+      'Compact pill Row mixes caption/badge text with a Button without an explicit fixed `h`. Pin `h` on the pill (and keep the inner icon compact) so toggling interactive controls causes zero vertical layout shift.'
+    );
+  }
+
+  // 10. No UI emoji: icons must be vector <Icon> SVGs, never Unicode emoji / dingbats / arrow emoji.
+  if (node.t === 'text' && typeof node.v === 'string') {
+    const emojiMatch = node.v.match(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2194}-\u{2199}\u{FE0F}]/u);
+    if (emojiMatch) {
+      add(
+        'no-ui-emoji',
+        where,
+        `Text literal contains Unicode emoji/symbol "${emojiMatch[0]}" in "${node.v.slice(0, 40)}". Use a vector <Icon> instead.`
+      );
+    }
+  }
+
+  // 11. Accidental Z-stack (<Box> instead of <Col>): an unsized dir="z" stack with 3+ unplaced
+  //     flow children (and no image/slot/route_sketch backdrop) will stack every child directly on
+  //     top of each other at (0,0). Use <Col> for vertical flow.
+  if (
+    node.t === 'stack' &&
+    node.dir === 'z' &&
+    node.w == null &&
+    node.h == null &&
+    Array.isArray(node.c) &&
+    node.c.length >= 3
+  ) {
+    const hasPlace = node.c.some((x) => x && (x.p || x.place));
+    const hasBackdrop = node.c[0] && (node.c[0].t === 'image' || node.c[0].t === 'slot' || node.c[0].t === 'route_sketch');
+    if (!hasPlace && !hasBackdrop) {
+      add(
+        'accidental-zstack',
+        where,
+        `<Box> (z-stack) has ${node.c.length} unplaced flow children with no backdrop — they will overlap at (0,0). Use <Col> instead.`
+      );
+    }
+  }
+
   // Recurse
   if (Array.isArray(node.c)) {
-    node.c.forEach((child, i) => auditNode(child, `${where}.c[${i}]`, { ...ctx, inFoot: inFoot && node.t !== 'row' }));
+    node.c.forEach((child, i) => auditNode(child, `${where}.c[${i}]`, { ...ctx, inFoot: inFoot && node.t !== 'row', inTranslucent: isTranslucent }));
   }
 }
 

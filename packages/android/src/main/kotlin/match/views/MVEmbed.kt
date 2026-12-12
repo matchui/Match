@@ -477,6 +477,35 @@ object MVClipAudit {
                 )
                 if (sides.isNotEmpty()) out += "clipped: ${label(v)} sticks out of ${label(clip)} that clips it (" + sides.joinToString(", ") { (s, px) -> "${dp(px)}dp $s" } + ")"
             }
+            // Catch a shadow cut by a padded host even when the node itself fits.
+            // Only inspect fully visible nodes, since scrollers intentionally crop at the viewport.
+            if (v is MVNodeView && v.elevation > 0f) {
+                val box = rect(v)
+                val shadow = android.graphics.RectF(box).apply {
+                    inset(-v.elevation, -v.elevation)
+                    bottom += v.elevation
+                }
+                var child: View = v
+                while (true) {
+                    val parent = child.parent as? ViewGroup ?: break
+                    val bounds = rect(parent)
+                    val padded = parent.clipToPadding &&
+                        (parent.paddingLeft + parent.paddingTop + parent.paddingRight + parent.paddingBottom > 0)
+                    if (padded) {
+                        bounds.left += parent.paddingLeft
+                        bounds.top += parent.paddingTop
+                        bounds.right -= parent.paddingRight
+                        bounds.bottom -= parent.paddingBottom
+                    }
+                    val limit = if (parent.clipChildren && child !== v) rect(child) else bounds
+                    if ((parent.clipChildren || parent.clipToOutline || padded) &&
+                        limit.contains(box) && !limit.contains(shadow)) {
+                        out += "clipped: shadow of ${label(v)} needs more space in ${parent.javaClass.simpleName}"
+                        break
+                    }
+                    child = parent
+                }
+            }
             if (v is MVTextView) {
                 val l = v.layout
                 if (l != null && l.lineCount > 0 && l.text.isNotEmpty() && v.height > 0) {

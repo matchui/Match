@@ -314,10 +314,10 @@ class MVNodeView(context: Context, var node: MatchNode, var env: MVEnv, val ctx:
         if (sh != null || d.elevationDp > 0) {
             elevation = if (sh != null) MV.dp((sh.y + sh.blur / 2).toFloat()) else MV.dp(d.elevationDp)
             val scol = MV.color(ctx.theme, sh?.color) ?: Color.argb(56, 0, 0, 0)
-            val opaque = Color.argb(255, Color.red(scol), Color.green(scol), Color.blue(scol))
+            val shadowColor = Color.argb(if (sh == null) 112 else 255, Color.red(scol), Color.green(scol), Color.blue(scol))
             if (android.os.Build.VERSION.SDK_INT >= 28) {
-                outlineAmbientShadowColor = opaque
-                outlineSpotShadowColor = opaque
+                outlineAmbientShadowColor = shadowColor
+                outlineSpotShadowColor = shadowColor
             }
         } else if (elevation != 0f) { elevation = 0f }
 
@@ -453,8 +453,10 @@ class MVNodeView(context: Context, var node: MatchNode, var env: MVEnv, val ctx:
         MV.cMeasureMisses++
         var ph = p.h
         maxHv?.let { if (ph != null) ph = min(ph!!, it) }
-        val outerW = fixedW ?: p.w
-        val outerH = fixedH ?: ph
+        // The proposal includes outer margins. Reserve them before flex rows divide the width.
+        val availableW = p.w?.let { max(0f, it - 2 * marginH) }
+        val outerW = fixedW ?: availableW
+        val outerH = fixedH ?: ph?.let { max(0f, it - marginT - marginB) }
         val cw = outerW?.let { max(0f, it - padL - padR) }
         val ch = outerH?.let { max(0f, it - padT - padB) }
         MV.cMeasureCalls++
@@ -467,9 +469,9 @@ class MVNodeView(context: Context, var node: MatchNode, var env: MVEnv, val ctx:
         minWv?.let { w = max(w, it) }
         minHv?.let { h = max(h, it) }
         maxHv?.let { h = min(h, it) }
-        if (fillW && p.w != null) w = p.w!!
+        if (fillW && availableW != null) w = availableW
         val a = aspect
-        if (a != null && a > 0 && fixedW == null && fixedH == null && p.w != null) { w = p.w!!; h = w / a }
+        if (a != null && a > 0 && fixedW == null && fixedH == null && availableW != null) { w = availableW; h = w / a }
         w = kotlin.math.ceil(w + marginH * 2); h = kotlin.math.ceil(h + marginT + marginB)
         val s = w to h
         if (sizeCache.size >= 4) sizeCache.removeAt(0)

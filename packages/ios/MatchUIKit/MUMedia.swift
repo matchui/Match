@@ -359,9 +359,30 @@ final class MUSlotContent: MUBoxContent {
     override var greedyW: Bool { (box?.first ?? 0) > 0 ? false : hugWidth == nil }
 
     override func measure(_ p: MUProposal) -> CGSize {
-        guard !((box?.first ?? 0) > 0), let hw = hugWidth else { return super.measure(p) }
+        let bw = box.flatMap { $0.count > 0 && $0[0] > 0 ? CGFloat($0[0]) : nil }
         let bh = box.flatMap { $0.count > 1 && $0[1] > 0 ? CGFloat($0[1]) : nil }
-        return CGSize(width: min(hw, p.w ?? hw), height: bh ?? p.h ?? defaultHeight)
+        let w: CGFloat
+        if let bw {
+            w = bw
+        } else if let hw = hugWidth {
+            w = min(hw, p.w ?? hw)
+        } else {
+            w = p.w ?? 240
+        }
+        if let h = bh ?? p.h { return CGSize(width: w, height: h) }
+        if let c = custom {
+            let ih = c.intrinsicContentSize.height
+            if ih != UIView.noIntrinsicMetric { return CGSize(width: w, height: ih) }
+            if !c.constraints.isEmpty {
+                let fitted = c.systemLayoutSizeFitting(
+                    CGSize(width: w, height: UIView.layoutFittingCompressedSize.height),
+                    withHorizontalFittingPriority: .required,
+                    verticalFittingPriority: .fittingSizeLevel
+                ).height
+                if fitted > 0 { return CGSize(width: w, height: ceil(fitted)) }
+            }
+        }
+        return CGSize(width: w, height: 44)
     }
 
     /// A slot view that states a height gets exactly that (zero included: an app may draw nothing for a slot).
