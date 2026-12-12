@@ -60,9 +60,24 @@ function isBareIcon(n) {
   return n && n.t === 'image' && Boolean(n.i);
 }
 
+// Something a person can act on: an action, a long-press menu, swipe actions, events, a link,
+// or a control that edits a value.
+const CONTROLS = new Set(['toggle', 'input', 'slider', 'picker', 'segmented', 'stepper', 'date', 'search', 'textarea']);
+function hasTappable(n) {
+  if (!n || typeof n !== 'object') return false;
+  if (n.a || n.cm || n.sw || n.ev || n.href || CONTROLS.has(n.t)) return true;
+  return Array.isArray(n.c) && n.c.some(hasTappable);
+}
+
 function auditNode(node, where, ctx) {
   if (!node || typeof node !== 'object') return;
   const { catalog, add, inFoot } = ctx;
+
+  // 0. Glass is for what can be touched (docs/NATIVE_UX.md): a glass surface with nothing to
+  //    act on inside it is a status or a read-out; use a plain, inset or elevated surface.
+  if (typeof node.sf === 'string' && node.sf.startsWith('glass') && !hasTappable(node)) {
+    add('glass-untouchable', where, `${node.id ? `"${node.id}" ` : ''}is on ${node.sf} but holds nothing to tap; glass marks what can be touched. Use surface="inset" (or plain).`);
+  }
 
   // 1. Footer plain buttons without fill:true look left-aligned and detached.
   if (inFoot && node.t === 'button' && node.s === 'plain' && node.fill !== true) {
@@ -73,6 +88,19 @@ function auditNode(node, where, ctx) {
   if (node.t === 'row' && node.fit === 'wrap' && Array.isArray(node.c)) {
     if (node.c.some(isSpacer)) {
       add('wrap-row-spacer', where, 'Row with fit="wrap" contains a <Spacer /> — native FlowLayout wraps at Spacer.');
+    }
+  }
+
+  // A switch aligns its label with its thumb. A sibling icon centered on
+  // the entire column drifts below both as the description wraps.
+  if (node.t === 'row' && (node.va ?? 'center') === 'center' && Array.isArray(node.c)) {
+    const [icon, column] = node.c.filter(c => !isSpacer(c) && !isDivider(c));
+    if ((isBoxedIcon(icon) || isBareIcon(icon)) && column?.t === 'stack' && column.dir !== 'z') {
+      const [toggle, detail] = column.c ?? [];
+      if (toggle?.t === 'toggle' && toggle.label && detail?.t === 'text') {
+        const title = resolveText(toggle.label, catalog) || toggle.id || toggle.a || 'Switch';
+        add('switch-icon-alignment', where, `"${title}" centers the icon across the switch and its description. Align the icon with the switch using valign="top" or move the description below the row.`);
+      }
     }
   }
 
@@ -128,7 +156,7 @@ function auditNode(node, where, ctx) {
         // A pattern ("%1$@ · %2$@") is only the same text when what fills it is too.
         const ta = (resolveText(a, catalog) + JSON.stringify(a.args ?? [])).trim().toLowerCase();
         const tb = (resolveText(b, catalog) + JSON.stringify(b.args ?? [])).trim().toLowerCase();
-        if (ta && ta === tb) {
+        if (resolveText(a, catalog).trim() && ta === tb) {
           add('duplicate-adjacent-heading', `${where}.c[${i}]`, `Duplicate adjacent text "${resolveText(a, catalog)}" repeated twice.`);
         }
       }
@@ -137,10 +165,23 @@ function auditNode(node, where, ctx) {
 
   // 8. Text/background contrast: `surface="soft"` + `lit` puts dark-on-accent text onto a dark
   //    translucent tinted background (unreadable in dark mode); also check explicit hex color/bg pairs.
-  if (node.surface === 'soft' && node.lit === true) {
+  const surface = node.sf ?? node.surface;
+  const bg = node.bg ?? (surface ? undefined : ctx.bg);
+  // Older Android renderers paint untinted glyphs black. Custom button children
+  // do not inherit their sibling label's color or the button's foreground.
+  if (ctx.customButton && isBareIcon(node) && !node.color && !node.tone) {
+    add('untinted-action-icon', where, 'Custom button icon needs explicit ink or on:<tone> to stay visible in both themes.');
+  }
+  // The Android background stroke is behind children. A slot filling the
+  // whole frame can obscure every edge of a selection ring.
+  if (node.bd && node.bd !== 'none' && !node.pad && !node.px && !node.py &&
+      node.c?.some(c => c.t === 'slot' && c.box?.[0] === 0 && c.box[1] === node.h)) {
+    add('covered-border', where, 'Draw the outline above the full-size slot or inset its content.');
+  }
+  if (surface === 'soft' && node.lit === true) {
     add('low-contrast-surface', where, 'surface="soft" combined with lit={true} is unreadable in dark mode (uses onAccent foreground on soft tinted background). Remove lit or use a filled surface.');
   }
-  if (typeof node.color === 'string' && typeof node.bg === 'string') {
+  if (typeof node.color === 'string' && typeof bg === 'string') {
     const parseHex = (h) => {
       const m = h.trim().match(/^#([0-9a-fA-F]{6})$/);
       if (!m) return null;
@@ -152,11 +193,11 @@ function auditNode(node, where, ctx) {
       return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
     };
     const l1 = parseHex(node.color);
-    const l2 = parseHex(node.bg);
+    const l2 = parseHex(bg);
     if (l1 !== null && l2 !== null) {
       const ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
       if (ratio < 3.0) {
-        add('low-contrast-surface', where, `Text color ${node.color} on background ${node.bg} has contrast ratio ${ratio.toFixed(2)}:1 (< 3.0:1).`);
+        add('low-contrast-surface', where, `Foreground ${node.color} on background ${bg} has contrast ratio ${ratio.toFixed(2)}:1 (< 3.0:1).`);
       }
     }
   }
@@ -166,7 +207,7 @@ function auditNode(node, where, ctx) {
     return m ? parseInt(m[1], 16) / 255 : null;
   };
   const bgAlpha = hexAlpha(node.bg);
-  const isTranslucent = ctx.inTranslucent || node.surface === 'glass' || (bgAlpha !== null && bgAlpha > 0 && bgAlpha < 0.65);
+  const isTranslucent = ctx.inTranslucent || surface === 'glass' || (bgAlpha !== null && bgAlpha > 0 && bgAlpha < 0.65);
   if (ctx.inTranslucent && node.t === 'text') {
     const fgAlpha = hexAlpha(node.color);
     if (fgAlpha !== null && fgAlpha < 0.72) {
@@ -221,7 +262,9 @@ function auditNode(node, where, ctx) {
     node.c.length >= 3
   ) {
     const hasPlace = node.c.some((x) => x && (x.p || x.place));
-    const hasBackdrop = node.c[0] && (node.c[0].t === 'image' || node.c[0].t === 'slot' || node.c[0].t === 'route_sketch');
+    let backdrop = node.c[0];
+    while (backdrop?.t === 'stack' && backdrop.c?.length === 1) backdrop = backdrop.c[0];
+    const hasBackdrop = ['image', 'slot', 'route_sketch'].includes(backdrop?.t);
     if (!hasPlace && !hasBackdrop) {
       add(
         'accidental-zstack',
@@ -233,7 +276,7 @@ function auditNode(node, where, ctx) {
 
   // Recurse
   if (Array.isArray(node.c)) {
-    node.c.forEach((child, i) => auditNode(child, `${where}.c[${i}]`, { ...ctx, inFoot: inFoot && node.t !== 'row', inTranslucent: isTranslucent }));
+    node.c.forEach((child, i) => auditNode(child, `${where}.c[${i}]`, { ...ctx, bg, customButton: ctx.customButton || node.t === 'button', inFoot: inFoot && node.t !== 'row', inTranslucent: isTranslucent }));
   }
 }
 
@@ -245,7 +288,7 @@ export function auditScreen(screen, label, { catalog = {}, add }) {
 }
 
 /** catalogPath: an i18n catalog for resolving keys to English; skip: screen ids not to audit. */
-export function runDesignAudit({ bundlesDir, fixturesDir, catalogPath, parts, skip = [], maxCases = 4 }) {
+export function runDesignAudit({ bundlesDir, fixturesDir, catalogPath, parts, skip = [], maxCases = Infinity }) {
   const catalog = catalogPath ? loadCatalogEn(catalogPath) : {};
   const findings = [];
   const seen = new Set();

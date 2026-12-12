@@ -753,6 +753,15 @@ struct MUChromeDefaults {
         self.layerAlign = layerAlign
         if nodes.isEmpty && allKids.isEmpty { return }
         let parent = content.kidsParent
+        // Most updates change values in place. Keep both arrays and the view order
+        // when the identities, kinds and layer assignments are unchanged.
+        if nodes.count == allKids.count && nodes.indices.allSatisfy({ i in
+            let v = allKids[i], n = nodes[i]
+            return v.node.id == n.id && v.node.layer == n.layer && v.kind == MUKind.of(n)
+        }) {
+            for i in nodes.indices { allKids[i].update(nodes[i], env: e) }
+            return
+        }
         var old: [String: MUNodeView] = [:]
         if !allKids.isEmpty {
             old.reserveCapacity(allKids.count)
@@ -1068,6 +1077,7 @@ extension UIViewController {
     func layout(width: CGFloat, height: CGFloat? = nil, visible: CGRect? = nil, origin: CGPoint = .zero) -> CGFloat {
         ctx.enter()
         dirty = false
+        nextPendingY = nil
         let w = max(0, width - insets.left - insets.right)
         var y = origin.y + insets.top
         let x = origin.x + insets.left
@@ -1095,7 +1105,7 @@ extension UIViewController {
         var known: CGFloat = 0
         var knownCount = 0
         for it in items { if let h = it.height { known += h; knownCount += 1 } }
-        let limit = visible.map { $0.maxY + 700 }
+        let limit = visible.map { $0.maxY + prefetch }
         for i in items.indices {
             let h: CGFloat
             if items[i].view != nil || !lazy || limit == nil || y <= limit! {
@@ -1106,6 +1116,7 @@ extension UIViewController {
                 if items[i].height == nil { known += h; knownCount += 1 }
                 items[i].height = h
             } else {
+                if nextPendingY == nil { nextPendingY = y }
                 h = items[i].height ?? (knownCount > 0 ? known / CGFloat(knownCount) : 80)
             }
             y += h + spacing
@@ -1138,8 +1149,15 @@ extension UIViewController {
         return maxW > 0 ? maxW + insets.left + insets.right : 0
     }
 
-    /// True when a lazy column still has nodes without views (the owner should lay out again as it scrolls).
-    var hasPending: Bool { lazy && items.contains { $0.view == nil } }
+    private let prefetch: CGFloat = 700
+    private var nextPendingY: CGFloat?
+
+    /// Scrolling within the materialized region only moves the viewport. Layout
+    /// again when the next deferred row enters the same prefetch window.
+    func needsMoreRows(in visible: CGRect) -> Bool {
+        guard lazy, let nextPendingY else { return false }
+        return visible.maxY + prefetch >= nextPendingY
+    }
 
     func frame(ofId id: String) -> CGRect? {
         items.first { $0.node.id == id }?.view?.frame

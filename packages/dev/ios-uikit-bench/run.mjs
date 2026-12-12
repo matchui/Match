@@ -22,7 +22,7 @@ const appDir = path.join(work, 'MatchBench.app')
 const exe = path.join(appDir, 'Contents/MacOS/MatchBench')
 fs.mkdirSync(path.dirname(exe), { recursive: true })
 
-const srcs = ['MatchWire.swift', 'MatchIconMap.swift', 'MatchVector.swift', 'MatchRenderer.swift', 'MatchRuntime.swift', 'MatchBundleStore.swift'].map((f) => path.join(ios, f))
+const srcs = ['MatchWire.swift', 'MatchIconMap.swift', 'MatchVector.swift', 'MatchRenderer.swift', 'MatchRuntime.swift', 'MatchBundleStore.swift', 'MatchPatchStore.swift'].map((f) => path.join(ios, f))
 srcs.push(path.join(here, 'main.swift'))
 if (noUIKit) srcs.push(path.join(here, 'NoUIKit.swift'))
 else {
@@ -92,6 +92,8 @@ const stress = vectors ? vecPairs : [[50, true], [200, true], [200, false], [100
   return { name: n + (nested ? ' rows in one Stack' : ' rows at top level'), a: { ...base, body: wrap(rowsA) }, b: { ...base, body: wrap(rowsB) } }
 })
 
+// Optional long list for timing scroll passes on the same Mac host as recorded screens.
+const scroll = argv.includes('--scroll') ? { ...base, body: Array.from({ length: 1000 }, (_, i) => row(i, 100 + i)) } : undefined
 const shots = opt('shots', '')
 const repeats = Number(opt('repeats', 1))
 // Results are written after every case, so a crash keeps what was measured. Across repeats the complete run
@@ -108,7 +110,7 @@ for (const rn of [renderers.join('+')]) {
       const all = fs.readdirSync(vectors).filter((f) => f.endsWith('.json')).flatMap((f) => JSON.parse(fs.readFileSync(path.join(vectors, f), 'utf8')).cases.filter((c) => c.screen).map((c) => ({ name: f.slice(0, -5) + '/' + c.name, screen: c.screen })))
       fs.writeFileSync(everyCase, JSON.stringify(all))
     }
-    fs.writeFileSync(specPath, JSON.stringify({ bundle, out, iters, renderers, fixtures, stress, everyCase, ...(shots && rep === 0 ? { shots: path.resolve(shots) } : {}) }))
+    fs.writeFileSync(specPath, JSON.stringify({ bundle, out, iters, renderers, fixtures, stress, scroll, everyCase, ...(shots && rep === 0 ? { shots: path.resolve(shots) } : {}) }))
     fs.rmSync(out, { force: true })
     const r = spawnSync(exe, ['--spec', specPath], { encoding: 'utf8', timeout: 900000, stdio: ['ignore', 'inherit', argv.includes('--verbose') ? 'inherit' : 'pipe'] })
     if (r.status !== 0) console.error(rn + ' run ' + rep + ' ended early: status ' + r.status + ' signal ' + r.signal + ' (results up to that point are kept)\n' + (r.stderr || '').split('\n').filter((l) => /fatal|abort|precondition|error/i.test(l)).slice(-5).join('\n'))

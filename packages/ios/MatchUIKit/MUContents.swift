@@ -100,6 +100,10 @@ final class MUStackContent: MUContent {
         return k.firstBaseline(k.measure(MUProposal(nil)))
     }
 
+    // doPlace measures with the final inner bounds immediately before layout.
+    // Pass those child sizes through once, without caching across layout passes.
+    private var placementSizes: [CGSize] = []
+
     private func column(_ p: MUProposal) -> (sizes: [CGSize], size: CGSize) {
         var sizes = [CGSize](repeating: .zero, count: kids.count)
         var fixed: CGFloat = 0, mw: CGFloat = 0
@@ -146,7 +150,9 @@ final class MUStackContent: MUContent {
             }
             return CGSize(width: mw, height: h)
         }
-        return column(p).size
+        let result = column(p)
+        if p.h != nil { placementSizes = result.sizes }
+        return result.size
     }
 
     override func layout(_ rect: CGRect, inner: CGRect) {
@@ -161,14 +167,15 @@ final class MUStackContent: MUContent {
             }
             return
         }
-        let c = column(MUProposal(inner.width, inner.height))
+        let sizes = placementSizes
+        placementSizes = []
         // With slack to hand out the column starts at the top; otherwise it sits where the frame alignment put it.
         let stretch = kids.contains { $0.isSpacer || $0.greedyH } && inner.height > rect.height - 0.5
         let x0 = mode == .list ? inner.minX : rect.minX
         let w = mode == .list ? inner.width : rect.width
         var y = stretch ? inner.minY : rect.minY
         for (i, k) in kids.enumerated() {
-            let s = c.sizes[i]
+            let s = sizes[i]
             k.place(CGRect(x: x0 + (w - s.width) * alignX, y: y, width: s.width, height: s.height))
             y += s.height + gap
         }
@@ -229,24 +236,28 @@ class MURowContent: MUContent {
 
     /// HStack-like distribution: higher layout priority first, then least flexible first; each is offered an
     /// equal share of what is left. Spacers take whatever remains.
-    func sizes(_ p: MUProposal) -> [CGSize] {
+    private var placementSizes: [CGSize]?
+
+    private func sizes(_ p: MUProposal) -> [CGSize] {
         let n = kids.count
         guard let w = p.w else { return kids.map { $0.isSpacer ? .zero : $0.measure(MUProposal(nil, p.h)) } }
         var out = [CGSize](repeating: .zero, count: n)
         var remaining = w - gap * CGFloat(gapCount)
-        var order: [(i: Int, ideal: CGSize?, pr: Double)] = []
+        var order: [(i: Int, ideal: CGSize?, pr: Double, flex: Bool)] = []
+        order.reserveCapacity(n)
+        var flexCount = 0
         for (i, k) in kids.enumerated() where !k.isSpacer {
-            order.append((i, k.greedyW ? nil : k.measure(MUProposal(nil, p.h)), k.priority))
+            let flex = (k.node.flex ?? 0) > 0
+            if flex { flexCount += 1 }
+            order.append((i, k.greedyW ? nil : k.measure(MUProposal(nil, p.h)), k.priority, flex))
         }
         // A child with `flex` takes what the others leave (Compose `weight`, CSS `flex: 1 1 0`): the
         // others share the row among themselves first, so a pill beside a flexible label keeps its words
         // on one line instead of being offered half the row.
-        let flexCount = order.filter { (kids[$0.i].node.flex ?? 0) > 0 }.count
         var left = order.count - flexCount
         if order.count > 1 {
             order.sort { a, b in
-                let fa = (kids[a.i].node.flex ?? 0) > 0, fb = (kids[b.i].node.flex ?? 0) > 0
-                if fa != fb { return !fa }
+                if a.flex != b.flex { return !a.flex }
                 if a.pr != b.pr { return a.pr > b.pr }
                 switch (a.ideal, b.ideal) {
                 case (nil, nil): return a.i < b.i
@@ -279,12 +290,14 @@ class MURowContent: MUContent {
     }
 
     override func measure(_ p: MUProposal) -> CGSize {
+        placementSizes = nil
         if stacks(p.w), let w = p.w {
             var h: CGFloat = 0, widest: CGFloat = 0
             for k in kids where !k.isSpacer { let s = k.measure(MUProposal(w)); h += s.height; widest = max(widest, s.width) }
             return CGSize(width: greedyW ? w : widest, height: h + gap * CGFloat(max(0, kids.filter { !$0.isSpacer }.count - 1)))
         }
         let ss = sizes(p)
+        if p.h != nil { placementSizes = ss }
         var total: CGFloat = gap * CGFloat(gapCount), h: CGFloat = 0
         if valign == "baseline" {
             var maxB: CGFloat = 0
@@ -309,7 +322,10 @@ class MURowContent: MUContent {
             }
             return
         }
-        let ss = sizes(MUProposal(rect.width, inner.height))
+        // A shrink-wrapped row needs a new distribution at its narrower width.
+        let measured = rect.width == inner.width ? placementSizes : nil
+        placementSizes = nil
+        let ss = measured ?? sizes(MUProposal(rect.width, inner.height))
         var used: CGFloat = gap * CGFloat(gapCount)
         var spacers = 0
         for (i, k) in kids.enumerated() { used += ss[i].width; if k.isSpacer { spacers += 1 } }

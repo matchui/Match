@@ -94,6 +94,19 @@ view.set(screen.body, vectors: screen.vecs ?? [:])
 
 Call `refresh()` after the app's language or units change. `node packages/dev/ios-uikit/module-check.mjs` builds the engine as a module and compiles a client like the one above against it.
 
+For a long sequence with a known row height, use `MUFixedRowList`. It is a scroll view, so give it a viewport frame or constraints. It requests only missing rows in the visible range plus one row on each side. A jump to the end costs one batch regardless of the distance.
+
+```swift
+let list = MUFixedRowList(theme: cockpit)
+list.header.set(summary.body)
+list.onTap = { action, arg in session.tap(action, arg) }
+list.setRows(count: orders.count, rowHeight: 52) { range in
+    range.map { orderNode(orders[$0]) }
+}
+```
+
+Return one fixed-height node per index and keep row state in your model. The list removes views outside its window. Call `setRows` again after data, order or row height changes. For a JS session, request the whole range as one named part and use a constant part name so the runtime can release the previous batch. See [the Mac benchmark](../packages/dev/gui-bench/main.swift) for an example. Use a regular fragment when row heights need to grow with their content.
+
 Beyond colours and type, a theme can state how the app draws its controls, so a screen keeps the look it had under the app's previous renderer without any app-specific rule in the engine: `surfaces`, `surfaceBorders` and `surfaceFillsWidth` (card backgrounds by surface name), `buttonLooks` (padding, radius, type, fill and ink per button style, and per menu style under `menu.<style>`), `inputLook` (text fields, label above the field), `avatarColors`, `barHeight`, `glassTintAlpha`, `disabledButtonAlpha`, `dimsDisabledControls` and `flexSpacersShare`. Leave them unset in a new app: the engine's defaults are the Match look. onlyTrails' `MatchUIKitBridge.swift` shows a full theme (it still hosts SwiftUI slot views, which a new app should not copy).
 
 Not themeable yet (the engine's own defaults apply): letter spacing on capitalised styles and card radii. The `n`, `args` and `d` text fields are read by the Swift JSON decoder only; the JS-bridge decoder, Android and the canvas ignore them. `packages/dev/ios-uikit-bench/run.mjs --vectors <dir>` renders recorded screens through this view and fails if an updated view differs from a fresh one or if two themes leak into each other.

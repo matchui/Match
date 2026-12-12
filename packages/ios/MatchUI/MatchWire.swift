@@ -1180,6 +1180,7 @@ public struct MatchNode: Codable, Equatable, Sendable {
         case on = "ev", contextMenu = "cm", swipeActions = "sw"
         case priority = "pri", fixedSize = "fix", ignoresSafeArea = "ed", place = "pl"
         case scrollEffect = "se", popover = "pop", redacted = "red", sensory = "sen", badge = "bdg", tint = "tnt"
+        case actionSheet = "as", hitTest = "ht", blend = "bm", mask = "mk", loop = "lp", zoomId = "zm"
     }
 
     public init(from decoder: Decoder) throws {
@@ -1206,6 +1207,7 @@ public struct MatchNode: Codable, Equatable, Sendable {
         var priority: Double?; var fixedSize: MatchFixedSize?; var ignoresSafeArea: String?; var place: String?
         var scrollEffect: String?; var popover: [MatchNode]?; var redacted: Bool?
         var sensory: String?; var badge: String?; var tint: String?
+        var actionSheet: MatchDialog?; var hitTest: Bool?; var blend: String?; var mask: String?; var loop: String?; var zoomId: String?
         var hasAnyMod = false
 
         for key in c.allKeys {
@@ -1264,6 +1266,12 @@ public struct MatchNode: Codable, Equatable, Sendable {
             case .sensory: sensory = try c.decodeIfPresent(String.self, forKey: .sensory); hasAnyMod = true
             case .badge: badge = try c.decodeIfPresent(String.self, forKey: .badge); hasAnyMod = true
             case .tint: tint = try c.decodeIfPresent(String.self, forKey: .tint); hasAnyMod = true
+            case .actionSheet: actionSheet = try c.decodeIfPresent(MatchDialog.self, forKey: .actionSheet); hasAnyMod = true
+            case .hitTest: hitTest = try c.decodeIfPresent(Bool.self, forKey: .hitTest); hasAnyMod = true
+            case .blend: blend = try c.decodeIfPresent(String.self, forKey: .blend); hasAnyMod = true
+            case .mask: mask = try c.decodeIfPresent(String.self, forKey: .mask); hasAnyMod = true
+            case .loop: loop = try c.decodeIfPresent(String.self, forKey: .loop); hasAnyMod = true
+            case .zoomId: zoomId = try c.decodeIfPresent(String.self, forKey: .zoomId); hasAnyMod = true
             }
         }
 
@@ -1278,8 +1286,8 @@ public struct MatchNode: Codable, Equatable, Sendable {
             a11yHeading: a11yHeading, a11yHidden: a11yHidden, transition: transition, anim: anim,
             matchId: matchId, on: on, contextMenu: contextMenu, swipeActions: swipeActions,
             priority: priority, fixedSize: fixedSize, ignoresSafeArea: ignoresSafeArea, place: place,
-            scrollEffect: scrollEffect, popover: popover, redacted: redacted, sensory: sensory,
-            badge: badge, tint: tint
+            scrollEffect: scrollEffect, popover: popover, actionSheet: actionSheet, redacted: redacted, sensory: sensory,
+            badge: badge, tint: tint, hitTest: hitTest, blend: blend, mask: mask, loop: loop, zoomId: zoomId
         ) : nil
 
         let kind: Kind

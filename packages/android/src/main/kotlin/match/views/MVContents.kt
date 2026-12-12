@@ -971,7 +971,7 @@ class MVIconContent(host: MVNodeView) : MVContent(host) {
         if (p != null) { path.addPath(p); path.fillType = p.fillType }
         val side = MV.dp((i.size ?: 18).toFloat())
         size = side to side
-        view.tint = MV.color(ctx.theme, i.color) ?: MV.tone(ctx.theme, node.tone) ?: Color.BLACK
+        view.tint = MV.color(ctx.theme, i.color) ?: MV.tone(ctx.theme, node.tone) ?: MV.tone(ctx.theme, "ink") ?: Color.BLACK
         view.rot = (i.rot ?: 0.0).toFloat()
         view.invalidate()
     }

@@ -41,19 +41,19 @@ public struct MatchBundleMeta {
     public static func read(_ code: String) -> MatchBundleMeta {
         var meta = MatchBundleMeta()
         // The header is one of the first two lines (after `/*match-built:…*/`).
-        var rest = Substring(code)
-        for _ in 0..<2 {
-            let line = rest.prefix { $0 != "\n" }
-            if line.hasPrefix(prefix), line.hasSuffix("*/") {
-                let json = line.dropFirst(prefix.count).dropLast(2)
-                if let obj = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] {
-                    if let r = obj["requires"] as? [String: Any] { meta.requires = MatchRequires(json: r) }
-                    if let d = obj["data"] as? [String: Any] { meta.data = d.compactMapValues { $0 as? [String: Any] } }
-                }
-                return meta
-            }
-            guard line.hasPrefix("/*"), line.count < rest.count else { break }
-            rest = rest.dropFirst(line.count + 1)
+        // Check the prefix before looking for a newline. The next line is usually
+        // the entire minified program, and even String.count scans it end to end.
+        var rest = code[...]
+        if rest.hasPrefix("/*"), !rest.hasPrefix(prefix), let newline = rest.firstIndex(of: "\n") {
+            rest = rest[rest.index(after: newline)...]
+        }
+        guard rest.hasPrefix(prefix) else { return meta }
+        let line = rest.prefix { $0 != "\n" }
+        guard line.hasSuffix("*/") else { return meta }
+        let json = line.dropFirst(prefix.count).dropLast(2)
+        if let obj = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] {
+            if let r = obj["requires"] as? [String: Any] { meta.requires = MatchRequires(json: r) }
+            if let d = obj["data"] as? [String: Any] { meta.data = d.compactMapValues { $0 as? [String: Any] } }
         }
         return meta
     }

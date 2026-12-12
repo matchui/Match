@@ -13,6 +13,7 @@ struct BenchSpec: Decodable {
     let renderers: [String]
     let fixtures: [Item]
     let stress: [Pair]
+    let scroll: MatchScreen?
     /// Path of a JSON array of {name, screen}: every recorded case, each rendered once through the public fragment view.
     var everyCase: String?
     let shots: String?
@@ -270,6 +271,26 @@ func viewCount(_ v: UIView) -> Int { 1 + v.subviews.reduce(0) { $0 + viewCount($
             }
         }
         let rns = spec.renderers
+        if let screen = spec.scroll, rns.contains("uikit") {
+            let r = make("uikit")
+            mount(r)
+            let scroll = r.view as! UIScrollView
+            r.set(screen)
+            commit(scroll)
+            var samples: [Double] = []
+            for step in 1...600 {
+                let start = nowNs()
+                scroll.contentOffset.y = CGFloat(step <= 300 ? step : 600 - step) * 20
+                commit(scroll)
+                samples.append(ms(start, nowNs()))
+                if step == 300 {
+                    let bottom = scroll.subviews.compactMap { ($0 as? MUNodeView)?.frame.maxY }.max() ?? 0
+                    precondition(bottom >= scroll.bounds.maxY, "Deferred rows did not fill the viewport")
+                }
+            }
+            record("scroll", "1000 rows down and back", "uikit", ["render": samples])
+            scroll.removeFromSuperview()
+        }
         // Reuse check: a view tree updated A -> B must end up with the same layer geometry as a fresh render of B.
         for rn in rns where rn == "uikit" {
             var bad: [String] = []

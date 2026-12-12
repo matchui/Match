@@ -47,8 +47,11 @@ public final class MatchJSXRuntime: MatchCoreSession {
     private let commandsJsonFn: JSObjectRef?
     private let noopFn: JSObjectRef?
     private let emptyStringVal: JSValueRef
-    private var prevScreenVal: JSValueRef?
-    private var prevNodes: [UnsafeRawPointer: MatchNode] = [:]
+    /// Each part's last screen object (protected, so the node pointers below stay valid) and its
+    /// decoded nodes by JS object: a part that redraws reuses its unchanged nodes even when the
+    /// host draws other parts of the same session in between.
+    private var prevScreenVals: [String: JSValueRef] = [:]
+    private var prevNodesByPart: [String: [UnsafeRawPointer: MatchNode]] = [:]
     private var sentEnv = ""
     /// The stored data this bundle shows (its `data` bindings), and what it was last handed.
     private let dataBindings: [String: [String: Any]]
@@ -62,8 +65,17 @@ public final class MatchJSXRuntime: MatchCoreSession {
     public private(set) var lastJsError: String?
     public private(set) var lastDecodeError: String?
 
-    public init(script: String, expectedId: String? = nil, locale: String? = nil, initialUpdate: Bool = true) throws {
-        guard let vm = JSVirtualMachine(), let ctx = JSContext(virtualMachine: vm) else {
+    // UI sessions already run serially. Share the VM's startup cost and code cache,
+    // but give every session fresh globals. Standalone callers (including bundle
+    // validation) keep independent VMs so they don't contend with UI work.
+    @MainActor private static let screenVM = JSVirtualMachine()
+
+    public convenience init(script: String, expectedId: String? = nil, locale: String? = nil, initialUpdate: Bool = true) throws {
+        try self.init(script: script, expectedId: expectedId, locale: locale, initialUpdate: initialUpdate, vm: JSVirtualMachine())
+    }
+
+    private init(script: String, expectedId: String?, locale: String?, initialUpdate: Bool, vm: JSVirtualMachine?) throws {
+        guard let vm, let ctx = JSContext(virtualMachine: vm) else {
             throw NSError(domain: "MatchKit", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to create JSContext"])
         }
         self.ctx = ctx
@@ -150,14 +162,14 @@ public final class MatchJSXRuntime: MatchCoreSession {
     @MainActor
     public static func load(screenId: String, locale: String? = nil) -> MatchJSXRuntime? {
         let store = MatchBundleStore.shared
-        let candidates: [(String?, () -> Void)] = [
-            (MatchPatchStore.shared.source(for: screenId), { MatchPatchStore.shared.clear() }),
-            (store.cachedSource(for: screenId), { store.quarantineCached(id: screenId) }),
-            (store.bundledSource(for: screenId), {}),
+        let candidates: [(() -> String?, () -> Void)] = [
+            ({ MatchPatchStore.shared.source(for: screenId) }, { MatchPatchStore.shared.clear() }),
+            ({ store.cachedSource(for: screenId) }, { store.quarantineCached(id: screenId) }),
+            ({ store.bundledSource(for: screenId) }, {}),
         ]
         for (source, onBad) in candidates {
-            guard let code = source else { continue }
-            if let rt = try? MatchJSXRuntime(script: code, expectedId: screenId, locale: locale, initialUpdate: false),
+            guard let code = source() else { continue }
+            if let rt = try? MatchJSXRuntime(script: code, expectedId: screenId, locale: locale, initialUpdate: false, vm: screenVM),
                rt.screen(part: "") != nil, !rt.hasFaulted {
                 rt.onFault = { Task { @MainActor in onBad() } }
                 return rt
@@ -176,7 +188,7 @@ public final class MatchJSXRuntime: MatchCoreSession {
         if let f = nextTimerMsFn { JSValueUnprotect(ctxRef, f) }
         if let f = commandsJsonFn { JSValueUnprotect(ctxRef, f) }
         if let f = noopFn { JSValueUnprotect(ctxRef, f) }
-        if let prev = prevScreenVal { JSValueUnprotect(ctxRef, prev) }
+        for prev in prevScreenVals.values { JSValueUnprotect(ctxRef, prev) }
         JSValueUnprotect(ctxRef, emptyStringVal)
     }
 
@@ -384,14 +396,15 @@ public final class MatchJSXRuntime: MatchCoreSession {
                 lastDecodeError = nil
                 return nil
             }
+            let prevNodes = prevNodesByPart[part] ?? [:]
             var nextNodes: [UnsafeRawPointer: MatchNode] = [:]
             nextNodes.reserveCapacity(prevNodes.count)
             let decoded = MatchJSCDecoder.decodeScreen(ctxRef, res, prevNodes: prevNodes, nextNodes: &nextNodes)
             if let decoded {
                 JSValueProtect(ctxRef, res)
-                if let prev = prevScreenVal { JSValueUnprotect(ctxRef, prev) }
-                prevScreenVal = res
-                prevNodes = nextNodes
+                if let prev = prevScreenVals[part] { JSValueUnprotect(ctxRef, prev) }
+                prevScreenVals[part] = res
+                prevNodesByPart[part] = nextNodes
                 lastDecodeError = nil
                 return decoded
             }

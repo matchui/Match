@@ -123,7 +123,7 @@ class MVTheme {
         val insetRaised = (raised and 0x00FFFFFF) or (((((raised ushr 24) and 0xFF) * 0.6f).toInt()) shl 24)
 
         surfaces = mapOf("raised" to raised, "default" to raised, "elevated" to raised, "inset" to insetRaised, "line" to line, "page" to bg)
-        surfaceBorders = mapOf("default" to line, "elevated" to line, "glass" to line)
+        surfaceBorders = mapOf("default" to line, "elevated" to line, "inset" to line, "glass" to line)
 
         fun ts(size: Float, weight: String, color: Int) = MVTextStyle(size, weight, color = "#%06X".format(0xFFFFFF and color))
         textStyles = mapOf(

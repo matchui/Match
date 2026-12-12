@@ -340,6 +340,8 @@ function ensureMenuCloseListener() {
 }
 
 const animPrevRects = new WeakMap()
+// A batch reuses the host. Restore its own background before drawing the next screen.
+const hostBackgrounds = new WeakMap()
 export function resetMatchScreenAnim(container) {
   animPrevRects.delete(container)
 }
@@ -1497,9 +1499,16 @@ export function renderMatchScreen(
   const root = el('div', 'm-screen')
   if (screen.fit) root.classList.add('m-screen-fit')
   if (screen.scheme) root.dataset.scheme = screen.scheme
+  if (hostBackgrounds.has(container)) {
+    container.style.background = hostBackgrounds.get(container)
+    hostBackgrounds.delete(container)
+  }
   if (screen.bg && !container?.closest?.('.mc-phone-screen')) {
     applyBgSpec(root, screen.bg)
-    if (container && container.style) applyBgSpec(container, screen.bg)
+    if (container?.style) {
+      hostBackgrounds.set(container, container.style.background)
+      applyBgSpec(container, screen.bg)
+    }
   }
   if (screen.lead) root.append(renderNode(screen.lead))
   const hasPeek = screen.peek && screen.peek.length > 0

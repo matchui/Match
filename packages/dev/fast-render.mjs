@@ -95,7 +95,8 @@ const HARNESS_HTML = `<!doctype html>
       const cat = await ensureCatalog()
       const rootEl = document.getElementById('render-root')
       const width = item.width || 390
-      const theme = item.theme || 'light'
+      const scheme = item.screen.scheme
+      const theme = scheme === 'light' || scheme === 'dark' ? scheme : item.theme || 'light'
       const platform = item.platform || 'ios'
       const slotMode = item.slotMode || 'parity'
       const rtl = !!item.rtl

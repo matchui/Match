@@ -6,7 +6,7 @@
 //                                   [--glass modifier,…] [--baseline file] [--update]
 //
 // Rules: inline-confirm, fake-chrome, fake-glass (JSX); host-glass-wrapper, custom-popup-shell,
-// destructive-role (Swift). Known debt goes in a baseline of "rule file" lines that may only shrink.
+// destructive-role, host-card-wrapper (Swift). Known debt goes in a baseline of "rule file" lines that may only shrink.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,7 +28,8 @@ function walk(dir, ext, out = []) {
  * (the app's one popup shell; null skips the rule).
  */
 /** Every finding, baseline not applied: { rule, file, line, message }. */
-export function findNativeUX({ root, screens = 'match-screens/screens', swift = [], hosts = ['MatchHostView', 'MUFragment'], popupShell = null, glass = ['glassEffect'] }) {
+export function findNativeUX({ root, screens = 'match-screens/screens', swift = [], hosts = ['MatchHostView', 'MUFragment'], pageHosts = ['MatchPageController'], popupShell = null, glass = ['glassEffect'] }) {
+  const pageHostRe = new RegExp('\\b(' + pageHosts.join('|') + ')\\s*<');
   const hostRe = new RegExp('\\b(' + hosts.join('|') + ')\\(');
   const glassRe = new RegExp('\\.(' + glass.join('|') + ')\\(|\\.background\\(\\s*\\.(ultraThin|thin|regular|thick)Material');
   const out = [];
@@ -80,6 +81,24 @@ export function findNativeUX({ root, screens = 'match-screens/screens', swift = 
         if (own >= 0) {
           add('double-title', f, own + 1, 'This host gives its Match screen the navigation bar (chrome: .navigationBar); the screen\'s <Screen title> names it, so drop this navigationTitle.');
         }
+      }
+      // 4c. A UIKit controller holding a Match page: the screen draws its own card (Card,
+      //     GlassCard), so a shadow or rounded corners the controller adds are a second frame
+      //     around it, offset by its padding. Each such line is reported.
+      if (i === 0 && pageHosts.length && lines.some((x) => pageHostRe.test(x))) {
+        // The views around the page: the one its view is added to, and that one's parent.
+        const text = lines.join('\n');
+        const pages = [...text.matchAll(new RegExp('(?:let|var)\\s+(\\w+)\\s*(?::\\s*|=\\s*)(?:' + pageHosts.join('|') + ')\\s*<', 'g'))].map((m) => m[1]);
+        const holders = new Set();
+        for (const p of pages) for (const m of text.matchAll(new RegExp('(?:self\\.)?(\\w+)\\.addSubview\\(\\s*(?:self\\.)?' + p + '\\.view\\s*\\)', 'g'))) holders.add(m[1]);
+        for (const h of [...holders]) for (const m of text.matchAll(new RegExp('(?:self\\.)?(\\w+)\\.addSubview\\(\\s*(?:self\\.)?' + h + '\\s*\\)', 'g'))) holders.add(m[1]);
+        const frameRe = holders.size ? new RegExp('(?:^|[^\\w.])(?:self\\.)?(' + [...holders].join('|') + ')\\.layer\\.(shadowOpacity|shadowRadius|shadowPath|cornerRadius)\\s*=') : null;
+        lines.forEach((x, k) => {
+          if (/^\s*\/\//.test(x)) return;
+          if (frameRe?.test(x) && !/=\s*0(\.0)?\s*$/.test(x)) {
+            add('host-card-wrapper', f, k + 1, 'This controller hosts a Match page that draws its own card; a shadow or corner radius here frames it twice. Let the screen\'s Card/GlassCard draw the card.');
+          }
+        });
       }
       // 4a. The navigation bar puts every toolbar item on its own glass: glass inside one (or a
       //     view that draws its own glass, such as a glass back button) is a button in a button.

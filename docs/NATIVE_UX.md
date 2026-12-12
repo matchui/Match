@@ -45,14 +45,22 @@ One shell per app, anchored to the bottom edge, drawn by the host; the content i
 - Ask for glass by name: `surface="glass"` or `"glass-tint"`. Never imitate it with a translucent
   fill and a blur **(lint: fake-glass)**.
 - One layer. A Match screen draws its own surfaces, so host code adds no glass, material or card
-  background around the view that hosts it **(lint: host-glass-wrapper)**.
+  background around the view that hosts it **(lint: host-glass-wrapper)**. A UIKit controller
+  holding a Match page adds no shadow or corner radius to the views around it either: the screen's
+  Card or GlassCard is the frame **(lint: host-card-wrapper)**.
 - Glass is for things that float over content (map controls, bars, popups), not for cards in a list.
+  A glass surface with nothing to tap inside it is a read-out: use `surface="inset"` or plain
+  **(design audit: glass-untouchable)**.
 
 ## Controls
 
 - Menus, pickers, toggles, date pickers and text fields are the system's: use the JSX primitive, not
   a drawn imitation. Options that fit on screen are `Tabs`/`Choice`; options that do not are a `Menu`.
 - Touch targets are at least 44 pt. Icon-only buttons carry a label for the screen reader.
+- A delete or remove on a list row goes in the row's `contextMenu` (long-press) or on the item's own
+  page, never as a button on every row.
+- Every node key the JSX runtime emits is decoded by Swift Codable, the iOS JSC walk and Kotlin, and
+  used by both renderers **(lint: packages/dev/wire-keys.mjs)**.
 - Feedback for a finished action is a toast or the changed screen, not an alert.
 
 ## Navigation, tabs & transitions

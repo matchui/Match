@@ -336,7 +336,7 @@ struct MUPageSpec: Equatable {
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        if scrollCol.hasPending { scrollCol.markDirty(); layoutContent() }
+        if scrollView === scroll, scrollCol.needsMoreRows(in: scroll.bounds) { layoutContent() }
         if scrollView === scroll {
             ctx.fxScrollY = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
             ctx.fxViewportH = scrollView.bounds.height

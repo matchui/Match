@@ -29,7 +29,7 @@ import UIKit
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        guard column.dirty || column.hasPending || lastWidth != bounds.width else { return }
+        guard column.dirty || column.needsMoreRows(in: bounds) || lastWidth != bounds.width else { return }
         lastWidth = bounds.width
         let h = column.layout(width: bounds.width, visible: bounds)
         contentSize = CGSize(width: bounds.width, height: h)

@@ -42,7 +42,9 @@ public final class MUMultiPartRuntime {
             if jsx.hasFaulted { lastView = Data(); return changes }
             guard data != lastJSON[part] else { continue }
             lastJSON[part] = data
-            if let s = try? JSONDecoder().decode(MatchScreen.self, from: data) { screens[part] = s }
+            // Read from the JS objects, not the JSON (several times faster, reuses unchanged nodes);
+            // the JSON is still handed on for hosts that keep their own model of the screen.
+            if let s = jsx.screen(part: part), !jsx.hasFaulted { screens[part] = s }
             changes.updateValue(data, forKey: part)
         }
         lastView = view

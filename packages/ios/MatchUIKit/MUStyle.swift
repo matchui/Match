@@ -125,11 +125,17 @@ import MatchCore
         }
     }
 
-    static var fontCache: [String: UIFont] = [:]
+    private struct FontKey: Hashable {
+        let size, weight: CGFloat
+        let monoDigits: Bool
+        let family: String?
+        let italic: Bool
+    }
+    private static var fontCache: [FontKey: UIFont] = [:]
     static var styleSize: [UIFont.TextStyle: CGFloat] = [:]
 
     static func font(size: CGFloat, weight: UIFont.Weight, monoDigits: Bool = false, family: String? = nil, italic: Bool = false) -> UIFont {
-        let key = "\(size)|\(weight.rawValue)|\(monoDigits)|\(family ?? "")|\(italic)"
+        let key = FontKey(size: size, weight: weight.rawValue, monoDigits: monoDigits, family: family, italic: italic)
         if let f = fontCache[key] { return f }
         var f: UIFont
         if let family, !["sans", "serif", "rounded", "mono"].contains(family), let custom = UIFont(name: family, size: size) {
@@ -169,7 +175,12 @@ import MatchCore
         return s
     }
 
-    static var symbolCache: [String: UIImage] = [:]
+    private struct SymbolKey: Hashable {
+        let name: String
+        let size, weight: CGFloat
+        let variable: Double?
+    }
+    private static var symbolCache: [SymbolKey: UIImage] = [:]
 
     /// A host's `icon` hook may answer `asset:<Name>`: the app's own drawing (an image asset, a
     /// 24-point square with a 2-point margin), drawn as a template in the square a symbol of
@@ -189,7 +200,7 @@ import MatchCore
         return name.hasPrefix(ownPrefix) ? symbol(name, size: size, weight: .regular) : UIImage(systemName: name)
     }
     static func symbol(_ name: String, size: CGFloat, weight: UIFont.Weight, variable: Double? = nil) -> UIImage? {
-        let key = "\(name)|\(size)|\(weight.rawValue)|\(variable ?? -1)"
+        let key = SymbolKey(name: name, size: size, weight: weight.rawValue, variable: variable)
         if let i = symbolCache[key] { return i }
         if name.hasPrefix(ownPrefix) {
             let img = own(name, size: size)

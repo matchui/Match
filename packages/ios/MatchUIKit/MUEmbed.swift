@@ -122,7 +122,7 @@ public struct MUInputLook {
     ) {
         if let raised = tones["raised"], let line = tones["line"] {
             surfaces = ["default": raised, "elevated": raised, "inset": raised.withAlphaComponent(0.6), "line": line]
-            surfaceBorders = ["default": line, "elevated": line]
+            surfaceBorders = ["default": line, "elevated": line, "inset": line]
         }
         surfaceFillsWidth = true
         monoIsMonospaced = true

@@ -1963,7 +1963,8 @@ body {
 .match-root .m-row > .m-btn-outline:not(.m-grow) { width: auto; flex: 0 0 auto; align-self: center; }
 /* Default and elevated surfaces carry a hairline on both natives. */
 .match-root .m-sf-default,
-.match-root .m-sf-elevated { border: 1px solid var(--m-line); }
+.match-root .m-sf-elevated,
+.match-root .m-sf-inset { border: 1px solid var(--m-line); }
 
 /* Primary and outline buttons as both natives size them (MUButtonLook / MatchButton): 16 × 11 inset,
    radius 14, 15 pt semibold label, at least 44 tall. Primary keeps its fill-the-width default on iOS. */
@@ -1972,12 +1973,12 @@ body {
   min-height: 44px;
   padding: 11px 16px;
   border-radius: 14px;
-  font-size: 15px;
+  font-size: calc(15px * var(--m-scale));
   font-weight: 600;
 }
 .match-root .m-btn-outline { background: var(--m-raised); border: 1px solid var(--m-line); color: var(--m-tone, var(--m-ink)); }
 .match-root[data-platform="android"] .m-btn-primary,
-.match-root[data-platform="android"] .m-btn-outline { min-height: 44px; font-size: 15px; font-weight: 600; }
+.match-root[data-platform="android"] .m-btn-outline { min-height: 44px; font-size: calc(15px * var(--m-scale)); font-weight: 600; }
 /* Disabled primary: the same fill, dimmed (iOS and Android both fade it; neither swaps to grey). */
 .match-root[data-platform="ios"] .m-btn-primary:disabled {
   background: var(--m-green);
