@@ -59,6 +59,7 @@ public struct MatchBundleMeta {
     }
 }
 
+#if canImport(UIKit)
 /// This app, as bundles' requirements see it.
 @MainActor
 public enum MatchHost {
@@ -87,3 +88,4 @@ public enum MatchHost {
         return nil
     }
 }
+#endif

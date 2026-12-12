@@ -362,6 +362,7 @@ public final class MatchPrefsDriver: MatchDataDriver {
     }
 }
 
+#if canImport(UIKit)
 /// The `data.*` verbs: what a bundle may do with the store beyond its bindings. Each answers its
 /// `request()`. A collection's `access` is enforced here (the app's own code is not limited).
 @MainActor
@@ -403,3 +404,4 @@ public enum MUDataVerbs {
         throw MatchDataError("\(collection) is not open to bundles for \(write ? "writing" : "reading")")
     }
 }
+#endif

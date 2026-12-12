@@ -157,6 +157,7 @@ public final class MatchJSXRuntime: MatchCoreSession {
         return ok && !rt.hasFaulted
     }
 
+    #if !MATCH_EMBEDDED_ONLY
     /// 3-tier JSX cascade: live patch -> OTA cache -> compiled-in bundle.
     /// A tier that fails to boot, render, or faults later (`onFault`) clears/quarantines itself.
     @MainActor
@@ -178,6 +179,8 @@ public final class MatchJSXRuntime: MatchCoreSession {
         }
         return nil
     }
+
+    #endif
 
     deinit {
         if let f = screenObjectFn { JSValueUnprotect(ctxRef, f) }

@@ -1,4 +1,7 @@
+import Foundation
+#if canImport(UIKit)
 import UIKit
+#endif
 #if canImport(MatchCore)
 import MatchCore
 #endif
@@ -94,6 +97,7 @@ public struct MatchVector: Codable, Equatable, Sendable {
 
 #endif
 
+#if canImport(UIKit)
 private struct MUAffine {
     let a: Double, b: Double, c: Double, d: Double, e: Double, f: Double
     init(_ m: [Double]?) {
@@ -286,3 +290,4 @@ final class MUVectorView: UIView {
         }
     }
 }
+#endif

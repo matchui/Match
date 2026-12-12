@@ -3,7 +3,12 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 root=$(cd "${1:?pass an absolute path to huacnlee/gui-bench}" && pwd)
-dest="$root/apps/match/target/release"
+case "${2:-appkit}" in
+  appkit) name=match-appkit ;;
+  catalyst) name=match ;;
+  *) echo "Expected appkit or catalyst" >&2; exit 2 ;;
+esac
+dest="$root/apps/$name/target/release"
 app="$dest/MatchGUI.app"
 mkdir -p "$app/Contents/"{MacOS,Resources}
 # Compile the upstream data definitions directly so both apps use identical orders.
@@ -25,10 +30,22 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
 </dict></plist>
 PLIST
-sdk=$(xcrun --sdk macosx --show-sdk-path)
-xcrun swiftc -O -wmo -target arm64-apple-ios26.0-macabi -sdk "$sdk" \
-  -F "$sdk/System/iOSSupport/System/Library/Frameworks" -I "$sdk/System/iOSSupport/usr/lib/swift" \
-  -module-name MatchGUI -o "$app/Contents/MacOS/match-bench" main.swift \
-  ../../ios/MatchUIKit/*.swift ../../ios/MatchUI/Match{BundleStore,IconMap,PatchStore,Runtime,Wire}.swift
+exe="$app/Contents/MacOS/$name-bench"
+if [[ "$name" == match-appkit ]]; then
+  plist="$app/Contents/Info.plist"
+  plutil -remove UIDeviceFamily "$plist"
+  plutil -remove UIApplicationSceneManifest "$plist"
+  plutil -replace CFBundleIdentifier -string dev.matchui.appkitbench "$plist"
+  plutil -replace CFBundleExecutable -string "$name-bench" "$plist"
+  xcrun swiftc -O -wmo -D MATCH_EMBEDDED_ONLY -module-name MatchAppKit -o "$exe" \
+    appkit/main.swift Preparation.swift ../../macos/MatchAppKit/*.swift \
+    ../../ios/MatchUI/Match{Runtime,Wire}.swift ../../ios/MatchUIKit/MU{FixedRowList,Data,Requirements,Vector}.swift
+else
+  sdk=$(xcrun --sdk macosx --show-sdk-path)
+  xcrun swiftc -O -wmo -target arm64-apple-ios26.0-macabi -sdk "$sdk" \
+    -F "$sdk/System/iOSSupport/System/Library/Frameworks" -I "$sdk/System/iOSSupport/usr/lib/swift" \
+    -module-name MatchGUI -o "$exe" main.swift Preparation.swift \
+    ../../ios/MatchUIKit/*.swift ../../ios/MatchUI/Match{BundleStore,IconMap,PatchStore,Runtime,Wire}.swift
+fi
 codesign -f -s - "$app"
-ln -sf MatchGUI.app/Contents/MacOS/match-bench "$dest/match-bench"
+ln -sf "MatchGUI.app/Contents/MacOS/$name-bench" "$dest/$name-bench"

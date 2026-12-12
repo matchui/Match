@@ -1,3 +1,22 @@
+import Foundation
+
+/// Shared by the UIKit and AppKit fixed-height columns. A jump never walks
+/// through the intervening rows, and a resize can expose both ends at once.
+enum MatchRowWindow {
+    static func indices(in bounds: CGRect, top: CGFloat, height: CGFloat, count: Int) -> Range<Int> {
+        let first = max(0, min(count, Int(floor((bounds.minY - top) / height)) - 1))
+        let end = max(first, min(count, Int(ceil((bounds.maxY - top) / height)) + 1))
+        return first..<end
+    }
+
+    static func missing(in next: Range<Int>, from old: Range<Int>, _ mount: (Range<Int>) -> Void) {
+        guard !next.isEmpty else { return }
+        if next.lowerBound < old.lowerBound { mount(next.lowerBound..<min(next.upperBound, old.lowerBound)) }
+        if next.upperBound > old.upperBound { mount(max(next.lowerBound, old.upperBound)..<next.upperBound) }
+    }
+}
+
+#if canImport(UIKit)
 import UIKit
 
 /// A scrollable Match column for fixed-height rows. The provider receives only
@@ -47,9 +66,7 @@ import UIKit
         if resized { header.frame = CGRect(x: 0, y: 0, width: width, height: top) }
         if contentSize != size { contentSize = size }
 
-        let first = max(0, min(count, Int(floor((bounds.minY - top) / rowHeight)) - 1))
-        let end = max(first, min(count, Int(ceil((bounds.maxY - top) / rowHeight)) + 1))
-        let next = first..<end
+        let next = MatchRowWindow.indices(in: bounds, top: top, height: rowHeight, count: count)
         guard resized || range != next else { return }
         for i in range where !next.contains(i) {
             mounted.removeValue(forKey: i)?.removeFromSuperview()
@@ -68,11 +85,11 @@ import UIKit
                 addSubview(view)
             }
         }
-        if first < range.lowerBound { mount(first..<min(end, range.lowerBound)) }
-        if end > range.upperBound { mount(max(first, range.upperBound)..<end) }
+        MatchRowWindow.missing(in: next, from: range, mount)
         for i in next where resized || !range.contains(i) {
             mounted[i]?.frame = CGRect(x: 0, y: top + CGFloat(i) * rowHeight, width: width, height: rowHeight)
         }
         range = next
     }
 }
+#endif

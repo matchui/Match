@@ -1,5 +1,6 @@
 """Alternate local launches to reduce bias from changing Mac load. No idle sampling."""
 import csv
+from itertools import permutations
 import json
 from pathlib import Path
 import subprocess
@@ -9,15 +10,16 @@ import time
 
 def run(root, out):
     apps = {
+        "match-appkit": root / "apps/match-appkit/target/release/match-appkit-bench",
         "match": root / "apps/match/target/release/match-bench",
         "nsh": root / "apps/nsh/run-macos.sh",
     }
     cells = [("app", n) for n in (30, 300, 1000, 3000)] + [("list", n) for n in (10000, 1000000)]
     writer = csv.writer(out)
     writer.writerow(["scenario", "rows", "pair", "framework", "window_ms", "width", "height"])
-    for rep in range(6):
+    for rep, order in enumerate(permutations(apps)):
         for scenario, rows in cells:
-            for name in (list(apps) if rep % 2 == 0 else list(reversed(apps))):
+            for name in order:
                 raw = subprocess.check_output([
                     root / "macos/target/macbench", "0", apps[name],
                     "--scenario", scenario, "--rows", str(rows),
