@@ -443,7 +443,6 @@ body {
  * ═══════════════════════════════════════════════════════════════════════════ */
 
 .match-root {
-  --m-scale: 1;
   /* iOS Light Page Palette (Theme.swift OT.* + MatchColors.page) */
   --m-bg: #F3F1EC;
   --m-raised: #FFFFFF;
@@ -476,7 +475,7 @@ body {
   --m-steep-4: #9E2B1E;
 
   font-family: var(--font-sans);
-  font-size: calc(15px * var(--m-scale));
+  font-size: 15px;
   line-height: 1.25;
   color: var(--m-ink);
   -webkit-font-smoothing: antialiased;
@@ -1973,12 +1972,12 @@ body {
   min-height: 44px;
   padding: 11px 16px;
   border-radius: 14px;
-  font-size: calc(15px * var(--m-scale));
+  font-size: 15px;
   font-weight: 600;
 }
 .match-root .m-btn-outline { background: var(--m-raised); border: 1px solid var(--m-line); color: var(--m-tone, var(--m-ink)); }
 .match-root[data-platform="android"] .m-btn-primary,
-.match-root[data-platform="android"] .m-btn-outline { min-height: 44px; font-size: calc(15px * var(--m-scale)); font-weight: 600; }
+.match-root[data-platform="android"] .m-btn-outline { min-height: 44px; font-size: 15px; font-weight: 600; }
 /* Disabled primary: the same fill, dimmed (iOS and Android both fade it; neither swaps to grey). */
 .match-root[data-platform="ios"] .m-btn-primary:disabled {
   background: var(--m-green);
@@ -2022,3 +2021,38 @@ body {
   display: flex; align-items: center; justify-content: center; cursor: grab;
 }
 .match-root .m-slide-square { width: 19px; height: 19px; border-radius: 4px; background: #fff; }
+
+/* @fontsource-variable/roboto 5.3.1, SIL OFL 1.1 (fonts/Roboto-LICENSE.txt). */
+@font-face {
+  font-family: MatchRoboto;
+  src: url("./fonts/roboto-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+.match-root[data-large-text] {
+  font-size: 27.333333px;
+  line-height: 32px;
+}
+.match-root[data-large-text][data-platform="android"] {
+  --font-sans: MatchRoboto, Roboto, system-ui, sans-serif;
+  font-size: 27px;
+  line-height: 31.5px;
+}
+.match-root[data-large-text] .m-text { letter-spacing: normal; }
+.match-root[data-large-text] .m-t-badge { white-space: normal; max-width: 100%; }
+.match-root[data-large-text][data-platform="android"] .m-t-body { font-weight: 600; }
+.match-root[data-large-text][data-platform="android"] .m-t-lead { font-weight: 700; }
+/* The Catalyst lane uses a one-line 12 pt UILabel. Android uses a 12 sp TextView. */
+.match-root[data-large-text][data-platform="ios"] .m-slot-parity { min-height: 16px; padding: 0; line-height: 14px; }
+.match-root[data-large-text][data-platform="android"] .m-slot-parity { font-size: 24px; }
+.match-root[data-large-text][data-platform="ios"] :is(.m-t-value, .m-t-hero) { font-variant-numeric: normal; }
+.match-root[data-large-text] .m-btn { max-width: 100%; }
+.match-root[data-large-text] .m-row.m-stacked > .m-btn:not(.m-grow) { align-self: flex-start; }
+.match-root[data-large-text] .m-btn-plain { padding: 4px; }
+.match-root[data-large-text] .m-btn .m-label-wrap { white-space: normal; overflow-wrap: anywhere; }
+.match-root[data-large-text] .m-btn .m-label-single {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

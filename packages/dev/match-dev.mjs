@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Match UI fast loop: see a screen on the real SwiftUI and Compose renderers
+// Match UI fast loop: see a screen on the real UIKit and Android Views renderers
 // without building either app. docs/MATCH_UI_ARCHITECTURE.md §5 "Fast loop".
 //
 //   node tools/match-dev/match-dev.mjs fast <screens|--all|--json path>  batch headless render + audit (ZERO native builds)
@@ -102,16 +102,16 @@ function needJsx(screen) {
 }
 
 /** One screen's vectors from its fixture (the built bundle, never the golden). */
-export function dump(screen, { cases = [], fixture } = {}) {
+export function dump(screen, { cases = [], fixture, env } = {}) {
   needJsx(screen)
-  return JSON.parse(renderJsxScreen(screen, { cases, fixture }))
+  return JSON.parse(renderJsxScreen(screen, { cases, fixture, env }))
 }
 
 /** Many screens (or all) dumped through their bundles. */
-export function dumpBatch(screens, { cases = [], all = false } = {}) {
+export function dumpBatch(screens, { cases = [], all = false, env } = {}) {
   const ids = all ? jsxScreenIds() : screens
   ids.forEach(needJsx)
-  const merged = renderJsxBatch(ids, { cases })
+  const merged = renderJsxBatch(ids, { cases, env })
   return Object.fromEntries(Object.entries(merged).sort(([a], [b]) => a.localeCompare(b)))
 }
 
@@ -193,7 +193,7 @@ const iosSources = () => {
     // The host's bar (<Screen title onBack>), as the app draws it; an app without one skips it.
     ...['MatchTitleBar', 'MatchScreenChrome'].map((f) => path.join(ui, f + '.swift')).filter((p) => fs.existsSync(p)),
     path.join(ui, 'Generated/MatchSchema.swift'),
-    ...['Localization', 'Units', 'AppLanguages.generated'].map((f) => path.join(root, 'OnlyTrails/Support', f + '.swift')),
+    ...['Localization', 'Units', 'AppLanguages.generated', 'BenchProbe'].map((f) => path.join(root, 'OnlyTrails/Support', f + '.swift')).filter((p) => fs.existsSync(p)),
     // OTDesignSystem.swift and its ios-fast split extensions.
     ...fs.readdirSync(path.join(root, 'OnlyTrails/Support')).filter((f) => /^OTDesignSystem(\+\w+)?\.swift$/.test(f)).map((f) => path.join(root, 'OnlyTrails/Support', f)),
     // Theme.swift and its ios-fast split extensions (Theme+Color/+Font/+UIColor/+View).
@@ -222,7 +222,7 @@ function buildEngineModules() {
     { name: 'MatchUIKitSwiftUI', srcs: swiftFiles(path.join(ios, 'MatchUIKitSwiftUI')) },
   ]
   const all = mods.flatMap((m) => m.srcs)
-  const key = hashFiles(all, 'modules-v1')
+  const key = hashFiles(all, 'modules-v2-canvas')
   const stamp = path.join(dir, 'build.key')
   if (fs.existsSync(stamp) && fs.readFileSync(stamp, 'utf8') === key) return { dir, key }
   fs.rmSync(dir, { recursive: true, force: true })
@@ -231,7 +231,7 @@ function buildEngineModules() {
   for (const m of mods) {
     const r = run('xcrun', ['swiftc', '-Onone', '-g', '-swift-version', '5', '-parse-as-library', '-target', 'arm64-apple-ios26.0-macabi', '-sdk', sdk,
       '-F', sdk + '/System/iOSSupport/System/Library/Frameworks', '-I', sdk + '/System/iOSSupport/usr/lib/swift', '-I', dir,
-      '-D', 'DEBUG', '-module-name', m.name, '-emit-module', '-emit-module-path', path.join(dir, m.name + '.swiftmodule'),
+      '-D', 'DEBUG', '-D', 'MATCH_CANVAS', '-module-name', m.name, '-emit-module', '-emit-module-path', path.join(dir, m.name + '.swiftmodule'),
       '-emit-library', '-static', '-o', path.join(dir, 'lib' + m.name + '.a'), ...m.srcs], { allowFail: true })
     if (r.status !== 0) {
       const errs = (r.stderr + r.stdout).split('\n').filter((l) => l.includes('error:'))
@@ -358,6 +358,16 @@ const lanes = { ios: { ensure: () => ensureIos() }, android: { ensure: () => ens
 let seq = Date.now() % 1e9
 /** Render screens on the given native lanes; resolves { lane: { files, ms, error } }. */
 export async function render(items, opts = {}, which = ['ios', 'android'], timeoutMs = 20000) {
+  // Server rendering runs outside the desktop hosts' shared mailbox and lock.
+  const runner = process.env.MATCH_DEV_ANDROID_RUNNER
+  if (runner && which.includes('android')) {
+    const local = which.filter(l => l !== 'android')
+    const [android, rest] = await Promise.all([
+      renderAndroidRemote(runner, items, opts),
+      local.length ? render(items, opts, local, timeoutMs) : {},
+    ])
+    return { ...rest, android }
+  }
   const release = await lockRequests(timeoutMs)
   try {
     let out = await renderLocked(items, opts, which, timeoutMs)
@@ -400,14 +410,46 @@ async function lockRequests(timeoutMs) {
   }
 }
 
-async function renderLocked(items, opts, which, timeoutMs) {
+async function renderAndroidRemote(runner, items, opts) {
+  const started = Date.now()
+  const req = renderRequest(items, opts)
+  const rootOut = path.join(work, 'out/android')
+  fs.mkdirSync(rootOut, { recursive: true })
+  const dir = fs.mkdtempSync(path.join(rootOut, 'remote-'))
+  try {
+    fs.writeFileSync(path.join(dir, 'req.json'), JSON.stringify(req))
+    await new Promise((resolve, reject) => {
+      const proc = spawn(runner, ['--render-match', dir], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] })
+      let tail = ''
+      const record = data => { tail = (tail + data).slice(-2000) }
+      proc.stdout.on('data', record)
+      proc.stderr.on('data', record)
+      proc.on('error', reject)
+      proc.on('close', code => code === 0 ? resolve() : reject(new Error(tail || 'Android renderer exited ' + code)))
+    })
+    const done = JSON.parse(fs.readFileSync(path.join(dir, 'done.json'), 'utf8'))
+    if (done.seq !== req.seq || done.error || done.files.length !== items.length) throw new Error(done.error || 'Incomplete Android render')
+    return { ...done, files: done.files.map(f => path.join(dir, f)), wallMs: Date.now() - started,
+      issues: Object.fromEntries(Object.entries(done.issues || {}).map(([f, errors]) => [path.join(dir, f), errors])) }
+  } catch (e) {
+    return { error: e.message }
+  } finally {
+    fs.rmSync(path.join(dir, 'req.json'), { force: true })
+  }
+}
+
+function renderRequest(items, opts) {
   const loc = locales.find((l) => l.code === (opts.locale || 'en')) || locales[0]
-  for (const lane of which) lanes[lane].ensure()
-  const req = {
+  return {
     seq: ++seq, items,
     lproj: loc.lproj, locale: loc.code, intl: loc.intl, rtl: loc.dir === 'rtl',
     dark: !!opts.dark, big: !!opts.big, width: opts.width || 390, colors: opts.cockpit ? 'cockpit' : 'page',
   }
+}
+
+async function renderLocked(items, opts, which, timeoutMs) {
+  for (const lane of which) lanes[lane].ensure()
+  const req = { ...renderRequest(items, opts), lanes: which }
   const tmp = path.join(work, 'req.json.tmp')
   fs.writeFileSync(tmp, JSON.stringify(req))
   fs.renameSync(tmp, path.join(work, 'req.json'))
@@ -539,7 +581,8 @@ async function review(screen, o) {
   const v = dump(screen, { cases: o.case ? o.case.split(',') : [], fixture: o.fixture })
   const byCase = new Map(v.cases.map((c) => [c.name, []]))
   for (const variant of REVIEW_VARIANTS) {
-    const items = v.cases.map((c) => ({ name: [screen, c.name, variant.locale || 'en', variant.dark ? 'dark' : '', variant.big ? 'big' : '', variant.width || ''].filter(Boolean).join('-'), screen: c.screen }))
+    const variantCases = previewEnv(variant) ? dump(screen, { cases: o.case ? o.case.split(',') : [], fixture: o.fixture, env: previewEnv(variant) }).cases : v.cases
+    const items = variantCases.map((c) => ({ name: [screen, c.name, variant.locale || 'en', variant.dark ? 'dark' : '', variant.big ? 'big' : '', variant.width || ''].filter(Boolean).join('-'), screen: c.screen }))
     const res = await render(items, { locale: variant.locale, dark: !!variant.dark, big: !!variant.big, width: variant.width })
     v.cases.forEach((c, i) => {
       byCase.get(c.name).push({
@@ -597,16 +640,23 @@ function loadJsonDrafts(jsonPath) {
   return out
 }
 
+function previewEnv(o) {
+  if (!o.big && !o.width) return undefined
+  const w = Number(o.width) || 390
+  return { w, sizeClass: w < 600 ? 'compact' : 'regular', ...(o.big ? { dynamicType: 'accessibility2' } : {}) }
+}
+
 function collectBatchVectors(o) {
+  const env = previewEnv(o)
   const cases = o.case ? o.case.split(',').filter(Boolean) : []
   if (o.json) return loadJsonDrafts(o.json)
-  if (o.all) return dumpBatch([], { cases, all: true })
+  if (o.all) return dumpBatch([], { cases, all: true, env })
   const screens = o._.slice(1).flatMap((s) => s.split(',')).filter(Boolean)
   if (!screens.length) throw new Error('provide screen id(s), --all, or --json <path>')
   if (screens.length === 1 && o.fixture) {
-    return { [screens[0]]: dump(screens[0], { cases, fixture: o.fixture }) }
+    return { [screens[0]]: dump(screens[0], { cases, fixture: o.fixture, env }) }
   }
-  return dumpBatch(screens, { cases })
+  return dumpBatch(screens, { cases, env })
 }
 
 function buildFastItems(vectors, o) {
@@ -630,9 +680,10 @@ function buildFastItems(vectors, o) {
       }))
 
   const items = []
-  for (const [sid, vec] of Object.entries(vectors)) {
-    for (const c of vec.cases || []) {
-      for (const v of baseVariants) {
+  for (const v of baseVariants) {
+    const current = o.matrix && (v.big || v.width !== 390) ? collectBatchVectors({ ...o, ...v }) : vectors
+    for (const [sid, vec] of Object.entries(current)) {
+      for (const c of vec.cases || []) {
         const locMeta = locales.find((l) => l.code === v.locale) || locales[0]
         for (const platform of platforms) {
           const nameParts = [platforms.length > 1 ? platform : '', sid, c.name, v.tag].filter(Boolean)
@@ -901,7 +952,7 @@ async function main() {
     }
   } else if (cmd === 'shot') {
     const t = Date.now()
-    const v = dump(screen, { cases: o.case ? o.case.split(',') : [], fixture: o.fixture })
+    const v = dump(screen, { cases: o.case ? o.case.split(',') : [], fixture: o.fixture, env: previewEnv(o) })
     const items = v.cases.map((c) => ({ name: screen + '-' + c.name + (o.locale ? '-' + o.locale : '') + (o.dark ? '-dark' : '') + (o.big ? '-big' : ''), screen: c.screen }))
     const which = o.ios || o.android ? ['ios', 'android'].filter((l) => o[l]) : ['ios', 'android']
     const res = await render(items, { locale: o.locale, dark: o.dark, big: o.big, width: o.width && Number(o.width), cockpit: o.cockpit }, which)

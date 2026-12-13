@@ -27,6 +27,7 @@ const MIME = {
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
+  '.woff2': 'font/woff2',
 }
 
 function findChrome() {
@@ -101,15 +102,12 @@ const HARNESS_HTML = `<!doctype html>
       const slotMode = item.slotMode || 'parity'
       const rtl = !!item.rtl
       const big = !!item.big
-      // iOS accessibility2 is ~1.65x; Android big fontScale=2.0x
-      const scale = big ? (platform === 'android' ? 1.85 : 1.65) : 1
 
       rootEl.style.width = width + 'px'
       rootEl.setAttribute('data-theme', theme)
       rootEl.setAttribute('data-platform', platform)
       rootEl.setAttribute('data-mode', slotMode)
       rootEl.setAttribute('dir', rtl ? 'rtl' : 'ltr')
-      rootEl.style.setProperty('--m-scale', String(scale))
 
       resetMatchScreenAnim(rootEl)
       const res = renderMatchScreen(item.screen, {
@@ -117,12 +115,13 @@ const HARNESS_HTML = `<!doctype html>
         locale: item.locale || 'en',
         container: rootEl,
         footContainer: null,
-        platform,
+        platform, big,
         slotMode,
         inlineFoot: true,
         hidePeekDivider: slotMode === 'parity',
       })
 
+      if (big && platform === 'android') await document.fonts.ready
       // Wait two animation frames so adaptive measurements settle
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
       if (res.runMeasures) res.runMeasures()
@@ -166,6 +165,22 @@ const HARNESS_HTML = `<!doctype html>
         }
       }
 
+      // A clamped label can fit inside the viewport yet hide most of the action.
+      // Record these separately from overflow since some previews deliberately truncate.
+      const textIssues = []
+      if (big) for (const el of rootEl.querySelectorAll('.m-text, .m-label-single, .m-label-wrap')) {
+        const rect = el.getBoundingClientRect()
+        if (!rect.height || el.closest('[aria-hidden="true"]')) continue
+        const fixed = el.closest('[data-match-h]')
+        const type = el.scrollHeight > el.clientHeight + 1 && el.style.webkitLineClamp ? 'clamped'
+          : el.classList.contains('m-label-single') && el.scrollWidth > el.clientWidth + 1 ? 'ellipsis'
+          : fixed && rect.bottom > fixed.getBoundingClientRect().bottom + 1 ? 'fixed-height'
+          : rect.width < 3 * parseFloat(getComputedStyle(el).fontSize) &&
+            rect.height > 2.5 * parseFloat(getComputedStyle(el).lineHeight) ? 'narrow' : ''
+        if (type) textIssues.push({ type, id: el.closest('[data-match-id]')?.dataset.matchId || '',
+          text: el.textContent.slice(0, 60), width: Math.round(rect.width) })
+      }
+
       const stackedRows = rootEl.querySelectorAll('.m-row.m-stacked').length
       const stackedChoices = rootEl.querySelectorAll('.m-choice.m-choice-stacked').length
       const grids = [...rootEl.querySelectorAll('.m-grid')].map((g) => {
@@ -192,6 +207,7 @@ const HARNESS_HTML = `<!doctype html>
         rawPlaceholders: [...new Set(rawPlaceholders)],
         missingIcons: [...new Set(missingIcons)],
         overflows: overflows.slice(0, 12),
+        ...(big ? { textIssues } : {}),
         layout: { stackedRows, stackedChoices, grids, boxes },
       }
     }

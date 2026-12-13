@@ -20,6 +20,13 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { transcribe } from './stt.mjs';
 
+// Local builds refresh the OTA stamp on every bundle. Using it to decide what
+// to reload resets every open screen's session on an edit to just one screen.
+export function liveRevision(source) {
+  const code = source.replace(/^\/\*match-built:\d+\*\/\r?\n/, '');
+  return crypto.createHash('sha256').update(code).digest('hex').slice(0, 16);
+}
+
 /**
  * @param {{
  *   root: string,                 // the app repo; relative paths resolve here
@@ -180,10 +187,6 @@ export function startDevServer(opts) {
     return '127.0.0.1';
   }
 
-  function sha256(buf) {
-    return crypto.createHash('sha256').update(buf).digest('hex').slice(0, 16);
-  }
-
   let rev = 1;
   let shas = {};
   let lastError = null;
@@ -195,7 +198,7 @@ export function startDevServer(opts) {
     for (const f of fs.readdirSync(BUNDLES_DIR)) {
       if (!f.endsWith('.js')) continue;
       const id = f.slice(0, -3);
-      next[id] = sha256(fs.readFileSync(path.join(BUNDLES_DIR, f)));
+      next[id] = liveRevision(fs.readFileSync(path.join(BUNDLES_DIR, f), 'utf8'));
     }
     return next;
   }

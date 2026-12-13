@@ -371,37 +371,51 @@ class MURowContent: MUContent {
 final class MUFlowContent: MUContent {
     private var gap: CGFloat = 4
     private var justify: String?
+    private var valign: String?
 
     override func configure(_ node: MatchNode) {
         guard case .row(let r) = node.kind else { return }
         gap = max(4, CGFloat(r.gap ?? 0))
         justify = r.justify
+        valign = r.valign
         host.setKids(r.children ?? [], env: childEnv())
+    }
+
+    // Each line reserves the largest extent on either side of its alignment point.
+    private func alignmentY(_ k: MUNodeView, _ size: CGSize) -> CGFloat {
+        switch valign {
+        case "top": return 0
+        case "bottom": return size.height
+        case "baseline": return k.firstBaseline(size)
+        default: return size.height / 2
+        }
     }
 
     override var greedyW: Bool { true }
 
     override func measure(_ p: MUProposal) -> CGSize {
         let maxW = p.w ?? .greatestFiniteMagnitude
-        var x: CGFloat = 0, y: CGFloat = 0, rowH: CGFloat = 0, used: CGFloat = 0
+        var x: CGFloat = 0, y: CGFloat = 0, above: CGFloat = 0, below: CGFloat = 0, used: CGFloat = 0
         for k in kids {
             let s = k.measure(MUProposal(nil))
-            if x > 0 && x + s.width > maxW { x = 0; y += rowH + gap; rowH = 0 }
+            if x > 0 && x + s.width > maxW + 0.5 { x = 0; y += above + below + gap; above = 0; below = 0 }
             x += s.width + gap
             used = max(used, x - gap)
-            rowH = max(rowH, s.height)
+            let a = alignmentY(k, s)
+            above = max(above, a)
+            below = max(below, s.height - a)
         }
-        return CGSize(width: p.w ?? used, height: y + rowH)
+        return CGSize(width: p.w ?? used, height: y + above + below)
     }
 
     override func layout(_ rect: CGRect, inner: CGRect) {
         // Break into lines first, then place each line at the start, centre or end (`justify`), as web and Compose do.
-        var lines: [[(MUNodeView, CGSize)]] = [[]]
+        var lines: [[(MUNodeView, CGSize, CGFloat)]] = [[]]
         var x: CGFloat = 0
         for k in kids {
             let s = k.measure(MUProposal(nil))
             if x > 0 && inner.minX + x + s.width > inner.maxX + 0.5 { lines.append([]); x = 0 }
-            lines[lines.count - 1].append((k, s))
+            lines[lines.count - 1].append((k, s, alignmentY(k, s)))
             x += s.width + gap
         }
         let share: CGFloat = justify == "center" ? 0.5 : (justify == "end" ? 1 : 0)
@@ -409,12 +423,13 @@ final class MUFlowContent: MUContent {
         for line in lines where !line.isEmpty {
             let lineW = line.reduce(0) { $0 + $1.1.width } + gap * CGFloat(line.count - 1)
             var lx = inner.minX + max(0, inner.width - lineW) * share
-            let rowH = line.map { $0.1.height }.max() ?? 0
-            for (k, s) in line {
-                k.place(CGRect(origin: CGPoint(x: lx, y: y), size: s))
+            let above = line.reduce(0) { max($0, $1.2) }
+            let below = line.reduce(0) { max($0, $1.1.height - $1.2) }
+            for (k, s, a) in line {
+                k.place(CGRect(origin: CGPoint(x: lx, y: y + above - a), size: s))
                 lx += s.width + gap
             }
-            y += rowH + gap
+            y += above + below + gap
         }
     }
 }
@@ -671,7 +686,7 @@ final class MURichTextContent: MUContent {
         let ps = NSMutableParagraphStyle()
         ps.alignment = t.align == "center" ? .center : (t.align == "trailing" ? .right : .natural)
         if let ld = t.leading {
-            let size = t.size.map { CGFloat($0) } ?? MU.token(t.style).size
+            let size = MU.font(for: t).pointSize
             ps.lineSpacing = max(0, CGFloat(ld) - 1) * size
         }
         out.addAttribute(.paragraphStyle, value: ps, range: NSRange(location: 0, length: out.length))
@@ -970,7 +985,7 @@ final class MUButtonContent: MURowContent {
         defaults = d
         busy = b.busy == true
         spinner?.removeFromSuperview(); spinner = nil
-        lines = 1
+        lines = MU.theme.scalesText && MU.traits.preferredContentSizeCategory > .large && node.h == nil ? 0 : 1
         if let kidNodes = b.children, !kidNodes.isEmpty, !isMenu {
             clearBuiltin()
             gap = 6; justify = nil; valign = nil
@@ -1001,9 +1016,10 @@ final class MUButtonContent: MURowContent {
             if !look.hidesLabel, let lab = b.label {
                 let l = label ?? UILabel()
                 if label == nil { l.backgroundColor = .clear; host.addSubview(l); label = l }
-                l.numberOfLines = 1; l.lineBreakMode = .byTruncatingTail
+                l.numberOfLines = lines
+                l.lineBreakMode = lines == 1 ? .byTruncatingTail : .byWordWrapping
                 string = lab.renderedString
-                font = MU.font(size: look.labelSize, weight: look.labelWeight)
+                font = MU.font(size: MU.themedSize(look.labelSize, style: .callout), weight: look.labelWeight)
                 if l.text != string { l.text = string }
                 l.font = font
                 l.textColor = fg

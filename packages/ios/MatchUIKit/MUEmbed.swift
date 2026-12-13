@@ -7,7 +7,7 @@ import UIKit
 // reports its height, and the theme an app gives it. No bundle, no navigation: the app owns the session
 // (JS or compiled) and hands over decoded screens.
 
-/// How one text style is drawn by a theme (fixed size: a themed style does not follow Dynamic Type).
+/// How one text style is drawn by a theme at the default content size.
 public struct MUTextStyle {
     public var size: CGFloat
     public var weight: UIFont.Weight
@@ -100,6 +100,8 @@ public struct MUInputLook {
     public var barHeight: CGFloat = 8
     /// A text marked `mono` uses the monospaced design, not only fixed-width digits.
     public var monoIsMonospaced = false
+    /// Apply Dynamic Type to themed typography and button labels. Explicit point sizes stay fixed.
+    public var scalesText = false
     /// Keyed by text style name ("body", "title", "caption", …).
     public var textStyles: [String: MUTextStyle] = [:]
     /// The app's icon names as SF Symbol names.

@@ -15,6 +15,7 @@ import UIKit
 struct DevRequest: Decodable {
     struct Item: Decodable { let name: String; let screen: MatchScreen }
     let seq: Int
+    let lanes: [String]?
     let items: [Item]
     let lproj: String?
     let dark: Bool?
@@ -28,12 +29,12 @@ struct DevRequest: Decodable {
 @MainActor func devSlot(_ slot: MatchSlot) -> UIView {
     let label = UILabel()
     label.text = "slot: \(slot.name)"
+    label.clipsToBounds = true
     label.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
     label.textColor = .secondaryLabel
     label.textAlignment = .center
-    label.translatesAutoresizingMaskIntoConstraints = false
-    label.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-    label.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+    // The renderer assigns the slot frame. Auto Layout would expand a thumbnail to the label's width.
+    label.lineBreakMode = .byTruncatingTail
     let dash = CAShapeLayer()
     dash.strokeColor = UIColor.secondaryLabel.cgColor
     dash.fillColor = nil
@@ -60,6 +61,8 @@ struct DevRequest: Decodable {
     column.alignment = .fill
     column.spacing = OTSpace.lg
     column.isLayoutMarginsRelativeArrangement = true
+    // The headless host has its own Mac window insets. Only include the fixture's 16 pt margin.
+    column.insetsLayoutMarginsFromSafeArea = false
     column.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16)
     column.addArrangedSubview(devFragment(engine, [.lead, .peek, .body, .foot], colors: colors, spacing: OTSpace.lg))
     if let sh = screen.sheet {
@@ -154,13 +157,20 @@ struct DevRequest: Decodable {
     let dir: URL
     var window: UIWindow
     var lastSeq = -1
+    var lastRequestFile: UInt64?
     var lastUse = Date()
 
     init(dir: URL, window: UIWindow) { self.dir = dir; self.window = window }
 
     func poll() {
         let req = dir.appendingPathComponent("req.json")
-        guard let data = try? Data(contentsOf: req) else { return }
+        if Date().timeIntervalSince(lastUse) > 7200 { exit(0) }
+        // match-dev atomically replaces this file. Avoid decoding a full screen batch at 20 Hz.
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: req.path),
+              let inode = attrs[.systemFileNumber] as? NSNumber,
+              inode.uint64Value != lastRequestFile,
+              let data = try? Data(contentsOf: req) else { return }
+        lastRequestFile = inode.uint64Value
         let r: DevRequest
         do { r = try JSONDecoder().decode(DevRequest.self, from: data) } catch {
             if let seq = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["seq"] as? Int, seq != lastSeq {
@@ -169,10 +179,7 @@ struct DevRequest: Decodable {
             }
             return
         }
-        guard r.seq != lastSeq else {
-            if Date().timeIntervalSince(lastUse) > 7200 { exit(0) }
-            return
-        }
+        guard r.seq != lastSeq, r.lanes?.contains("ios") != false else { return }
         lastSeq = r.seq
         lastUse = Date()
         Task { await render(r) }
@@ -186,6 +193,7 @@ struct DevRequest: Decodable {
         let width = CGFloat(r.width ?? 390)
         let style: UIUserInterfaceStyle = (r.dark ?? false) ? .dark : .light
         window.overrideUserInterfaceStyle = style
+        window.traitOverrides.preferredContentSizeCategory = (r.big ?? false) ? .accessibilityLarge : .large
         var files: [String] = []
         // The raw JSON of each item's screen, for the engine's own decoder.
         let raw = ((try? JSONSerialization.jsonObject(with: (try? Data(contentsOf: dir.appendingPathComponent("req.json"))) ?? Data())) as? [String: Any])?["items"] as? [[String: Any]] ?? []
@@ -242,7 +250,13 @@ struct DevRequest: Decodable {
             host.removeFromParent()
             let safe = item.name.map { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" ? $0 : "_" }
             let name = "\(r.seq)-\(String(safe)).png"
-            try? img.pngData()?.write(to: out.appendingPathComponent(name))
+            do {
+                guard let data = img.pngData() else { throw CocoaError(.fileWriteUnknown) }
+                try data.write(to: out.appendingPathComponent(name))
+            } catch {
+                writeDone(seq: r.seq, files: files, ms: 0, error: "Writing \(name): \(error.localizedDescription)")
+                return
+            }
             files.append(name)
         }
         writeDone(seq: r.seq, files: files, ms: Int(Date().timeIntervalSince(t0) * 1000), error: nil)

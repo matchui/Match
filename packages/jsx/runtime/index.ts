@@ -643,6 +643,16 @@ export function useViewport(): { w: number; h: number; top: number; bottom: numb
   return requireCtx('useViewport').viewport;
 }
 
+/** Shared threshold for layouts that need more room for type. The default iOS size is "large". */
+function isLargeText(env: MatchEnv): boolean {
+  return env.dynamicType === 'xxxLarge' || env.dynamicType.startsWith('accessibility');
+}
+
+/** Select an alternate composition without platform checks or hard-coded scale factors. */
+export function useLargeText(): boolean {
+  return isLargeText(useEnv());
+}
+
 export function useEnv(): MatchEnv {
   return requireCtx('useEnv').env;
 }
@@ -1014,6 +1024,14 @@ function renderIntrinsic(
   ctx: RenderContext,
   key?: string | number,
 ): MatchNodeWire | null {
+  // Resolve layout overrides before encoding. Hosts still receive ordinary nodes and actions.
+  if (props.largeText && isLargeText(ctx.env)) {
+    const overrides = props.largeText;
+    props = { ...props, ...overrides };
+    // Adaptive grids and marquees otherwise take precedence over the requested columns/lines.
+    if (overrides.cols && overrides.minItemW === undefined) delete props.minItemW;
+    if (overrides.maxLines !== undefined && overrides.marquee === undefined) delete props.marquee;
+  }
   const base: MatchNodeWire = { t: tag };
   if (props.id) base.id = props.id;
   else if (key !== undefined && key !== null) base.id = String(key);
@@ -1318,9 +1336,15 @@ function renderIntrinsic(
       const c: MatchNodeWire[] = [];
       flattenChildren(props.children, ctx, c);
       if (props.gap !== undefined) base.gap = props.gap;
-      if (props.fit) base.fit = props.fit;
-      if (props.valign) base.va = props.valign;
-      if (props.justify) base.justify = props.justify;
+      // A column is unconditional, unlike fit="stack" which uses intrinsic widths.
+      // Lower it here so an action, id, padding and child state survive a size change.
+      if (props.fit === 'column') {
+        base.t = 'stack';
+      } else {
+        if (props.fit) base.fit = props.fit;
+        if (props.valign) base.va = props.valign;
+        if (props.justify) base.justify = props.justify;
+      }
       const a = registerTap(ctx, props.onTap, props.action, base.id, props.arg);
       if (a) base.a = a;
       if (props.arg !== undefined && props.arg !== '') base.x = props.arg;
@@ -1622,6 +1646,7 @@ function renderIntrinsic(
         t: 'row',
         gap: 6,
         ...(props.style === 'glass' ? { sf: 'glass', r: 999, pad: 4 } : {}),
+        ...(props.fit ? { fit: props.fit } : {}),
         c: btns,
       };
     }

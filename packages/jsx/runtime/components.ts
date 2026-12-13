@@ -4,7 +4,7 @@
 // directly to a single VNode `{ type: 'col', props }` with zero wrapper calls
 // or double-VNode allocations.
 
-import { jsx, keyText, lit, type Child, type VNode } from './index';
+import { jsx, keyText, lit, useLargeText, type Child, type VNode } from './index';
 import type { CatalogArgs, Key } from 'match-jsx/catalog';
 import type {
   Align,
@@ -287,6 +287,8 @@ export const Col = 'col' as unknown as Primitive<VisualProps & {
 }>;
 
 export const Row = 'row' as unknown as Primitive<VisualProps & {
+  /** Layout at xxxLarge and accessibility sizes, resolved by JSX before rendering. */
+  largeText?: { fit?: RowFit | 'column'; gap?: number; valign?: VAlign };
   id?: string;
   /** Spacing in dp/pt; negative values overlap children (e.g. `-8` for avatar stacks). */
   gap?: number;
@@ -320,6 +322,8 @@ export const Row = 'row' as unknown as Primitive<VisualProps & {
 }>;
 
 export const Grid = 'grid' as unknown as Primitive<VisualProps & {
+  /** Layout at xxxLarge and accessibility sizes, resolved by JSX before rendering. */
+  largeText?: { cols?: number[]; gap?: number; minItemW?: number };
   id?: string;
   cols?: number[];
   minItemW?: number;
@@ -529,6 +533,8 @@ export interface TextSpan extends TypeProps {
 }
 
 export const Text = 'text' as unknown as <K extends Key>(props: VisualProps & TypeProps & {
+  /** Layout at xxxLarge and accessibility sizes, resolved by JSX before rendering. */
+  largeText?: { maxLines?: number; align?: Align; marquee?: boolean };
   id?: string;
   k?: K;
   v?: string;
@@ -560,6 +566,8 @@ export const Text = 'text' as unknown as <K extends Key>(props: VisualProps & Ty
 }) => VNode;
 
 export const Num = 'num' as unknown as Primitive<VisualProps & {
+  /** Layout at xxxLarge and accessibility sizes, resolved by JSX before rendering. */
+  largeText?: { maxLines?: number };
   id?: string;
   n: MatchNumWire;
   style?: TextStyle;
@@ -676,6 +684,7 @@ export const Choice = 'choice' as unknown as Primitive<VisualProps & {
 }>;
 
 export const Tabs = 'tabs' as unknown as Primitive<VisualProps & {
+  largeText?: { style: 'pills'; fit: RowFit };
   id?: string;
   items: ChoiceItemSpec[];
   style?: TabsStyle;
@@ -992,9 +1001,10 @@ export function SplitMetrics(props: {
   children?: Child;
 }) {
   const items = Array.isArray(props.children) ? props.children.filter(Boolean) : [props.children].filter(Boolean);
+  const vertical = useLargeText();
   const interleaved: Child[] = [];
   for (let i = 0; i < items.length; i++) {
-    if (i > 0) interleaved.push(jsx('divider', { vertical: true }));
+    if (i > 0) interleaved.push(jsx('divider', { vertical: !vertical }));
     interleaved.push(items[i]);
   }
   return jsx('box', {
@@ -1003,7 +1013,7 @@ export function SplitMetrics(props: {
     radius: props.radius ?? 16,
     pad: props.pad ?? 12,
     fill: true,
-    children: jsx('row', { gap: 12, valign: 'center', children: interleaved }),
+    children: jsx(vertical ? 'col' : 'row', { gap: 12, valign: 'center', children: interleaved }),
   });
 }
 

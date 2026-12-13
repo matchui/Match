@@ -687,40 +687,53 @@ class MVGridContent(host: MVNodeView) : MVContent(host) {
 class MVFlowContent(host: MVNodeView) : MVContent(host) {
     private var gap = MV.dp(4f)
     private var justify: String? = null
+    private var valign: String? = null
 
     override fun configure(node: MatchNode) {
         val k = node.kind
         if (k !is MatchNodeKind.Row) return
         gap = MV.dp(max(4f, (k.v.gap ?: 0).toFloat()))
         justify = k.v.justify
+        valign = k.v.valign
         host.setKids(k.v.children ?: emptyList(), childEnv())
+    }
+
+    private fun alignmentY(k: MVNodeView, size: Pair<Float, Float>) = when (valign) {
+        "top" -> 0f
+        "bottom" -> size.second
+        "baseline" -> k.firstBaseline(size)
+        else -> size.second / 2
     }
 
     override val greedyW: Boolean get() = true
 
     override fun measure(p: MVProposal): Pair<Float, Float> {
         val maxW = p.w ?: Float.MAX_VALUE
-        var x = 0f; var y = 0f; var rowH = 0f; var used = 0f
+        var x = 0f; var y = 0f; var above = 0f; var below = 0f; var used = 0f
         for (k in kids) {
             if (k.isSpacer) continue
             val s = k.measureNode(MVProposal(null))
-            if (x > 0 && x + s.first > maxW) { x = 0f; y += rowH + gap; rowH = 0f }
+            if (x > 0 && x + s.first > maxW + 0.5f) { x = 0f; y += above + below + gap; above = 0f; below = 0f }
             x += s.first + gap
             used = max(used, x - gap)
-            rowH = max(rowH, s.second)
+            val a = alignmentY(k, s)
+            above = max(above, a)
+            below = max(below, s.second - a)
         }
-        return (p.w ?: used) to (y + rowH)
+        return (p.w ?: used) to (y + above + below)
     }
 
+    private class Item(val view: MVNodeView, val size: Pair<Float, Float>, val alignmentY: Float)
+
     override fun layout(x: Float, y: Float, w: Float, h: Float, innerW: Float, innerH: Float) {
-        val lines = ArrayList<ArrayList<Triple<MVNodeView, Float, Float>>>()
-        var line = ArrayList<Triple<MVNodeView, Float, Float>>()
+        val lines = ArrayList<ArrayList<Item>>()
+        var line = ArrayList<Item>()
         var lx = 0f
         for (k in kids) {
             if (k.isSpacer) continue
             val s = k.measureNode(MVProposal(null))
             if (lx > 0 && x + lx + s.first > x + innerW + 0.5f) { lines.add(line); line = ArrayList(); lx = 0f }
-            line.add(Triple(k, s.first, s.second))
+            line.add(Item(k, s, alignmentY(k, s)))
             lx += s.first + gap
         }
         if (line.isNotEmpty()) lines.add(line)
@@ -728,14 +741,19 @@ class MVFlowContent(host: MVNodeView) : MVContent(host) {
         var cy = y
         for (l in lines) {
             var lineW = gap * (l.size - 1)
-            var rowH = 0f
-            for (t in l) { lineW += t.second; rowH = max(rowH, t.third) }
+            var above = 0f
+            var below = 0f
+            for (t in l) {
+                lineW += t.size.first
+                above = max(above, t.alignmentY)
+                below = max(below, t.size.second - t.alignmentY)
+            }
             var kx = x + max(0f, innerW - lineW) * share
             for (t in l) {
-                t.first.place(kx, cy, t.second, t.third)
-                kx += t.second + gap
+                t.view.place(kx, cy + above - t.alignmentY, t.size.first, t.size.second)
+                kx += t.size.first + gap
             }
-            cy += rowH + gap
+            cy += above + below + gap
         }
     }
 }
@@ -1039,6 +1057,7 @@ class MVAvatarContent(host: MVNodeView) : MVContent(host) {
 
 class MVButtonContent(host: MVNodeView) : MVRowContent(host) {
     private var labelText = ""
+    private var labelLines = 1
     private var labelPaint = android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG)
     private var iconPath: Path? = null
     private var iconTint = Color.WHITE
@@ -1117,6 +1136,8 @@ class MVButtonContent(host: MVNodeView) : MVRowContent(host) {
         if (k !is MatchNodeKind.Button) return
         val b = k.v
         look = themedLook(b)
+        // Same breakpoint as MatchEnv.xxxLarge. Fixed-height controls retain their single line.
+        labelLines = if (node.h == null && host.resources.configuration.fontScale >= 1.29f) 0 else 1
         busy = b.busy == true
         val tone = b.tone ?: node.tone
         val pair = ctx.theme.fills[tone ?: ""] ?: ctx.theme.fills[""]
@@ -1251,9 +1272,9 @@ class MVButtonContent(host: MVNodeView) : MVRowContent(host) {
         if (hasTrail) count++
         if (hasLabel) count++
         val gaps = innerGap * max(0, count - 1)
-        val ideal = MV.textSize(labelText, labelPaint, 0, 1)
+        val ideal = MV.textSize(labelText, labelPaint, 0, labelLines)
         if (w != null && ideal[0] > w - fixed - gaps) {
-            val r = MV.textSize(labelText, labelPaint, max(10f, w - fixed - gaps).toInt(), 1)
+            val r = MV.textSize(labelText, labelPaint, max(10f, w - fixed - gaps).toInt(), labelLines)
             return kotlin.math.ceil(r[0]) to kotlin.math.ceil(r[1])
         }
         return kotlin.math.ceil(ideal[0]) to kotlin.math.ceil(ideal[1])
@@ -1287,7 +1308,7 @@ class MVButtonContent(host: MVNodeView) : MVRowContent(host) {
             val lw = max(1, kotlin.math.ceil(ls.first).toInt())
             val lh = max(1, kotlin.math.ceil(ls.second).toInt())
             val lt = (midY - lh / 2f).toInt()
-            labelView.layout = MV.textLayout(labelText, labelPaint, lw, 1)
+            labelView.layout = MV.textLayout(labelText, labelPaint, lw, labelLines)
             labelView.layout(cx.toInt(), lt, cx.toInt() + lw, lt + lh)
             cx += lw + innerGap
         }

@@ -192,8 +192,9 @@ export function createIcon(name, { rot, tone, size = 18, weight = 'semibold' } =
     img.alt = ''
     img.setAttribute('aria-hidden', 'true')
     img.style.cssText = 'visibility:hidden;display:block;border:0;pointer-events:none'
+    // The service always returns 3x pixels. A src fallback would advertise
+    // the same image as a 1x candidate on standard-density screens.
     img.srcset = `${url} 3x`
-    img.src = url
 
     const mask = document.createElement('span')
     mask.setAttribute('aria-hidden', 'true')

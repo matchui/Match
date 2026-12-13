@@ -106,7 +106,6 @@ import MatchCore
     }
 
     static func token(_ style: String?) -> (size: CGFloat, weight: UIFont.Weight, textStyle: UIFont.TextStyle, mono: Bool) {
-        if let th = theme.textStyles[style ?? "body"] { return (th.size, th.weight, .body, th.mono) }
         switch style {
         case "display": return (34, .bold, .largeTitle, false)
         case "hero": return (28, .bold, .title1, true)
@@ -150,18 +149,45 @@ import MatchCore
         return f
     }
 
+    static func themedSize(_ base: CGFloat, style: UIFont.TextStyle) -> CGFloat {
+        guard theme.scalesText, traits.preferredContentSizeCategory != .large else { return base }
+        let measured = UIFontMetrics(forTextStyle: style).scaledValue(for: base, compatibleWith: traits)
+        #if MATCH_CANVAS && targetEnvironment(macCatalyst)
+        // Catalyst reports AX2 on the view but can return unscaled metrics. These curves
+        // reproduce the 3x iPhone 17 measurements from OT_TEXT_METRICS, rounded to a pixel.
+        if measured == base && traits.preferredContentSizeCategory == .accessibilityLarge {
+            let factor: CGFloat
+            switch style {
+            case .largeTitle: factor = 25 / 18
+            case .title1: factor = 1.5
+            case .title3: factor = 1.76
+            case .subheadline: factor = 1.8
+            case .footnote: factor = 11 / 6
+            case .caption1: factor = 2
+            case .caption2: factor = 29 / 13
+            case .callout: factor = 13 / 7
+            default: factor = 20 / 11
+            }
+            return (base * 3 * factor).rounded() / 3
+        }
+        #endif
+        return measured
+    }
+
     /// Text with no explicit size follows Dynamic Type through its token's text style.
     static func font(for t: MatchText) -> UIFont {
         let tok = token(t.style)
+        let themed = theme.textStyles[t.style ?? "body"]
         let size: CGFloat
-        if let s = t.size { size = CGFloat(s) } else if let th = theme.textStyles[t.style ?? "body"] { size = th.size } else if let s = styleSize[tok.textStyle] { size = s } else {
+        if let s = t.size { size = CGFloat(s) }
+        else if let themed { size = themedSize(themed.size, style: tok.textStyle) }
+        else if let s = styleSize[tok.textStyle] { size = s } else {
             let s = UIFont.preferredFont(forTextStyle: tok.textStyle, compatibleWith: traits).pointSize
             styleSize[tok.textStyle] = s
             size = s
         }
-        let themed = theme.textStyles[t.style ?? "body"]
         let monospaced = themed?.monospaced == true || (theme.monoIsMonospaced && t.mono == true)
-        return font(size: size, weight: t.weight != nil ? weight(t.weight) : tok.weight, monoDigits: (t.mono ?? false) || tok.mono, family: t.fontFamily ?? (monospaced ? "mono" : nil), italic: t.italic == true)
+        return font(size: size, weight: t.weight != nil ? weight(t.weight) : (themed?.weight ?? tok.weight), monoDigits: (t.mono ?? false) || (themed?.mono ?? tok.mono), family: t.fontFamily ?? (monospaced ? "mono" : nil), italic: t.italic == true)
     }
 
     static func textColor(_ t: MatchText, nodeTone: String?) -> UIColor {

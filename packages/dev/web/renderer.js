@@ -2,6 +2,7 @@
 // stack, row, text, button, input, toggle, image, list, sheet, dialog, chart, slot.
 
 import { createIcon } from './icons.js'
+import { largeTextMetrics } from './typography.js'
 import { renderSlot } from './slots.js'
 
 const AVATAR_HUES = ['#E2725B', '#E9A23B', '#58B368', '#3FA7A0', '#4F8FE6', '#8F6FE0', '#D0609A']
@@ -257,7 +258,8 @@ function applyFitStack(root) {
     for (const k of kids) {
       const saved = [k.style.flex, k.style.width, k.style.minWidth, k.style.maxWidth]
       k.style.flex = '0 0 auto'; k.style.width = 'max-content'; k.style.minWidth = '0'; k.style.maxWidth = 'none'
-      const ideal = k.getBoundingClientRect().width
+      // Compare layout pixels on both sides, regardless of the Canvas zoom transform.
+      const ideal = k.offsetWidth
       ;[k.style.flex, k.style.width, k.style.minWidth, k.style.maxWidth] = saved
       const flexes = k.classList.contains('m-grow') || parseFloat(k.style.flexGrow || (k.style.flex || '').split(' ')[0]) > 0
       total += flexes ? Math.min(ideal, avail / 4) : ideal
@@ -747,6 +749,7 @@ export function renderMatchScreen(
     container,
     footContainer,
     platform = 'ios',
+    big = false,
     slotMode = 'rich',
     inlineFoot = false,
     hidePeekDivider = false,
@@ -757,7 +760,24 @@ export function renderMatchScreen(
   const fmt = createFormatter(catalog, locale)
   const measures = []
   const isAndroid = platform === 'android'
-  const ctx = { ...fmt, onTap: onTap || (() => {}), measures, platform, slotMode }
+  const scaleText = big
+  const host = container.closest('.match-root') || container
+  host.toggleAttribute('data-large-text', scaleText)
+  function setType(e, style, explicitSize) {
+    if (!scaleText) {
+      if (explicitSize != null) e.style.fontSize = explicitSize + 'px'
+      return
+    }
+    const { size, line } = largeTextMetrics(platform, style, explicitSize)
+    e.style.fontSize = size + 'px'
+    e.style.lineHeight = line + 'px'
+  }
+  const controlLabel = (style, text, extra = '') => {
+    const label = el('div', `m-text m-t-${style} ${extra}`, text)
+    setType(label, style)
+    return label
+  }
+  const ctx = { ...fmt, onTap: onTap || (() => {}), measures, platform, slotMode, big }
 
   // `on:<tone>`: the ink on a solid fill of that tone (a solid badge's words), white on the web.
   const cssColor = (c) => (c.startsWith('on:') ? 'var(--m-on-fill, #fff)' : c)
@@ -766,7 +786,8 @@ export function renderMatchScreen(
     // Native text never takes a parent's tone: a badge without its own is green.
     if (t.s === 'badge' && !(t.tone || fallbackTone)) e.style.setProperty('--m-tone', 'initial')
     if (t.color) e.style.color = cssColor(t.color)
-    if (t.sz) e.style.fontSize = t.sz + 'px'
+    // An unstyled rich-text span inherits its parent's already scaled metrics.
+    if (t.s || t.sz != null || e.tagName !== 'SPAN') setType(e, t.s, t.sz)
     if (t.wt && WEIGHT_MAP[t.wt]) e.style.fontWeight = String(WEIGHT_MAP[t.wt])
     if (t.mono) e.style.fontVariantNumeric = 'tabular-nums'
     if (t.ff) {
@@ -780,7 +801,12 @@ export function renderMatchScreen(
     }
     if (t.it) e.style.fontStyle = 'italic'
     if (t.tk !== undefined) e.style.letterSpacing = t.tk + 'px'
-    if (t.ld !== undefined) e.style.lineHeight = String(t.ld)
+    if (t.ld !== undefined) {
+      if (scaleText) {
+        const { size, line } = largeTextMetrics(platform, t.s, t.sz)
+        e.style.lineHeight = line + Math.max(0, t.ld - 1) * size + 'px'
+      } else e.style.lineHeight = String(t.ld)
+    }
     if (t.cs === 'upper') e.style.textTransform = 'uppercase'
     if (t.cs === 'lower') e.style.textTransform = 'lowercase'
     const deco = []
@@ -1086,7 +1112,12 @@ export function renderMatchScreen(
           else if (n.i) e.append(createIcon(n.i, { size: 16, weight: 'semibold' }))
           // Icon-only buttons draw no label on iOS or Android; it is their accessibility name.
           if (n.label && st === 'icon') e.setAttribute('aria-label', fmt.textOf(n.label))
-          else if (n.label) e.append(el('span', '', fmt.textOf(n.label)))
+          else if (n.label) {
+            setType(e, st === 'chip' || (isAndroid && st === 'round') ? 'chip' : 'button')
+            const label = el('span', '', fmt.textOf(n.label))
+            if (scaleText) label.className = n.h != null ? 'm-label-single' : 'm-label-wrap'
+            e.append(label)
+          }
           if (n.ti) e.append(createIcon(n.ti, { size: 13, weight: 'semibold' }))
         }
         e.onclick = () => { if (!n.off && n.a) ctx.onTap(n.a, n.x || '') }
@@ -1145,7 +1176,7 @@ export function renderMatchScreen(
           const min = n.min ?? 0
           const max = n.max ?? 100
           const step = n.step ?? 1
-          row.append(el('div', 'm-text m-t-body', n.label ? fmt.textOf(n.label) : String(val)))
+          row.append(controlLabel('body', n.label ? fmt.textOf(n.label) : String(val)))
           const ctrl = el('div', '')
           ctrl.style.cssText = 'display:flex;align-items:center;gap:6px'
           const mkBtn = (txt, next) => {
@@ -1162,7 +1193,7 @@ export function renderMatchScreen(
         }
         if (n.kind === 'pick') {
           const wrap = el('div', 'm-input-wrap')
-          if (n.label) wrap.append(el('div', 'm-text m-t-label', fmt.textOf(n.label)))
+          if (n.label) wrap.append(controlLabel('label', fmt.textOf(n.label)))
           if (n.ps === 'segmented') {
             const seg = el('div', '')
             seg.style.cssText = 'display:flex;background:rgba(120,120,128,0.22);border-radius:9px;padding:2px;gap:2px;width:100%'
@@ -1191,7 +1222,7 @@ export function renderMatchScreen(
         }
         if (n.kind === 'date' || n.kind === 'time' || n.kind === 'datetime') {
           const row = el('div', 'm-switch')
-          if (n.label) row.append(el('div', 'm-text m-t-body', fmt.textOf(n.label)))
+          if (n.label) row.append(controlLabel('body', fmt.textOf(n.label)))
           const inp = el('input', 'm-input')
           inp.type = n.kind === 'time' ? 'time' : (n.kind === 'datetime' ? 'datetime-local' : 'date')
           inp.value = String(n.v ?? '').slice(0, n.kind === 'date' ? 10 : 16)
@@ -1202,7 +1233,7 @@ export function renderMatchScreen(
         }
         if (n.kind === 'color') {
           const row = el('div', 'm-switch')
-          if (n.label) row.append(el('div', 'm-text m-t-body', fmt.textOf(n.label)))
+          if (n.label) row.append(controlLabel('body', fmt.textOf(n.label)))
           const inp = el('input', '')
           inp.type = 'color'
           inp.value = /^#[0-9a-f]{6}$/i.test(String(n.v ?? '')) ? String(n.v) : '#0A84FF'
@@ -1220,7 +1251,7 @@ export function renderMatchScreen(
         }
         if (n.kind === 'progress') {
           const wrap = el('div', 'm-input-wrap')
-          if (n.label) wrap.append(el('div', 'm-text m-t-label', fmt.textOf(n.label)))
+          if (n.label) wrap.append(controlLabel('label', fmt.textOf(n.label)))
           const track = el('div', 'm-bar')
           track.style.height = '6px'
           const fill = el('div', 'm-bar-fill')
@@ -1247,7 +1278,7 @@ export function renderMatchScreen(
         if (n.bg) applyBgSpec(box, n.bg)
         if (n.color) inp.style.color = n.color
         if (n.r !== undefined) box.style.borderRadius = n.r + 'px'
-        if (n.sz) inp.style.fontSize = n.sz + 'px'
+        setType(inp, 'body', n.sz)
         if (n.live) inp.oninput = () => n.a && ctx.onTap(n.a, inp.value)
         inp.onchange = () => n.a && ctx.onTap(n.a, inp.value)
         box.append(inp)
@@ -1258,7 +1289,7 @@ export function renderMatchScreen(
       case 'toggle': {
         // Label leading, switch trailing, as both native renderers lay a labelled toggle out.
         const row = el('div', 'm-switch-row' + (n.off ? ' m-off' : ''))
-        row.append(el('div', 'm-text m-t-body m-switch-label', fmt.textOf(n.label)))
+        row.append(controlLabel(n.label?.s || 'body', fmt.textOf(n.label), 'm-switch-label'))
         const btn = el('button', 'm-switch-track' + (n.on ? ' on' : ''))
         btn.type = 'button'
         btn.append(el('span', 'm-switch-thumb'))
@@ -1692,6 +1723,13 @@ export function renderMatchScreen(
   container.append(root)
   applyFitStack(root)
   refitWhenImagesLoad(root)
+  if (scaleText && isAndroid && document.fonts.status === 'loading') {
+    document.fonts.ready.then(() => {
+      if (!root.isConnected) return
+      resetFitStack(root)
+      applyFitStack(root)
+    })
+  }
 
   // Scroll-linked chrome, a visual approximation of the native engines: nodes carrying `se`
   // transform with the scroll of the nearest scrolling ancestor; `bo` makes the nav bar float.

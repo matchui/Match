@@ -211,3 +211,74 @@ test('page.open and web.open are plain host verbs, gated on canHost', async () =
     { c: 'page.close', key: 'saved' },
   ]);
 });
+
+test('large text reflows a live session and preserves actions and state', async () => {
+  const mod = await bundleApp(`
+    import { createMatchBundle, useState, useLargeText } from 'match-jsx';
+    import { Screen, Grid, Row, Text, Num } from 'match-jsx/components';
+    function App() {
+      const [count, setCount] = useState(0);
+      const large = useLargeText();
+      return <Screen><Grid minItemW={120} largeText={{cols:[1]}}>
+        <Row id="open" onTap={()=>setCount(n=>n+1)} gap={4} largeText={{fit:'wrap',gap:8}}>
+          <Text v={(large ? 'wide ' : 'regular ')+count} marquee largeText={{maxLines:0}}/>
+          <Num n={[0,123,0,0]} maxLines={1} largeText={{maxLines:0}}/>
+        </Row>
+      </Grid></Screen>;
+    }
+    export default createMatchBundle({id:'t',version:'1',render:App});
+  `);
+  const session = mod.default.createSession();
+  for (const [category,large] of [['large',false],['xxLarge',false],['xxxLarge',true],['accessibility2',true],['accessibility5',true],['large',false]]) {
+    assert.ok(session.setConfig('env',JSON.stringify({dynamicType:category})));
+    const grid = JSON.parse(session.screenJson()).body[0];
+    const row = grid.c[0];
+    assert.deepEqual(grid.cols, large ? [1] : undefined);
+    assert.equal(grid.miw, large ? undefined : 120);
+    assert.equal(row.c[0].mq, large ? undefined : true);
+    assert.equal(row.fit,large ? 'wrap' : undefined);
+    assert.equal(row.gap,large ? 8 : 4);
+    assert.equal(row.c[0].ml,large ? 0 : 1);
+    assert.equal(row.c[1].ml,large ? 0 : 1);
+    assert.ok(session.tap(row.a,''));
+    assert.ok(!session.screenJson().includes('largeText'));
+  }
+  assert.ok(texts(JSON.parse(session.screenJson())).includes('regular 6'));
+});
+
+test('large rows, metrics and tabs reflow and restore without losing actions', async () => {
+  const mod = await bundleApp(`
+    import { createMatchBundle, useState } from 'match-jsx';
+    import { Screen, Row, SplitMetrics, Tabs, Text } from 'match-jsx/components';
+    function App() {
+      const [count, setCount] = useState(0);
+      return <Screen>
+        <Row id="open" onTap={() => setCount(n => n+1)} valign="center" largeText={{fit:'column'}}>
+          <Text v={'count ' + count}/><Text v="Open"/>
+        </Row>
+        <SplitMetrics><Text v="Distance"/><Text v="Duration"/></SplitMetrics>
+        <Tabs style="segmented" largeText={{style:'pills', fit:'wrap'}} action="select"
+          items={[{x:'past',label:{v:'Past'},on:true}]}/>
+      </Screen>;
+    }
+    export default createMatchBundle({id:'t',version:'1',render:App});
+  `);
+  const session = mod.default.createSession();
+  for (const dynamicType of ['large', 'accessibility2', 'large']) {
+    session.setConfig('env', JSON.stringify({ dynamicType }));
+    const [row, box, tabs] = JSON.parse(session.screenJson()).body;
+    const metrics = box.c[0];
+    const stacked = dynamicType === 'accessibility2';
+    assert.equal(row.t, stacked ? 'stack' : 'row');
+    assert.equal(row.va, stacked ? undefined : 'center');
+    assert.equal(row.fit, undefined);
+    assert.equal(metrics.t, row.t);
+    assert.equal(tabs.fit, stacked ? 'wrap' : undefined);
+    assert.equal(tabs.c[0].s, stacked ? 'chip' : 'plain');
+    assert.equal(tabs.c[0].x, 'past');
+    const divider = metrics.c[1];
+    assert.deepEqual([divider.w, divider.h], stacked ? [undefined, 1] : [1, 24]);
+    assert.ok(session.tap(row.a, ''));
+  }
+  assert.ok(texts(JSON.parse(session.screenJson())).includes('count 3'));
+});

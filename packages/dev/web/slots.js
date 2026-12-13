@@ -395,6 +395,12 @@ function sized(nodeEl, slot, baseName) {
 
 export function renderSlot(slot, ctx) {
   const name = slot.slot || ''
+  // The editable photo hugs its native control. A placeholder label has a different
+  // intrinsic width, especially on Android where the fallback text itself scales.
+  if (name === 'avatar_edit' && ctx.big && !slot.box) {
+    const side = ctx.platform === 'android' ? 80 : 120
+    slot = { ...slot, box: [side, side] }
+  }
   const baseName = name.includes(':') ? name.slice(0, name.indexOf(':')) : name
   if (ctx?.slotMode === 'parity') {
     const p = el('div', 'm-slot-parity', `slot: ${name}`)

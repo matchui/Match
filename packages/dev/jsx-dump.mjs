@@ -91,7 +91,7 @@ function loadBundle(id) {
 }
 
 /** One JSX fixture to vector text. */
-export function renderJsxFixture(id, fixtureText, only = []) {
+export function renderJsxFixture(id, fixtureText, only = [], env) {
   let rootObj
   try {
     rootObj = JSON.parse(fixtureText)
@@ -116,6 +116,7 @@ export function renderJsxFixture(id, fixtureText, only = []) {
         if (!session.setConfig(key, raw)) throw new Error(`${id}/${name}: set_config ${key}: refused`)
       }
     }
+    if (env && !session.setConfig('env', JSON.stringify(env))) throw new Error(`${id}/${name}: env refused`)
     if (!session.update(factsJson)) throw new Error(`${id}/${name}: facts refused`)
     // A person can only tap what the current part has rendered; JSX closure actions
     // are registered during render, unlike the Rust cores' always-on action switch.
@@ -150,10 +151,10 @@ export function renderJsxFixture(id, fixtureText, only = []) {
   return `{"screen":${JSON.stringify(id)},"cases":[\n${cases.join(',\n')}\n]}\n`
 }
 
-export function renderJsxScreen(id, { cases = [], fixture } = {}) {
+export function renderJsxScreen(id, { cases = [], fixture, env } = {}) {
   ensureBundles([id])
   const fixturePath = fixture || path.join(fixturesDir, `${id}.json`)
-  return renderJsxFixture(id, fs.readFileSync(fixturePath, 'utf8'), cases)
+  return renderJsxFixture(id, fs.readFileSync(fixturePath, 'utf8'), cases, env)
 }
 
 export function checkJsxScreen(id, { cases = [], fixture } = {}) {
@@ -167,13 +168,13 @@ export function checkJsxScreen(id, { cases = [], fixture } = {}) {
   }
 }
 
-export function renderJsxBatch(ids, { cases = [] } = {}) {
+export function renderJsxBatch(ids, { cases = [], env } = {}) {
   ensureBundles(ids)
   const out = {}
   for (const id of ids) {
     const fixturePath = path.join(fixturesDir, `${id}.json`)
     if (!fs.existsSync(fixturePath)) continue
-    out[id] = JSON.parse(renderJsxFixture(id, fs.readFileSync(fixturePath, 'utf8'), cases))
+    out[id] = JSON.parse(renderJsxFixture(id, fs.readFileSync(fixturePath, 'utf8'), cases, env))
   }
   return out
 }
