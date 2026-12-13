@@ -21,6 +21,8 @@ const routes = {
   schema: path.join(root, 'packages/codegen/build.mjs'),
   regen: path.join(root, 'packages/codegen/regen.mjs'),
   dev: path.join(root, 'packages/dev/match-dev.mjs'),
+  facts: path.join(root, 'packages/codegen/generate-facts.mjs'),
+  'lint-vectors': path.join(root, 'packages/dev/lint-vectors.mjs'),
   dump: path.join(root, 'packages/dev/jsx-dump.mjs'),
 };
 
@@ -32,6 +34,8 @@ Commands:
   codegen      Emit Swift/Kotlin schema types (packages/codegen/build.mjs)
   regen        Regenerate schema from Rust core + platform types (packages/codegen/regen.mjs)
   dev          Fast render loop, studio, parity diff (packages/dev/match-dev.mjs)
+  facts        Generate JSX facts from the screen schema (--check for drift)
+  lint-vectors Validate saved wire trees and catalog use [screen ...] [--write-baseline]
   dump         Dump or check JSX golden vectors (packages/dev/jsx-dump.mjs)
 `);
   process.exit(cmd && cmd !== '-h' && cmd !== '--help' ? 1 : 0);

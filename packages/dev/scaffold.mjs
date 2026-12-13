@@ -1,6 +1,7 @@
 // Scaffold a JSX screen, its shared schema declarations and render fixtures.
 import fs from 'node:fs'
 import path from 'node:path'
+import { writeFacts } from '../codegen/facts.mjs'
 
 function toPascal(id) {
   return id.split('_').filter(Boolean).map((p) => p[0].toUpperCase() + p.slice(1)).join('')
@@ -35,6 +36,7 @@ function declareScreen(schema, spec) {
   schema.screens.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   schema[prefix + 'Facts'] = facts.map(f => ({
     key: f.key || toCamel(f.field), type: f.type === 'str' ? 'text' : f.type, doc: f.doc || '',
+    ...(f.fields ? { fields: f.fields } : {}),
   }))
   const actions = rows => rows.map(r => ({ name: r.name, fields: r.fields || r.args || [], doc: r.doc || '' }))
   schema[prefix + 'Taps'] = actions(taps)
@@ -61,7 +63,7 @@ function formatSchema(schema) {
   return '{\n' + lines.join(',\n') + '\n}\n'
 }
 
-function jsxTemplate(spec) {
+function jsxTemplate(spec, factsImport, hasReady) {
   const id = sanitizeId(spec.id)
   const pascal = toPascal(id)
   const titleKey = spec.titleKey || 'common.title'
@@ -69,17 +71,15 @@ function jsxTemplate(spec) {
   const cmd = spec.commands && spec.commands.length ? spec.commands[0].name : `${id}_done`
   return `// Match JSX bundle for \`${id}\`; its contract lives in the shared Match schema.
 
+import type { ScreenFacts } from '${factsImport}';
 import { createMatchBundle, emitCommand, keyText, useAction } from 'match-jsx';
 import { Button, Card, Screen, Text } from 'match-jsx/components';
 
-export interface ${pascal}Facts {
-  ready?: boolean;
-  title?: string;
-}
+export type ${pascal}Facts = ScreenFacts<'${id}'>;
 
 function ${pascal}({ facts }: { facts: ${pascal}Facts }) {
   useAction('${tap}', () => emitCommand('${cmd}'));
-  if (!facts.ready) {
+${hasReady ? `  if (!facts.ready) {
     return (
       <Screen>
         <Text k="${titleKey}" style="title" />
@@ -87,7 +87,7 @@ function ${pascal}({ facts }: { facts: ${pascal}Facts }) {
       </Screen>
     );
   }
-  return (
+` : ''}  return (
     <Screen foot={[<Button action="${tap}" style="primary" fill label={keyText('common.continue_button', 'button')} />]}>
       <Text k="${titleKey}" style="title" />
       <Card id="main">
@@ -105,13 +105,14 @@ export default createMatchBundle<${pascal}Facts>({
 `
 }
 
-function fixtureTemplate(spec) {
-  const cases = spec.cases && spec.cases.length
-    ? spec.cases
-    : [
-        { name: 'loading', facts: { ready: false, title: '' } },
-        { name: 'ready', facts: { ready: true, title: toPascal(spec.id) } },
-      ]
+function fixtureTemplate(spec, fields) {
+  const cases = spec.cases?.length ? spec.cases : []
+  if (!cases.length) {
+    const ready = fields.some(f => f.key === 'ready' && f.type === 'flag')
+    const title = fields.some(f => f.key === 'title' && f.type === 'text')
+    if (ready) cases.push({ name: 'loading', facts: { ready: false, ...(title && { title: '' }) } })
+    cases.push({ name: 'ready', facts: { ...(ready && { ready: true }), ...(title && { title: toPascal(spec.id) }) } })
+  }
   return JSON.stringify({ cases }, null, 2) + '\n'
 }
 
@@ -120,7 +121,11 @@ function fixtureTemplate(spec) {
  * specs: [{ id, doc?, titleKey?, facts?, taps?, commands?, slots?, cases? }]
  * screensDir: where the JSX screens live (match.config.json "screens").
  */
-export function scaffoldBatch(root, specs, { force = false, screensDir = path.join(root, 'match-screens/screens'), schemaPath = path.join(root, 'Shared/match-ui-schema.json') } = {}) {
+export function scaffoldBatch(root, specs, {
+  force = false, screensDir = path.join(root, 'match-screens/screens'),
+  schemaPath = path.join(root, 'Shared/match-ui-schema.json'), fixturesDir = path.join(root, 'Tests/match-fixtures'),
+  factsTypes = path.join(root, 'match-screens/generated/facts.d.ts'), extraFacts = [],
+} = {}) {
   const schema = JSON.parse(fs.readFileSync(schemaPath, 'utf8'))
   let changed = false
   const created = []
@@ -129,14 +134,18 @@ export function scaffoldBatch(root, specs, { force = false, screensDir = path.jo
     const spec = typeof raw === 'string' ? { id: raw } : raw
     const id = sanitizeId(spec.id)
     if (declareScreen(schema, spec)) changed = true
-    const fxPath = path.join(root, 'Tests/match-fixtures', `${id}.json`)
+    const prefix = schema.screens.find(screen => screen.id === id).prefix
+    const fields = schema[prefix + 'Facts']
+    const fxPath = path.join(fixturesDir, `${id}.json`)
     const jsxPath = path.join(screensDir, id, 'index.tsx')
 
     if (!force && fs.existsSync(jsxPath)) {
       skipped.push(path.relative(root, jsxPath))
     } else {
       fs.mkdirSync(path.dirname(jsxPath), { recursive: true })
-      fs.writeFileSync(jsxPath, jsxTemplate(spec))
+      const relative = path.relative(path.dirname(jsxPath), factsTypes).split(path.sep).join('/').replace(/\.d\.ts$/, '')
+      const hasReady = fields.some(field => field.key === 'ready' && field.type === 'flag')
+      fs.writeFileSync(jsxPath, jsxTemplate(spec, relative.startsWith('.') ? relative : './' + relative, hasReady))
       created.push(path.relative(root, jsxPath))
     }
 
@@ -144,7 +153,7 @@ export function scaffoldBatch(root, specs, { force = false, screensDir = path.jo
       skipped.push(path.relative(root, fxPath))
     } else {
       fs.mkdirSync(path.dirname(fxPath), { recursive: true })
-      fs.writeFileSync(fxPath, fixtureTemplate(spec))
+      fs.writeFileSync(fxPath, fixtureTemplate(spec, fields))
       created.push(path.relative(root, fxPath))
     }
   }
@@ -152,5 +161,6 @@ export function scaffoldBatch(root, specs, { force = false, screensDir = path.jo
     fs.writeFileSync(schemaPath, formatSchema(schema))
     created.push(path.relative(root, schemaPath))
   }
+  if (writeFacts(schema, factsTypes, extraFacts)) created.push(path.relative(root, factsTypes))
   return { created, skipped }
 }

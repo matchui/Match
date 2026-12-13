@@ -1,0 +1,7 @@
+[package]
+name = "match-contract"
+version = "0.1.0"
+edition = "2021"
+description = "Match wire schema, JSON facts and screen sessions for no_std hosts"
+license = "MIT"
+publish = false

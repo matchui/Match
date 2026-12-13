@@ -191,11 +191,25 @@ object AppDevFeedback {
     }
 
     /** Open the feedback screen when the phone is shaken. */
-    @JvmStatic var shakeEnabled: Boolean = true
+    @JvmStatic @Volatile var shakeEnabled: Boolean = true
+        set(value) {
+            if (field == value) return
+            field = value
+            main.post { refreshShake() }
+        }
+
+    /** The visible Settings page can offer opt-in without enabling feedback globally. */
+    var onShakeWhileDisabled: (() -> Unit)? = null
         set(value) {
             field = value
-            main.post { if (value) resumed()?.let { Shake.register(it) } else Shake.unregister() }
+            refreshShake()
         }
+
+    private fun refreshShake() {
+        val activity = resumed()
+        if (activity != null && (shakeEnabled || onShakeWhileDisabled != null)) Shake.register(activity)
+        else Shake.unregister()
+    }
 
     @Volatile private var app: Application? = null
     @Volatile private var key: String? = null
@@ -270,7 +284,7 @@ object AppDevFeedback {
             if (isResumed && current?.get() === activity) return
             current = WeakReference(activity)
             isResumed = true
-            if (shakeEnabled) Shake.register(activity)
+            refreshShake()
             flushOutbox()
             fetchReplies()
             fetchPushes()
@@ -314,7 +328,9 @@ object AppDevFeedback {
             if (manager != null) return
             val sm = context.applicationContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return
             val sensor = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return
-            if (sm.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)) manager = sm
+            // At ~60 ms the half-second window still holds eight samples.
+            // A game-rate request also speeds up fused compass delivery on Android.
+            if (sm.registerListener(this, sensor, SensorManager.SENSOR_DELAY_UI)) manager = sm
         }
 
         fun unregister() {
@@ -337,7 +353,9 @@ object AppDevFeedback {
                 val now = SystemClock.elapsedRealtime()
                 if (now - last < DEBOUNCE_MS) return
                 last = now
-                resumed()?.let { open(it) }
+                val activity = resumed() ?: return
+                if (shakeEnabled) open(activity)
+                else if (!showing && activity.hasWindowFocus()) onShakeWhileDisabled?.invoke()
             }
         }
 
@@ -1602,7 +1620,7 @@ object AppDevFeedback {
                 listBox.gravity = Gravity.CENTER
                 listBox.addView(ImageView(activity).apply { setImageDrawable(Icon(Icon.CHAT, c.onSurfaceVariant)) }, LinearLayout.LayoutParams(dp(48), dp(48)))
                 listBox.addView(TextView(activity).apply {
-                    text = "No feedback yet. Shake your phone to send some."
+                    text = if (shakeEnabled) "No feedback yet. Shake your phone to send some." else "No feedback yet."
                     setTextColor(c.onSurfaceVariant)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
                     gravity = Gravity.CENTER
@@ -2348,7 +2366,7 @@ object AppDevFeedback {
             .setPositiveButton("Try it") { _, _ ->
                 loadPush(c, push) { err ->
                     val a = resumed() ?: return@loadPush
-                    Toast.makeText(a, if (err != null) "Couldn’t update: $err" else "You’re trying the update. Shake to tell $name how it is.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(a, if (err != null) "Couldn’t update: $err" else if (shakeEnabled) "You’re trying the update. Shake to tell $name how it is." else "You’re trying the update.", Toast.LENGTH_LONG).show()
                 }
             }.show()
     }

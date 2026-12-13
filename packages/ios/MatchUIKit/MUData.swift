@@ -166,9 +166,28 @@ public final class MatchData: @unchecked Sendable {
         }
     }
 
+    /// Many records at once (a sync): `puts` replace their records (each has its `id`), `deletes`
+    /// are ids. One change, one redraw; an invalid record writes nothing. `docs` collections only.
+    public func apply(_ collection: String, puts: [[String: Any]], deletes: [String]) throws {
+        do {
+            try write(collection) { _ in
+                _ = try self.call(["op": "apply", "c": collection, "put": puts, "delete": deletes])
+            }
+        } catch {
+            touch(collection) // a disk error part way keeps what was written; show it
+            throw error
+        }
+    }
+
     /// A `native` collection's rows changed outside this store (the platform wrote them).
     public func touch(_ collection: String) {
-        lock.withLock { rev &+= 1 }
+        lock.withLock {
+            if held[collection]?.kind == "docs" {
+                do { _ = try call(["op": "touch", "c": collection]) }
+                catch { NSLog("[MatchData] touch failed: %@", error.localizedDescription) }
+            }
+            rev &+= 1
+        }
         announce(collection)
     }
 
@@ -178,18 +197,30 @@ public final class MatchData: @unchecked Sendable {
     /// binding with an `id`). A binding on a collection this app lacks, or may not read, is left
     /// out, so the bundle sees it as not ready and draws its fallback.
     public func bindingsJSON(_ bindings: [String: [String: Any]], subject: [String: String]) -> String {
-        var out: [String: Any] = [:]
-        for (name, query) in bindings {
-            guard let from = query["from"] as? String, let c = collections[from], c.access != "none" else { continue }
-            let q = Self.substitute(query, subject: subject)
+        let encoder = JSONEncoder()
+        let parts = bindings.keys.sorted().compactMap { name -> String? in
+            guard var q = bindings[name], let from = q.removeValue(forKey: "from") as? String,
+                  let c = collections[from], c.access != "none" else { return nil }
+            q = Self.substitute(q, subject: subject)
             do {
-                out[name] = try self.query(q) ?? NSNull()
+                let key = String(decoding: try encoder.encode(name), as: UTF8.self)
+                if c.kind == "docs", q["id"] == nil {
+                    let raw = try lock.withLock { try request(["op": "binding", "c": from, "q": q]) }
+                    if raw.first == "[" { return key + ":" + raw }
+                    // Quarantined records must still be reported.
+                    let result = try decode(raw)
+                    return key + ":" + String(decoding: try JSONSerialization.data(withJSONObject: result["rows"] ?? []), as: UTF8.self)
+                }
+                q["from"] = from
+                let value = try query(q) ?? NSNull()
+                let data = try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .fragmentsAllowed])
+                return key + ":" + String(decoding: data, as: UTF8.self)
             } catch {
                 NSLog("[MatchData] binding %@ on %@ failed: %@", name, from, error.localizedDescription)
+                return nil
             }
         }
-        guard let data = try? JSONSerialization.data(withJSONObject: out, options: [.sortedKeys]) else { return "{}" }
-        return String(decoding: data, as: UTF8.self)
+        return "{" + parts.joined(separator: ",") + "}"
     }
 
     /// Replaces every `$subject.<field>` string by the subject's field (a missing one by "").
@@ -230,13 +261,20 @@ public final class MatchData: @unchecked Sendable {
     }
 
     /// One request to the shared store; throws its error.
-    private func call(_ request: [String: Any]) throws -> [String: Any] {
+    private func call(_ body: [String: Any]) throws -> [String: Any] {
+        try decode(request(body))
+    }
+
+    private func request(_ request: [String: Any]) throws -> String {
         guard let engine else { throw MatchDataError("Match Data is not open") }
         guard JSONSerialization.isValidJSONObject(request),
               let body = try? JSONSerialization.data(withJSONObject: request) else {
             throw MatchDataError("the request is not JSON")
         }
-        let answer = engine(String(decoding: body, as: UTF8.self))
+        return engine(String(decoding: body, as: UTF8.self))
+    }
+
+    private func decode(_ answer: String) throws -> [String: Any] {
         guard let res = (try? JSONSerialization.jsonObject(with: Data(answer.utf8))) as? [String: Any] else {
             throw MatchDataError("the store gave no answer")
         }

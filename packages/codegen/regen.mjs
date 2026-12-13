@@ -17,8 +17,10 @@ const run = (cmd, args, env = {}) => execFileSync(cmd, args, { cwd: root, stdio:
 
 run('cargo', ['test', '--quiet', '--manifest-path', path.relative(root, cfg.rust.workspace), '-p', cfg.rust.corePackage, '--test', 'match_schema'], { NAV_MATCH_SCHEMA_WRITE: '1' })
 run(process.execPath, [path.join(here, 'build.mjs')])
+const facts = cfg.raw.codegen?.factsTypes
+if (facts) run(process.execPath, [path.join(here, 'generate-facts.mjs')])
 if (process.argv.includes('--stage')) {
   const schemaRel = path.relative(root, cfg.schema)
-  const files = [schemaRel]
+  const files = facts ? [schemaRel, path.relative(root, cfg.codegen.factsTypes)] : [schemaRel]
   run('git', ['add', '--', ...files.filter((f) => fs.existsSync(path.join(root, f)))])
 }

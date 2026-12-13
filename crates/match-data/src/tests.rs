@@ -1869,3 +1869,91 @@ fn call_is_safe_from_several_threads() {
     assert_eq!(tmp.names("support/trails").len(), 100);
     crate::reset_for_tests();
 }
+
+#[test]
+fn apply_writes_a_batch_as_one_change_or_nothing() {
+    let tmp = Tmp::new();
+    let mut store = open(&tmp);
+    ok(&mut store, r#"{"op":"put","c":"notes","id":"old","doc":{"title":"Old","done":false}}"#);
+    let rev = ok(&mut store, r#"{"op":"revs"}"#).get("revs").unwrap().get("notes").and_then(Value::as_i64).unwrap();
+
+    // One bad record: nothing is written, nothing deleted, no revision.
+    let message = err(&mut store, r#"{"op":"apply","c":"notes",
+        "put":[{"id":"a","title":"A","done":true},{"id":"b","done":"no"}],"delete":["old"]}"#);
+    assert!(message.starts_with("b: "), "{message}");
+    assert!(ok(&mut store, r#"{"op":"get","c":"notes","id":"a"}"#).get("doc") == Some(&Value::Null));
+    assert!(ok(&mut store, r#"{"op":"get","c":"notes","id":"old"}"#).get("doc") != Some(&Value::Null));
+
+    let done = ok(&mut store, r#"{"op":"apply","c":"notes",
+        "put":[{"id":"a","title":"A","done":true},{"id":"b","title":"B","done":false}],"delete":["old","never"]}"#);
+    assert_eq!(done.get("rev").and_then(Value::as_i64), Some(rev + 1));
+    assert_eq!(done.get("put").and_then(Value::as_i64), Some(2));
+    assert_eq!(done.get("deleted").and_then(Value::as_i64), Some(1));
+    assert_eq!(row_ids(&ok(&mut store, r#"{"op":"query","c":"notes","q":{}}"#)), vec!["a", "b"]);
+}
+
+#[test]
+fn managed_query_cache_tracks_mutations_and_touch() {
+    let tmp = Tmp::new();
+    let mut store = open_with(&tmp, r#"{"collections":[{"name":"trails","kind":"docs","root":"support","cacheQueries":true}]}"#);
+    let q = j(r#"{"op":"query","c":"trails","q":{"select":["name"]}}"#);
+    let empty = store.query_json(&q);
+    ok(&mut store, r#"{"op":"put","c":"trails","id":"a","doc":{"name":"first"}}"#);
+    assert!(store.query_json(&q).contains("first"));
+    ok(&mut store, r#"{"op":"patch","c":"trails","id":"a","doc":{"name":"second"}}"#);
+    assert!(store.query_json(&q).contains("second"));
+    ok(&mut store, r#"{"op":"apply","c":"trails","delete":["a"],"put":[{"id":"b","name":"third"}]}"#);
+    let third = store.query_json(&q);
+    assert!(third.contains("third") && !third.contains("second"));
+    tmp.write("support/trails/external.json", r#"{"name":"outside"}"#);
+    assert_eq!(store.query_json(&q), third);
+    ok(&mut store, r#"{"op":"touch","c":"trails"}"#);
+    assert!(store.query_json(&q).contains("outside"));
+    ok(&mut store, r#"{"op":"delete","c":"trails","id":"b"}"#);
+    ok(&mut store, r#"{"op":"delete","c":"trails","id":"external"}"#);
+    assert_eq!(store.query_json(&q), empty);
+}
+
+#[test]
+fn binding_reuses_projected_rows_and_preserves_errors() {
+    let tmp = Tmp::new();
+    let mut store = open_with(&tmp, r#"{"collections":[
+        {"name":"items","kind":"docs","access":"read","cacheQueries":true},
+        {"name":"hidden","kind":"docs","access":"none","cacheQueries":true}
+    ]}"#);
+    let query = j(r#"{"op":"binding","c":"items","q":{"select":["name"]}}"#);
+    let normal = j(r#"{"op":"query","c":"items","q":{"select":["name"]}}"#);
+    ok(&mut store, r#"{"op":"put","c":"items","id":"x","doc":{"name":"山","other":true}}"#);
+    let rows = store.query_json(&query);
+    assert_eq!(j(&rows), j(r#"[{"id":"x","name":"山"}]"#));
+    assert_eq!(j(&store.query_json(&normal)).get("rows"), Some(&j(&rows)));
+    assert!(store.query_json(&j(r#"{"op":"binding","c":"hidden"}"#)).contains(r#""ok":false"#));
+    assert!(store.query_json(&j(r#"{"op":"binding","c":"items","q":{"bogus":true}}"#)).contains(r#""ok":false"#));
+    tmp.write("support/items/bad.json", "broken");
+    ok(&mut store, r#"{"op":"touch","c":"items"}"#);
+    assert!(store.query_json(&query).contains("quarantined"));
+    assert_eq!(store.query_json(&query), rows);
+}
+
+#[test]
+fn managed_cold_index_matches_uncached_pages_and_recovers_from_bad_files() {
+    let tmp = Tmp::new();
+    for i in 0..160 {
+        tmp.write(&format!("support/items/{i}.json"), &format!(r#"{{"n":{},"other":"drop"}}"#, i % 7));
+    }
+    let spec = r#"{"collections":[{"name":"items","kind":"docs","root":"support","cacheQueries":true}]}"#;
+    let mut managed = open_with(&tmp, spec);
+    let mut plain = open_with(&tmp, &spec.replace("true", "false"));
+    let q = j(r#"{"op":"query","c":"items","q":{"order":"-n","select":["n"],"offset":3,"limit":9}}"#);
+    let expected = plain.query_json(&q);
+    tmp.write("support/items/broken.json", "{");
+    assert!(managed.query_json(&q).contains("quarantined"));
+    assert_eq!(managed.query_json(&q), expected);
+    let parsed = managed.parses("items");
+    let other = j(r#"{"op":"query","c":"items","q":{"select":["other"]}}"#);
+    assert_eq!(managed.query_json(&other), plain.query_json(&other));
+    assert_eq!(managed.parses("items"), parsed);
+    tmp.write("support/items/42.json", r#"{"n":99}"#);
+    ok(&mut managed, r#"{"op":"touch","c":"items"}"#);
+    assert_eq!(managed.query_json(&q), plain.query_json(&q));
+}

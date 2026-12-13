@@ -1,0 +1,9 @@
+[package]
+name = "match-macros"
+version = "0.1.0"
+edition = "2021"
+description = "Compile-time Match contract, i18n, and command macros for Rust hosts (zero external deps)"
+publish = false
+
+[lib]
+proc-macro = true

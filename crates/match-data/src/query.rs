@@ -147,6 +147,20 @@ impl Query {
             .collect()
     }
 
+    // A managed collection already owns the documents. Sort references and
+    // clone only the fields on the requested page.
+    pub(crate) fn cached_rows<'a>(&self, rows: impl Iterator<Item = &'a Value>) -> Vec<Value> {
+        let mut kept: Vec<_> = rows
+            .filter(|row| row.as_object().is_some_and(|map| self.matches(map)))
+            .collect();
+        kept.sort_unstable_by(|a, b| self.compare(a, b));
+        kept.into_iter()
+            .skip(self.offset)
+            .take(self.limit.unwrap_or(usize::MAX))
+            .map(|row| self.project_ref(row))
+            .collect()
+    }
+
     fn compare(&self, a: &Value, b: &Value) -> Ordering {
         let (Some(a), Some(b)) = (a.as_object(), b.as_object()) else {
             return Ordering::Equal;
@@ -162,11 +176,13 @@ impl Query {
 
     /// Applies `select` to one record.
     pub fn project(&self, row: Value) -> Value {
-        let Some(paths) = &self.select else {
-            return row;
-        };
-        let Some(map) = row.as_object() else {
-            return row;
+        if self.select.is_none() { return row; }
+        self.project_ref(&row)
+    }
+
+    fn project_ref(&self, row: &Value) -> Value {
+        let (Some(paths), Some(map)) = (&self.select, row.as_object()) else {
+            return row.clone();
         };
         let mut out = Map::new();
         if let Some(id) = map.get("id") {

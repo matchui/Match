@@ -811,7 +811,7 @@ extension AppDevFeedback {
         alert.addAction(UIAlertAction(title: "Try it", style: .default) { _ in
             Task { @MainActor in
                 if let error = await applyPush(push) { banner(.failed, title: "Couldn\u{2019}t update", subtitle: error) }
-                else { banner(.sent, title: "You\u{2019}re trying the update", subtitle: "Shake to tell \(appName) how it is.") }
+                else { banner(.sent, title: "You\u{2019}re trying the update", subtitle: AppDevFeedback.shakeEnabled ? "Shake to tell \(appName) how it is." : "") }
             }
         })
         top.present(alert, animated: true)
@@ -2019,7 +2019,7 @@ final class ThreadsViewController: UITableViewController {
         }
         let failed = error != nil
         let message = UILabel()
-        message.text = error ?? "No feedback yet. Shake your phone to send some."
+        message.text = error ?? (AppDevFeedback.shakeEnabled ? "No feedback yet. Shake your phone to send some." : "No feedback yet.")
         message.font = .systemFont(ofSize: 15)
         message.textColor = .secondaryLabel
         message.textAlignment = .center

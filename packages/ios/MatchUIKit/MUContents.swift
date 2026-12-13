@@ -7,6 +7,7 @@ import MatchCore
     static func make(_ kind: MUKind, host: MUNodeView) -> MUContent {
         switch kind {
         case .vstack: return MUStackContent(host: host, mode: .v)
+        case .windowList: return MUWindowList(host: host)
         case .vlist, .sticky: return MUStackContent(host: host, mode: .list)
         case .zstack: return MUStackContent(host: host, mode: .z)
         case .row: return MURowContent(host: host)

@@ -405,3 +405,103 @@ final class MUTableContent: MUContent {
     override func measure(_ p: MUProposal) -> CGSize { CGSize(width: p.w ?? 320, height: p.h ?? 220) }
     override func layout(_ rect: CGRect, inner: CGRect) { box.table?.frame = rect }
 }
+
+// Nested feeds live inside the page's scroll view. Keep exact offsets so the
+// surrounding page, its scrollbar and jumps don't shift as rows enter view.
+final class MUWindowList: MUContent {
+    private var nodes: [MatchNode] = []
+    private var sizes: [CGSize?] = []
+    private var frames: [CGRect] = []
+    private var width: CGFloat?
+    private var gap: CGFloat = 0
+    private var origin = CGPoint.zero
+    private var mounted: Range<Int>?
+    private weak var scroll: UIScrollView?
+    private var observation: NSKeyValueObservation?
+    override var greedyW: Bool { true }
+
+    override func configure(_ node: MatchNode) {
+        guard case .list(let list) = node.kind else { return }
+        let next = list.children ?? []
+        sizes = next.indices.map { i in
+            nodes.indices.contains(i) && nodes[i] == next[i] ? sizes[i] : nil
+        }
+        gap = CGFloat(list.gap ?? 10)
+        nodes = next
+        mounted = nil
+        frames.removeAll(keepingCapacity: true)
+    }
+
+    override func traitsChanged() {
+        sizes = Array(repeating: nil, count: nodes.count)
+        mounted = nil
+    }
+
+    override func measure(_ p: MUProposal) -> CGSize {
+        if width != p.w { width = p.w; traitsChanged() }
+        // A single detached sizing view per consecutive row kind. On append
+        // only new or changed rows need measuring.
+        var probe: MUNodeView?
+        var w = p.w ?? 0, y: CGFloat = 0
+        frames.removeAll(keepingCapacity: true)
+        for i in nodes.indices {
+            if sizes[i] == nil {
+                if let v = probe, v.kind == MUKind.of(nodes[i]) {
+                    v.update(nodes[i], env: childEnv())
+                } else {
+                    probe = MUNodeView(node: nodes[i], env: childEnv(), ctx: ctx)
+                }
+                sizes[i] = probe?.measure(MUProposal(p.w))
+            }
+            let size = sizes[i] ?? .zero
+            frames.append(CGRect(origin: CGPoint(x: 0, y: y), size: size))
+            w = max(w, size.width)
+            y += size.height + gap
+        }
+        return CGSize(width: w, height: max(0, y - gap))
+    }
+
+    override func layout(_ rect: CGRect, inner: CGRect) {
+        _ = measure(MUProposal(inner.width))
+        origin = CGPoint(x: inner.minX, y: rect.minY)
+        var ancestor = host.superview
+        while let view = ancestor, !(view is UIScrollView) { ancestor = view.superview }
+        let parent = ancestor as? UIScrollView
+        if scroll !== parent {
+            scroll = parent
+            observation = parent?.observe(\.contentOffset) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.updateWindow() }
+            }
+        }
+        mounted = nil
+        updateWindow()
+    }
+
+    private func updateWindow() {
+        guard frames.count == nodes.count else { return }
+        var lo = 0, hi = nodes.count
+        if let scroll, scroll.bounds.height > 0, !UIAccessibility.isVoiceOverRunning {
+            let bounds = host.convert(scroll.bounds, from: scroll).offsetBy(dx: 0, dy: -origin.y).insetBy(dx: 0, dy: -320)
+            func first(_ test: (CGRect) -> Bool) -> Int {
+                var low = 0, high = frames.count
+                while low < high {
+                    let mid = (low + high) / 2
+                    if test(frames[mid]) { high = mid } else { low = mid + 1 }
+                }
+                return low
+            }
+            lo = first { $0.maxY >= bounds.minY }
+            hi = max(lo, first { $0.minY > bounds.maxY })
+        }
+        let range = lo..<hi
+        guard mounted != range else { return }
+        mounted = range
+        ctx.enter()
+        host.setKids(Array(nodes[range]), env: childEnv())
+        for (i, child) in zip(range, kids) {
+            let f = frames[i]
+            _ = child.measure(MUProposal(width))
+            child.place(f.offsetBy(dx: origin.x, dy: origin.y))
+        }
+    }
+}

@@ -53,6 +53,7 @@ that is refused leaves the store as it was.
 | `{"op":"patch","c":C,"id":ID,"doc":{…}}` | `{"ok":true,"rev":N}`. Shallow merge, `null` removes a key, creates a missing record. `id` and `_v` in the patch are ignored |
 | `{"op":"delete","c":C,"id":ID}` | `{"ok":true,"rev":N,"existed":true\|false}` |
 | `{"op":"ids","c":C}` | `{"ok":true,"ids":[…sorted…]}` |
+| `{"op":"apply","c":C,"put":[{"id":…,…}],"delete":[ids]}` | `{"ok":true,"rev":N,"put":P,"deleted":D}`. A batch as one change: every put is checked first (an invalid one is named and nothing is written; a disk error part way keeps what was written), then all are written and deleted, and the revision goes up once. A put replaces its record |
 | `{"op":"query","c":C,"q":{…}}` | `{"ok":true,"rows":[…]}`, or `{"ok":true,"doc":{…}\|null}` when `q.id` is set |
 | `{"op":"eval","rows":[…],"q":{…}}` | The same as `query`, over the caller's rows. Works before `open` |
 | `{"op":"append","c":C,"id":ID,"line":V}` | `{"ok":true,"rev":N}`. Log only |
@@ -127,9 +128,20 @@ that is refused leaves the store as it was.
   integer) is moved to `<dir>/.quarantine/<file name>` (then `<file name>.1`, `.2`, … so
   nothing is ever overwritten or deleted) and the response reports its id. It is never
   returned as an empty record. If it cannot be moved, the request fails.
-- Other code may write the same files. The directory is listed on every query, and a parsed
+- By default other code may write the same files. The directory is listed on every query, and a parsed
   record is reused only while its file's modification time and length are unchanged and the
   file had been still for two seconds when it was read.
+
+- A docs collection with `"cacheQueries": true` relies on every writer using this store or
+  issuing `touch` after external changes. Cached records skip file metadata checks. The JSON
+  API caches two successful list responses per collection (up to 2 MiB each, query key up to
+  4 KiB). A revision change clears those responses. A `touch` clears parsed records too.
+  Errors and quarantine reports always bypass the response cache.
+
+  Native screen bindings use the internal `binding` operation for readable document lists.
+  A clean read returns the encoded row array directly. It shares the cached rows with
+  `query`, which wraps them in the usual response object. Errors and quarantine reports
+  keep their normal response object so the host can report them.
 
 ## Tests
 

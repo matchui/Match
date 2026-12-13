@@ -146,6 +146,8 @@ export function t<K extends Key>(key: K, ...args: CatalogArgs[K]): MatchTextWire
 
 /** Joins multiple MatchTextWire items into one single flowing text paragraph
  *  using `radio.meta_pair` (`%1$s · %2$s`) so bullets never orphan across wraps. */
+export function joinText(parts: [MatchTextWire, ...MatchTextWire[]], style?: TextStyle, tone?: Tone): MatchTextWire;
+export function joinText(parts: MatchTextWire[], style?: TextStyle, tone?: Tone): MatchTextWire | null;
 export function joinText(
   parts: MatchTextWire[],
   style: TextStyle = 'caption',
@@ -1207,6 +1209,7 @@ function renderIntrinsic(
     }
     case 'card': {
       base.t = 'stack';
+      if (props.align) base.align = props.align;
       const c: MatchNodeWire[] = [];
       flattenChildren(props.children, ctx, c);
       const a = registerTap(ctx, props.onTap, props.action, base.id, props.arg);
@@ -1834,6 +1837,8 @@ function renderIntrinsic(
       const c: MatchNodeWire[] = [];
       flattenChildren(props.children, ctx, c);
       if (props.dir && props.dir !== 'v') base.dir = props.dir;
+      // An unknown vertical direction falls through to a plain column on older hosts.
+      else if (props.virtualized && c.length > 16) base.dir = 'window';
       if (props.cols) base.cols = props.cols;
       if (props.minItemW !== undefined) base.miw = props.minItemW;
       if (props.gap !== undefined) base.gap = props.gap;

@@ -33,6 +33,10 @@ impl Map {
         }
     }
 
+    pub(crate) fn into_entries(self) -> Vec<(String, Value)> {
+        self.entries
+    }
+
     pub fn len(&self) -> usize {
         self.entries.len()
     }

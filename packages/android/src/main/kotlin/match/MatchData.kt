@@ -152,9 +152,25 @@ object MatchData {
         else call(JSONObject().put("op", "delete").put("c", collection).put("id", id))
     }
 
+    /**
+     * Many records at once (a sync): [puts] replace their records (each has its `id`), [deletes]
+     * are ids. One change, one redraw; an invalid record writes nothing. `docs` collections only.
+     */
+    fun apply(collection: String, puts: JSONArray, deletes: JSONArray) {
+        try {
+            write(collection) { call(JSONObject().put("op", "apply").put("c", collection).put("put", puts).put("delete", deletes)) }
+        } catch (e: MatchDataException) {
+            touch(collection) // a disk error part way keeps what was written; show it
+            throw e
+        }
+    }
+
     /** A `native` collection's rows changed outside this store (the platform wrote them). */
     fun touch(collection: String) {
-        synchronized(lock) { rev++ }
+        synchronized(lock) {
+            if (held[collection]?.kind == "docs") call(JSONObject().put("op", "touch").put("c", collection))
+            rev++
+        }
         announce(collection)
     }
 
@@ -166,15 +182,20 @@ object MatchData {
      * out, so the bundle sees it as not ready and draws its fallback.
      */
     fun bindingsJson(bindings: Map<String, String>, subject: Map<String, String>): String {
-        val out = JSONObject()
-        for ((name, queryJson) in bindings.toSortedMap()) {
-            val query = runCatching { JSONObject(queryJson) }.getOrNull() ?: continue
-            val c = collections[query.optString("from")] ?: continue
-            if (c.access == "none") continue
-            runCatching { out.put(name, query(substitute(query, subject) as JSONObject) ?: JSONObject.NULL) }
-                .onFailure { Log.w("MatchData", "binding $name on ${c.name} failed: ${it.message}") }
-        }
-        return out.toString()
+        return bindings.toSortedMap().mapNotNull { (name, json) ->
+            val q = runCatching { substitute(JSONObject(json), subject) as JSONObject }.getOrNull() ?: return@mapNotNull null
+            val c = collections[q.optString("from")] ?: return@mapNotNull null
+            if (c.access == "none") return@mapNotNull null
+            runCatching {
+                val value = if (c.kind == "docs" && !q.has("id")) {
+                    q.remove("from")
+                    val req = JSONObject().put("op", "binding").put("c", c.name).put("q", q)
+                    val raw = synchronized(lock) { request(req) }
+                    if (raw.startsWith("[")) raw else decode(raw).getJSONArray("rows").toString()
+                } else (query(q) ?: JSONObject.NULL).toString()
+                JSONObject.quote(name) + ":" + value
+            }.onFailure { Log.w("MatchData", "binding $name on ${c.name} failed: ${it.message}") }.getOrNull()
+        }.joinToString(",", "{", "}")
     }
 
     /** Replaces every `$subject.<field>` string by the subject's field (a missing one by ""). */
@@ -204,9 +225,13 @@ object MatchData {
     }
 
     /** One request to the shared store; throws its error. */
-    private fun call(request: JSONObject): JSONObject {
-        val run = engine ?: throw MatchDataException("Match Data is not open")
-        val res = runCatching { JSONObject(run(request.toString())) }.getOrNull()
+    private fun call(body: JSONObject): JSONObject = decode(request(body))
+
+    private fun request(body: JSONObject): String =
+        engine?.invoke(body.toString()) ?: throw MatchDataException("Match Data is not open")
+
+    private fun decode(raw: String): JSONObject {
+        val res = runCatching { JSONObject(raw) }.getOrNull()
             ?: throw MatchDataException("the store gave no answer")
         if (!res.optBoolean("ok")) throw MatchDataException(res.optString("error").ifEmpty { "the store refused" })
         res.optJSONArray("quarantined")?.takeIf { it.length() > 0 }?.let { Log.w("MatchData", "unreadable records set aside: $it") }

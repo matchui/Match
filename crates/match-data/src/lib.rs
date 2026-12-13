@@ -28,9 +28,13 @@ pub fn call(request_json: &str) -> String {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     // Nothing here is meant to panic; if something does, it is still an error response.
-    let response = catch_unwind(AssertUnwindSafe(|| dispatch(&mut guard, &req)))
-        .unwrap_or_else(|_| store::error_response("internal error (panic)"));
-    response.to_json()
+    catch_unwind(AssertUnwindSafe(|| {
+        if let (Some("query" | "binding"), Some(store)) = (req.get("op").and_then(Value::as_str), guard.as_mut()) {
+            return store.query_json(&req);
+        }
+        dispatch(&mut guard, &req).to_json()
+    }))
+    .unwrap_or_else(|_| store::error_response("internal error (panic)").to_json())
 }
 
 fn dispatch(slot: &mut Option<Store>, req: &Value) -> Value {

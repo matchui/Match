@@ -56,13 +56,15 @@ if (!fs.existsSync(exe) || !fs.existsSync(stampFile) || fs.readFileSync(stampFil
 
 // --vectors <dir> [--screens a,b]: screens come from recorded vector files ({cases:[{name, screen}]}) instead of
 // an app bundle, e.g. onlyTrails' Tests/match-ui-vectors. No JS runs, so the live scenarios are skipped.
+const toggle = argv.includes('--switch') && JSON.parse(fs.readFileSync(opt('switch'), 'utf8'))
+const inputs = argv.includes('--inputs') && JSON.parse(fs.readFileSync(opt('inputs'), 'utf8'))
 const vectors = opt('vectors', '')
 const vecScreens = vectors ? (opt('screens', '') ? opt('screens').split(',') : fs.readdirSync(vectors).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5))) : []
 const vecCases = vecScreens.map((id) => ({ id, cases: JSON.parse(fs.readFileSync(path.join(vectors, id + '.json'), 'utf8')).cases.filter((c) => c.screen && (c.screen.body || []).length) }))
-const bundle = vectors ? '' : path.join(project, 'build/canvas', app + '.js')
-const code = vectors ? '' : fs.readFileSync(bundle, 'utf8')
-const cases = vectors ? [] : JSON.parse(fs.readFileSync(path.join(project, 'fixtures', app + '.json'), 'utf8')).cases
-const fixtures = vectors ? vecCases.filter((v) => v.cases.length).map((v) => ({ name: v.id + '-' + v.cases[0].name, screen: v.cases[0].screen })) : cases.map((c) => {
+const bundle = inputs ? '' : toggle ? toggle.bundle : vectors ? '' : path.join(project, 'build/canvas', app + '.js')
+const code = inputs || vectors ? '' : fs.readFileSync(bundle, 'utf8')
+const cases = inputs || toggle || vectors ? [] : JSON.parse(fs.readFileSync(path.join(project, 'fixtures', app + '.json'), 'utf8')).cases
+const fixtures = inputs || toggle ? [] : vectors ? vecCases.filter((v) => v.cases.length).map((v) => ({ name: v.id + '-' + v.cases[0].name, screen: v.cases[0].screen })) : cases.map((c) => {
   const sb = {}; sb.globalThis = sb
   vm.runInNewContext(code, sb)
   const s = sb.__MATCH_BUNDLE__.createSession()
@@ -71,7 +73,7 @@ const fixtures = vectors ? vecCases.filter((v) => v.cases.length).map((v) => ({ 
 })
 
 // Synthetic list: N card rows built from the primitives the showcase uses most.
-const base = { ...fixtures[0].screen, lead: null, peek: [], foot: [], back: null, sheet: null, pg: undefined, bg: null }
+const base = { ...fixtures[0]?.screen, lead: null, peek: [], foot: [], back: null, sheet: null, pg: undefined, bg: null }
 const row = (i, price) => ({ t: 'row', gap: 12, va: 'center', bg: '#1C1C1E', r: 14, pad: 12, bd: 'rgba(255,255,255,0.12)', c: [
   { t: 'image', i: ['star.fill', 'bolt.fill', 'heart.fill', 'flame.fill'][i % 4], sz: 22, color: '#0A84FF' },
   { t: 'stack', gap: 2, flex: 1, c: [
@@ -85,7 +87,7 @@ const vecPairs = vecCases.filter((v) => v.cases.length > 1).map((v) => {
   const b = v.cases.slice(1).map((c) => ({ c, d: Math.abs(JSON.stringify(c.screen).length - sa.length) })).filter((x) => JSON.stringify(x.c.screen) !== sa).sort((x, y) => x.d - y.d)[0]
   return b && { name: v.id + ': ' + a.name + ' <-> ' + b.c.name, a: a.screen, b: b.c.screen }
 }).filter(Boolean)
-const stress = vectors ? vecPairs : [[50, true], [200, true], [200, false], [1000, false]].map(([n, nested]) => {
+const stress = inputs || toggle ? [] : vectors ? vecPairs : [[50, true], [200, true], [200, false], [1000, false]].map(([n, nested]) => {
   const rowsA = Array.from({ length: n }, (_, i) => row(i, 100 + i))
   const rowsB = rowsA.slice(); rowsB[2] = row(2, 9999)
   const wrap = (rows) => (nested ? [{ t: 'stack', gap: 10, c: rows }] : rows)
@@ -110,7 +112,7 @@ for (const rn of [renderers.join('+')]) {
       const all = fs.readdirSync(vectors).filter((f) => f.endsWith('.json')).flatMap((f) => JSON.parse(fs.readFileSync(path.join(vectors, f), 'utf8')).cases.filter((c) => c.screen).map((c) => ({ name: f.slice(0, -5) + '/' + c.name, screen: c.screen })))
       fs.writeFileSync(everyCase, JSON.stringify(all))
     }
-    fs.writeFileSync(specPath, JSON.stringify({ bundle, out, iters, renderers, fixtures, stress, scroll, everyCase, ...(shots && rep === 0 ? { shots: path.resolve(shots) } : {}) }))
+    fs.writeFileSync(specPath, JSON.stringify({ bundle, out, iters, renderers, fixtures, stress, scroll, everyCase, ...(toggle && { toggle }), ...(inputs && { inputs }), ...(shots && rep === 0 ? { shots: path.resolve(shots) } : {}) }))
     fs.rmSync(out, { force: true })
     const r = spawnSync(exe, ['--spec', specPath], { encoding: 'utf8', timeout: 900000, stdio: ['ignore', 'inherit', argv.includes('--verbose') ? 'inherit' : 'pipe'] })
     if (r.status !== 0) console.error(rn + ' run ' + rep + ' ended early: status ' + r.status + ' signal ' + r.signal + ' (results up to that point are kept)\n' + (r.stderr || '').split('\n').filter((l) => /fatal|abort|precondition|error/i.test(l)).slice(-5).join('\n'))
@@ -121,6 +123,8 @@ for (const rn of [renderers.join('+')]) {
   }
   if (best) res.push(...best.rows)
 }
+if (inputs && res.length !== inputs.length * renderers.length) throw Error('Incomplete input benchmark')
+if (toggle && res.length !== 2 * renderers.length) throw Error('Incomplete switch benchmark')
 const dst = opt('out', '')
 if (dst) fs.writeFileSync(path.resolve(dst), JSON.stringify(res, null, 1))
 const f = (x) => (x == null ? '' : x.toFixed(2))
@@ -135,6 +139,7 @@ for (const sc of [...new Set(res.map((x) => x.scenario))].filter((s) => s !== 'r
     const cells = renderers.map((rn) => {
       const x = res.find((y) => y.scenario === sc && y.case === cs && y.renderer === rn)
       if (!x) return rn + ': -'
+      if (sc === 'replay') return rn + ': CPU ' + f(x.cpu.median) + ' / ' + f(x.cpu.p95)
       const extra = sc === 'live' ? ' [js ' + f(x.js.median) + ' dec ' + f(x.decode.median) + ' tot ' + f(x.total.median) + ' chg ' + x.changed + ']' : ''
       // An update pair alternates two directions that cost differently, so its mean is the fair figure.
       return rn + ': ' + (sc === 'stress-update' || sc === 'first-update' ? 'mean ' + f(x.render.mean) + ' med ' + f(x.render.median) : f(x.render.median) + ' / ' + f(x.render.p95)) + extra + (x.sync === false ? ' ASYNC!' : '') + (x.fallbacks ? ' fb=' + x.fallbacks : '') + (x.layers ? ' L=' + x.layers : '')

@@ -331,6 +331,8 @@ export const Grid = 'grid' as unknown as Primitive<VisualProps & {
 export const List = 'list' as unknown as Primitive<VisualProps & {
   id?: string;
   dir?: 'v' | 'h';
+  /** Recycle long vertical feeds. Durable row state belongs in the model. */
+  virtualized?: boolean;
   cols?: number[];
   minItemW?: number;
   gap?: number;
@@ -366,7 +368,9 @@ export const Scroll = 'scroll' as unknown as Primitive<VisualProps & {
   children?: Child;
 }>;
 
-export const Card = 'card' as unknown as Primitive<VisualProps & {
+type CardProps = VisualProps & {
+  fill?: boolean;
+  align?: Align;
   id?: string;
   tone?: Tone;
   /** Native surface treatment (`"glass"`, `"glass-tint"`, `"elevated"`, `"inset"`). */
@@ -399,7 +403,8 @@ export const Card = 'card' as unknown as Primitive<VisualProps & {
   maxW?: number;
   backdropBlur?: number;
   children?: Child;
-}>;
+};
+export const Card = 'card' as unknown as Primitive<CardProps>;
 
 export const Box = 'box' as unknown as Primitive<VisualProps & {
   id?: string;
@@ -679,6 +684,7 @@ export const Tabs = 'tabs' as unknown as Primitive<VisualProps & {
 }>;
 
 export const Input = 'input' as unknown as Primitive<VisualProps & {
+  tone?: Tone;
   id?: string;
   label?: TextProp;
   placeholder?: TextProp;
@@ -908,19 +914,7 @@ export const Divider = 'divider' as unknown as Primitive<{
 // --- High-level Expressive & Liquid Glass Kit --------------------------------
 
 /** Native Liquid Glass card (iOS 26 `.glassEffect`, iOS 18 `.ultraThinMaterial`, Android rimmed surface). */
-export function GlassCard(props: {
-  id?: string;
-  tone?: Tone;
-  radius?: EdgeInsets4;
-  pad?: number;
-  gap?: number;
-  w?: number;
-  h?: number;
-  action?: string;
-  arg?: string;
-  onTap?: (arg: string) => void;
-  children?: Child;
-}) {
+export function GlassCard(props: Omit<CardProps, 'surface'>) {
   return jsx('card', {
     ...props,
     surface: props.tone ? 'glass-tint' : 'glass',

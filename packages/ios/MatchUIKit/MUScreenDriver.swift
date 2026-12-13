@@ -46,6 +46,7 @@ public final class MUScreenDriver {
     private var lastPart: String?
     private var lastRev: Int = -1
     private var rev = 0
+    private var handlingTap = false
     private var fragments: [(view: MUFragmentView, screenPart: String?, parts: () -> [MUScreenPart])] = []
     private var alertShownFor: String?
     private var toastLabel: UILabel?
@@ -159,7 +160,7 @@ public final class MUScreenDriver {
 
     /// Asks for the screen again (when the facts, part or config changed, or a tap was handled) and draws it.
     public func render() {
-        guard started else { return }
+        guard started, !handlingTap else { return }
         var configChanged = false
         let host = ("host", MUVerbs.hostConfigJSON(subject: subject))
         for (key, json) in configEntries + [host] where sentConfig[key, default: "null"] != json {
@@ -225,7 +226,12 @@ public final class MUScreenDriver {
     public func tap(_ action: String, _ arg: String) {
         if interceptTap?(action, arg) == true { return }
         let handled = core.tap(action, arg)
+        // A command can change both subject and facts synchronously. Render
+        // the final pair once instead of rebuilding the outgoing tab too.
+        let nested = handlingTap
+        handlingTap = nested || handled
         drainCommands()
+        handlingTap = nested
         if handled {
             rev &+= 1
             render()

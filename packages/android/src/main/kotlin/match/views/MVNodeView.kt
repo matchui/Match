@@ -24,7 +24,7 @@ data class MVEnv(val expand: Boolean = false, val redacted: Boolean = false, val
 
 enum class MVKind {
     VStack, ZStack, Row, Flow, Spacer, Text, RichText, Icon, Avatar, UrlImage, Vector, Button, HoldButton,
-    Input, Toggle, Grid, HList, VList, SVList, Table, Sticky, Chart, Map, Camera, Slot, Disclosure, Unknown;
+    Input, Toggle, Grid, HList, VList, WindowList, SVList, Table, Sticky, Chart, Map, Camera, Slot, Disclosure, Unknown;
 
     companion object {
         fun of(node: MatchNode): MVKind = when (val k = node.kind) {
@@ -45,6 +45,7 @@ enum class MVKind {
             }
             is MatchNodeKind.ListNode -> when {
                 (k.v.minItemW ?: 0.0) > 0.0 || (k.v.cols?.firstOrNull() ?: 0) > 0 -> Grid
+                k.v.dir == "window" -> WindowList
                 k.v.dir == "sv" -> SVList
                 k.v.dir == "h" -> HList
                 k.v.sticky == true -> Sticky

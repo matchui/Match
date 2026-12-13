@@ -7,6 +7,17 @@ import UIKit
 struct BenchSpec: Decodable {
     struct Item: Decodable { let name: String; let screen: MatchScreen }
     struct Pair: Decodable { let name: String; let a: MatchScreen; let b: MatchScreen }
+    struct Switch: Decodable {
+        let action, data, part: String
+        let tabs, facts: [String]
+    }
+    struct Input: Decodable {
+        let name, bundle, facts, part: String
+        let config: [String: String]
+        let replay: [[String]]?
+    }
+    var inputs: [Input]?
+    var toggle: Switch?
     let bundle: String
     let out: String
     let iters: Int
@@ -249,11 +260,153 @@ func viewCount(_ v: UIView) -> Int { 1 + v.subviews.reduce(0) { $0 + viewCount($
         try? img.pngData()?.write(to: URL(fileURLWithPath: path))
     }
 
+    // Drive the actual bundle and update the same mounted UIKit hierarchy in both directions.
+    func measureSwitch(_ toggle: BenchSpec.Switch, _ script: String, _ rn: String) {
+        let rt = try! MatchJSXRuntime(script: script)
+        rt.update(factsJson: toggle.facts[0])
+        precondition(rt.setConfig(key: "data", json: toggle.data))
+        let r = make(rn)
+        mount(r)
+        r.set(rt.screen(part: toggle.part)!)
+        commit(r.view)
+        spin(0.05)
+        var samples = Array(repeating: [String: [Double]](), count: 2)
+        for i in 0..<(spec.iters + 3) * 2 {
+            let j = (i + 1) % 2
+            autoreleasepool {
+                let start = nowNs()
+                precondition(rt.tap(action: toggle.action, arg: toggle.tabs[j]))
+                precondition(rt.drainCommandsJson().contains(toggle.tabs[j]))
+                rt.update(factsJson: toggle.facts[j])
+                let updated = nowNs()
+                let screen = rt.screen(part: toggle.part)!
+                let decoded = nowNs()
+                r.set(screen)
+                commit(r.view)
+                let end = nowNs()
+                if i >= 6 {
+                    samples[j]["js", default: []].append(ms(start, updated))
+                    samples[j]["decode", default: []].append(ms(updated, decoded))
+                    samples[j]["render", default: []].append(ms(decoded, end))
+                    samples[j]["total", default: []].append(ms(start, end))
+                }
+            }
+        }
+        for j in 0..<2 { record("live", toggle.tabs[j], rn, samples[j], extra: ["changed": spec.iters]) }
+        if rn == "uikit", toggle.action == "profile_tab", let scroll = r.view as? UIScrollView {
+            precondition(rt.tap(action: toggle.action, arg: "trails"))
+            rt.update(factsJson: toggle.facts[1])
+            r.set(rt.screen(part: toggle.part)!)
+            for _ in 0..<5 {
+                precondition(rt.tap(action: "profile_load_more"))
+                r.set(rt.screen(part: toggle.part)!)
+                commit(scroll)
+            }
+            func feed(_ view: UIView) -> MUNodeView? {
+                if let row = view as? MUNodeView, row.kind == .windowList { return row }
+                for child in view.subviews { if let found = feed(child) { return found } }
+                return nil
+            }
+            guard let list = feed(scroll) else { preconditionFailure("missing windowed profile feed") }
+            let height = scroll.contentSize.height
+            var peak = 0, first: CGFloat?, bottom: CGFloat?
+            for i in (0...40).map({ $0 }) + [0] {
+                scroll.contentOffset.y = (height - scroll.bounds.height) * CGFloat(i) / 40
+                commit(scroll)
+                peak = max(peak, list.kids.count)
+                if i == 0 {
+                    if let first { precondition(first == list.kids.first?.frame.minY) }
+                    first = list.kids.first?.frame.minY
+                }
+                if i == 40 { bottom = list.kids.last?.frame.maxY }
+                precondition(scroll.contentSize.height == height)
+            }
+            precondition(peak > 0 && peak < 40 && (bottom ?? 0) > scroll.bounds.height * 3)
+            print("Profile scroll peak mounted rows \(peak), height \(height)")
+        }
+        r.view.removeFromSuperview()
+    }
+
+    // Time a new screen with prepared bindings. Session creation and file IO
+    // are excluded so the store can be measured independently.
+    func measureInput(_ input: BenchSpec.Input, _ rn: String) {
+        let script = try! String(contentsOfFile: input.bundle, encoding: .utf8)
+        // CPU consumed by a sequence of facts on a mounted screen. A batch
+        // represents one second of input, replayed without idle time.
+        if let replay = input.replay {
+            let rt = try! MatchJSXRuntime(script: script)
+            rt.update(factsJson: input.facts)
+            var last = rt.screen(part: input.part)!
+            let r = make(rn)
+            mount(r)
+            r.set(last)
+            commit(r.view)
+            var cpu = [Double]()
+            for (i, batch) in replay.enumerated() {
+                let start = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
+                for facts in batch {
+                    autoreleasepool {
+                        rt.update(factsJson: facts)
+                        let next = rt.screen(part: input.part)!
+                        if next != last {
+                            r.set(next)
+                            commit(r.view)
+                            last = next
+                        }
+                    }
+                }
+                if i >= 3 { cpu.append(ms(start, clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID))) }
+            }
+            record("replay", input.name, rn, ["cpu": cpu])
+            r.view.removeFromSuperview()
+            return
+        }
+        var samples = [String: [Double]]()
+        var views = 0
+        for i in 0..<(spec.iters + 3) {
+            autoreleasepool {
+                let rt = try! MatchJSXRuntime(script: script)
+                let r = make(rn)
+                mount(r)
+                let start = nowNs()
+                for key in input.config.keys.sorted() {
+                    precondition(rt.setConfig(key: key, json: input.config[key]!), "Rejected \(input.name) \(key)")
+                }
+                rt.update(factsJson: input.facts)
+                let configured = nowNs()
+                let screen = rt.screen(part: input.part)!
+                let decoded = nowNs()
+                r.set(screen)
+                commit(r.view)
+                let end = nowNs()
+                views = viewCount(r.view)
+                if i >= 3 {
+                    samples["config", default: []].append(ms(start, configured))
+                    samples["decode", default: []].append(ms(configured, decoded))
+                    samples["render", default: []].append(ms(decoded, end))
+                    samples["total", default: []].append(ms(start, end))
+                }
+                r.view.removeFromSuperview()
+            }
+        }
+        record("input", input.name, rn, samples, extra: ["views": views])
+    }
+
     func run() {
         pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0)
         let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "benchmark")
         defer { ProcessInfo.processInfo.endActivity(activity) }
         let script = (try? String(contentsOfFile: spec.bundle, encoding: .utf8)) ?? ""
+        if let inputs = spec.inputs {
+            for input in inputs {
+                for rn in spec.renderers { measureInput(input, rn) }
+            }
+            return
+        }
+        if let toggle = spec.toggle {
+            for rn in spec.renderers { measureSwitch(toggle, script, rn) }
+            return
+        }
         // Process warm-up (fonts, SF Symbols, SwiftUI/UIKit one-time init).
         for rn in spec.renderers {
             for f in spec.fixtures.prefix(3) {

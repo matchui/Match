@@ -18,7 +18,8 @@ import kotlin.math.roundToInt
 // Port of MUContents.swift. TODO(port): flow/grid/lists/chart/rich text/menus/hold/disclosure.
 
 fun makeContent(kind: MVKind, host: MVNodeView): MVContent = when (kind) {
-    MVKind.VStack, MVKind.VList, MVKind.Sticky, MVKind.SVList, MVKind.Table, MVKind.Disclosure -> MVStackContent(host, MVStackContent.Mode.V) // TODO(port): vlist lazy materialisation for long lists
+    MVKind.WindowList -> MVWindowList(host)
+    MVKind.VStack, MVKind.VList, MVKind.Sticky, MVKind.SVList, MVKind.Table, MVKind.Disclosure -> MVStackContent(host, MVStackContent.Mode.V)
     MVKind.ZStack -> MVStackContent(host, MVStackContent.Mode.Z)
     MVKind.Row -> MVRowContent(host)
     MVKind.Flow -> MVFlowContent(host)
@@ -1479,5 +1480,109 @@ class MVSlotContent(host: MVNodeView) : MVContent(host) {
         frame.measure(View.MeasureSpec.makeMeasureSpec(max(0, w.toInt()), View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(max(0, h.toInt()), View.MeasureSpec.EXACTLY))
         frame.layout(x.toInt(), y.toInt(), (x + w).toInt(), (y + h).toInt())
         frame.measuring = false
+    }
+}
+
+// Exact heights for a nested feed in a native or Compose scrolling parent.
+// Keep only the visible rows and a margin mounted. See MUWindowList.
+private class MVWindowList(host: MVNodeView) : MVContent(host), View.OnAttachStateChangeListener,
+    android.view.ViewTreeObserver.OnPreDrawListener {
+    private var nodes = emptyList<MatchNode>()
+    private var sizes = arrayOfNulls<Pair<Float, Float>>(0)
+    private var tops = FloatArray(0)
+    private var gap = 0f
+    private var width: Float? = null
+    private var left = 0f
+    private var top = 0f
+    private var start = -1
+    private var end = -1
+    private val visible = android.graphics.Rect()
+    private val accessibility = host.context.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+    override val greedyW = true
+
+    init { host.addOnAttachStateChangeListener(this) }
+
+    override fun onViewAttachedToWindow(v: View) {
+        v.viewTreeObserver.addOnPreDrawListener(this)
+    }
+
+    override fun onViewDetachedFromWindow(v: View) {
+        v.viewTreeObserver.removeOnPreDrawListener(this)
+    }
+
+    override fun configure(node: MatchNode) {
+        val list = (node.kind as MatchNodeKind.ListNode).v
+        val next = list.children.orEmpty()
+        sizes = Array(next.size) { i -> if (nodes.getOrNull(i) == next[i]) sizes[i] else null }
+        nodes = next
+        gap = MV.dp((list.gap ?: 10).toFloat())
+        tops = FloatArray(0)
+        start = -1
+    }
+
+    override fun traitsChanged() { sizes.fill(null); tops = FloatArray(0); start = -1 }
+
+    override fun measure(p: MVProposal): Pair<Float, Float> {
+        if (width != p.w) { width = p.w; traitsChanged() }
+        var probe: MVNodeView? = null
+        var y = 0f
+        var w = p.w ?: 0f
+        tops = FloatArray(nodes.size)
+        for (i in nodes.indices) {
+            val n = nodes[i]
+            if (sizes[i] == null) {
+                val view = probe?.takeIf { it.kind == MVKind.of(n) }?.also { it.update(n, childEnv()) }
+                    ?: MVNodeView(host.context, n, childEnv(), ctx)
+                probe = view
+                sizes[i] = view.measureNode(MVProposal(p.w))
+            }
+            val s = requireNotNull(sizes[i])
+            tops[i] = y
+            w = max(w, s.first)
+            y += s.second + gap
+        }
+        return w to max(0f, y - gap)
+    }
+
+    override fun layout(x: Float, y: Float, w: Float, h: Float, innerW: Float, innerH: Float) {
+        if (tops.size != nodes.size) measure(MVProposal(innerW))
+        left = x
+        top = y
+        start = -1
+        updateWindow()
+    }
+
+    override fun onPreDraw(): Boolean {
+        updateWindow()
+        return true
+    }
+
+    private fun insertion(y: Float): Int {
+        val index = tops.binarySearch(y)
+        return if (index < 0) index.inv() else index
+    }
+
+    private fun updateWindow() {
+        if (tops.size != nodes.size) return
+        var lo = 0
+        var hi = nodes.size
+        if (accessibility?.isTouchExplorationEnabled != true && host.isAttachedToWindow) {
+            if (!host.getLocalVisibleRect(visible)) hi = 0
+            else {
+                val margin = MV.dp(320f)
+                lo = (insertion(visible.top - margin - top) - 1).coerceAtLeast(0)
+                hi = insertion(visible.bottom + margin - top).coerceAtLeast(lo)
+            }
+        }
+        if (lo == start && hi == end) return
+        start = lo
+        end = hi
+        host.setKids(nodes.subList(lo, hi), childEnv())
+        kids.forEachIndexed { j, child ->
+            val i = lo + j
+            val s = sizes[i]!!
+            child.measureNode(MVProposal(width))
+            child.place(left, top + tops[i], s.first, s.second)
+        }
     }
 }

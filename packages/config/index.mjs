@@ -63,6 +63,7 @@ export function loadMatchConfig({ startDir = process.cwd(), required = true } = 
     screens: res(raw.screens, 'match-screens/screens'),
     bundlesOut: res(raw.bundlesOut, 'Shared/match-bundles'),
     fixtures: res(raw.fixtures, 'Tests/match-fixtures'),
+    vectorBaseline: res(raw.vectorBaseline, 'match-vectors.baseline.json'),
     vectors: res(raw.vectors, 'Tests/match-ui-vectors'),
     i18n: {
       catalog: res(i18n.catalog, 'Shared/i18n/catalog.json'),
@@ -74,6 +75,8 @@ export function loadMatchConfig({ startDir = process.cwd(), required = true } = 
       kotlin: res(codegen.kotlin, 'android/match-schema/src/main/java/com/matchui/generated/MatchSchema.kt'),
       kotlinIcons: res(codegen.kotlinIcons, 'android/app/src/main/java/com/matchui/generated/MatchIconVectors.kt'),
       kotlinPackage: codegen.kotlinPackage ?? 'com.onlytrails.ui.match',
+      factsTypes: res(codegen.factsTypes, 'match-screens/generated/facts.d.ts'),
+      extraFacts: codegen.extraFacts ?? [],
       catalogTypes: res(codegen.catalogTypes, 'match-screens/generated/catalog.d.ts'),
     },
     rust: {

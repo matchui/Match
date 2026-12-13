@@ -77,6 +77,9 @@ struct Collection {
     migrations: Vec<Migration>,
     rev: u64,
     cache: HashMap<String, Cached>,
+    indexed: bool,
+    // Opt in only when every writer goes through this store or calls touch.
+    answers: Option<Vec<(String, String)>>,
     /// How many record files were read and parsed (the cache's effect, for tests).
     parses: u64,
 }
@@ -126,8 +129,8 @@ fn respond(reply: Reply) -> Value {
     match reply {
         Ok(body) => {
             map.insert("ok", true);
-            for (key, value) in body.iter() {
-                map.insert(key, value.clone());
+            for (key, value) in body.into_entries() {
+                map.insert(key, value);
             }
         }
         Err(fail) => {
@@ -388,6 +391,9 @@ fn parse_collection(spec: &Value, roots: &Map) -> Result<Collection, String> {
         migrations,
         rev: 0,
         cache: HashMap::new(),
+        indexed: false,
+        answers: (kind == Kind::Docs && map.get("cacheQueries").and_then(Value::as_bool) == Some(true))
+            .then(Vec::new),
         parses: 0,
     })
 }
@@ -457,6 +463,9 @@ impl Collection {
     }
 
     fn bump(&mut self) -> u64 {
+        if let Some(answers) = &mut self.answers {
+            answers.clear();
+        }
         self.rev += 1;
         self.rev
     }
@@ -551,6 +560,12 @@ impl Collection {
 
     /// Reads one record, through the cache when the file's (mtime, length) still match.
     fn load(&mut self, id: &str) -> Result<Loaded, String> {
+        // Single-writer collections evict changed records in write/delete/apply.
+        if self.answers.is_some() {
+            if let Some(cached) = self.cache.get(id) {
+                return Ok(Loaded::Doc(cached.doc.clone()));
+            }
+        }
         let path = self.file_path(id);
         let mut attempt = 0;
         loop {
@@ -642,8 +657,8 @@ impl Collection {
         Ok(())
     }
 
-    /// Stamps `id` and `_v` (a higher `_v`, from a newer app, is kept), validates, writes.
-    fn save(&mut self, id: &str, mut doc: Map) -> Result<u64, String> {
+    /// Stamps `id` and `_v` (a higher `_v`, from a newer app, is kept) and validates.
+    fn stamped(&self, id: &str, mut doc: Map) -> Result<Map, String> {
         doc.insert("id", id);
         let newer = doc
             .get("_v")
@@ -653,11 +668,91 @@ impl Collection {
             doc.insert("_v", self.version);
         }
         self.validate(&doc)?;
+        Ok(doc)
+    }
+
+    fn write(&mut self, id: &str, doc: Map) -> Result<(), String> {
         fs::create_dir_all(&self.dir).map_err(|e| io_error("create", &self.dir, e))?;
         let path = self.file_path(id);
+        let doc = Value::Object(doc);
+        atomic_write(&path, doc.to_json().as_bytes())?;
         self.cache.remove(id);
-        atomic_write(&path, Value::Object(doc).to_json().as_bytes())?;
+        if self.answers.is_some() {
+            self.cache.insert(id.to_owned(), Cached {
+                stamp: (None, 0),
+                read_at: SystemTime::now(),
+                doc,
+            });
+        }
+        Ok(())
+    }
+
+    /// Stamps, validates, writes.
+    fn save(&mut self, id: &str, doc: Map) -> Result<u64, String> {
+        let doc = self.stamped(id, doc)?;
+        self.write(id, doc)?;
         Ok(self.bump())
+    }
+
+    /// Many puts and deletes as one change: every record is checked before any file is
+    /// written, so an invalid one writes nothing, and the revision goes up once (one redraw for a
+    /// whole sync, not one per record). A put replaces the record, like `put`.
+    fn apply(&mut self, puts: &[Value], deletes: &[Value]) -> Reply {
+        let mut checked = Vec::with_capacity(puts.len());
+        for doc in puts {
+            let doc = doc.as_object().ok_or_else(|| "every put must be an object".to_string())?;
+            let id = doc
+                .get("id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "every put needs a string id".to_string())?
+                .to_string();
+            check_id(&id)?;
+            let stamped = self.stamped(&id, doc.clone()).map_err(|e| format!("{id}: {e}"))?;
+            checked.push((id, stamped));
+        }
+        let mut gone = Vec::with_capacity(deletes.len());
+        for id in deletes {
+            let id = id.as_str().ok_or_else(|| "every delete must be an id".to_string())?;
+            check_id(id)?;
+            gone.push(id.to_string());
+        }
+        // A disk error part way leaves what was written before it; the revision still goes up
+        // then, so screens show those records.
+        let (mut written, mut deleted) = (0u64, 0u64);
+        let mut failed = None;
+        for (id, doc) in checked {
+            match self.write(&id, doc) {
+                Ok(()) => written += 1,
+                Err(e) => {
+                    failed = Some(e);
+                    break;
+                }
+            }
+        }
+        if failed.is_none() {
+            for id in gone {
+                let path = self.file_path(&id);
+                match fs::remove_file(&path) {
+                    Ok(()) => deleted += 1,
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                    Err(e) => {
+                        failed = Some(io_error("delete", &path, e));
+                        break;
+                    }
+                }
+                self.cache.remove(&id);
+            }
+        }
+        if let Some(e) = failed {
+            if written + deleted > 0 {
+                self.bump();
+            }
+            return Err(e.into());
+        }
+        let mut out = body("rev", self.bump());
+        out.insert("put", written);
+        out.insert("deleted", deleted);
+        Ok(out)
     }
 
     fn get(&mut self, id: &str, query: Option<&Query>) -> Reply {
@@ -675,11 +770,57 @@ impl Collection {
         Ok(out)
     }
 
+    // Only store-managed collections can keep a complete index until touch.
+    // Cold reads use at most three workers. Retry exceptional files through
+    // load so quarantine, missing files and IO errors keep their usual semantics.
+    fn index_docs(&mut self) -> Result<Vec<String>, String> {
+        let ids = self.list_ids()?;
+        let mut bad = Vec::new();
+        let missing: Vec<_> = ids.iter().filter(|id| !self.cache.contains_key(*id)).collect();
+        let workers = if missing.len() >= 128 { 3 } else { 1 };
+        let read = |chunk: &[&String]| {
+            chunk.iter().filter_map(|id| {
+                let bytes = fs::read(self.file_path(id)).ok()?;
+                let doc = self.decode(id, &bytes).ok()?;
+                Some((id.to_string(), Cached { stamp: (None, 0), read_at: SystemTime::now(), doc }))
+            }).collect::<Vec<_>>()
+        };
+        let batches = if workers == 1 {
+            vec![read(&missing)]
+        } else {
+            std::thread::scope(|scope| {
+                let tasks: Vec<_> = missing.chunks(missing.len().div_ceil(workers))
+                    .filter_map(|chunk| std::thread::Builder::new()
+                        .spawn_scoped(scope, || read(chunk)).ok()).collect();
+                // A missing worker leaves its files for the serial pass below.
+                tasks.into_iter().filter_map(|task| task.join().ok()).collect()
+            })
+        };
+        for batch in batches {
+            self.parses += batch.len() as u64;
+            self.cache.extend(batch);
+        }
+        for id in missing {
+            if !self.cache.contains_key(id) && matches!(self.load(id)?, Loaded::Quarantined) {
+                bad.push(id.clone());
+            }
+        }
+        self.indexed = true;
+        Ok(bad)
+    }
+
     fn query(&mut self, q: Option<&Value>) -> Reply {
         let query = Query::parse(q)?;
         if let Some(id) = query.id.clone() {
             check_id(&id)?;
             return self.get(&id, Some(&query));
+        }
+        if self.answers.is_some() {
+            let bad = if self.indexed { Vec::new() } else { self.index_docs()? };
+            let rows = query.cached_rows(self.cache.values().map(|v| &v.doc));
+            let mut out = body("rows", rows);
+            if !bad.is_empty() { out.insert("quarantined", id_list(bad)); }
+            return Ok(out);
         }
         let ids = self.list_ids()?;
         let mut rows = Vec::new();
@@ -731,13 +872,13 @@ impl Collection {
 
     fn delete(&mut self, id: &str) -> Reply {
         let path = self.file_path(id);
-        self.cache.remove(id);
         let existed = match fs::remove_file(&path) {
             Ok(()) => true,
             Err(e) if e.kind() == io::ErrorKind::NotFound => false,
             Err(e) => return Err(io_error("delete", &path, e).into()),
         };
         let mut out = body("rev", self.bump());
+        self.cache.remove(id);
         out.insert("existed", existed);
         Ok(out)
     }
@@ -878,6 +1019,45 @@ impl Store {
         respond(self.run(req))
     }
 
+    /// Reuse the encoded response, including ordering and projection. Bound memory
+    /// per collection and never replay a quarantine notification.
+    pub(crate) fn query_json(&mut self, req: &Value) -> String {
+        let q = req.get("q");
+        let binding = req.get("op").and_then(Value::as_str) == Some("binding");
+        let Ok(c) = self.collection(req) else { return self.handle(req).to_json() };
+        if binding && c.access == "none" {
+            return error_response("collection is not readable by bundles").to_json();
+        }
+        if c.kind != Kind::Docs || q.and_then(|v| v.get("id")).is_some() {
+            return self.handle(req).to_json();
+        }
+        // A bundle needs the JSON array directly. Keep one copy for both
+        // callers, including native queries which also need the envelope.
+        let encode = |rows: &str| if binding {
+            rows.to_owned()
+        } else {
+            format!(r#"{{"ok":true,"rows":{rows}}}"#)
+        };
+        let key = q.map(Value::to_json).unwrap_or_default();
+        if let Some((_, rows)) = c.answers.iter().flatten().find(|(k, _)| *k == key) {
+            return encode(rows);
+        }
+        let reply = c.query(q);
+        // Errors and quarantine notices use the regular response format.
+        let Some(rows) = reply.as_ref().ok().filter(|body| body.len() == 1).and_then(|body| body.get("rows")) else {
+            return respond(reply).to_json();
+        };
+        let rows = rows.to_json();
+        let answer = encode(&rows);
+        if let Some(entries) = &mut c.answers {
+            if key.len() <= 4096 && rows.len() <= 2 * 1024 * 1024 {
+                if entries.len() == 2 { entries.remove(0); }
+                entries.push((key, rows));
+            }
+        }
+        answer
+    }
+
     fn collection(&mut self, req: &Value) -> Result<&mut Collection, String> {
         let name = text(req, "c")?;
         self.collections
@@ -900,11 +1080,24 @@ impl Store {
                 }
                 Ok(body("revs", revs))
             }
-            "touch" => Ok(body("rev", self.collection(req)?.bump())),
-            "get" | "put" | "patch" | "delete" | "ids" | "query" => {
+            "touch" => {
+                let c = self.collection(req)?;
+                c.cache.clear();
+                c.indexed = false;
+                Ok(body("rev", c.bump()))
+            }
+            "get" | "put" | "patch" | "delete" | "ids" | "query" | "apply" => {
                 let c = self.collection(req)?;
                 c.require(op, Kind::Docs)?;
                 match op {
+                    "apply" => {
+                        let list = |key: &str| match req.get(key) {
+                            None | Some(Value::Null) => Ok(Vec::new()),
+                            Some(Value::Array(items)) => Ok(items.clone()),
+                            Some(_) => Err(format!("{key} must be an array")),
+                        };
+                        c.apply(&list("put")?, &list("delete")?)
+                    }
                     "ids" => Ok(body("ids", id_list(c.list_ids()?))),
                     "query" => c.query(req.get("q")),
                     "get" => c.get(record_id(req)?, None),

@@ -43,10 +43,32 @@ See [docs/ADOPTION.md](docs/ADOPTION.md) for the full guide on structuring an ap
 # From your app root (containing match.config.json):
 node match/bin/match.mjs jsx             # compile JSX screens -> bundles + manifest + catalog.d.ts
 node match/bin/match.mjs codegen         # emit Swift/Kotlin schema types
+node match/bin/match.mjs facts           # emit TypeScript screen facts, --check verifies drift
+node match/bin/match.mjs lint-vectors    # check saved screen trees and localized text
 node match/bin/match.mjs dev fast --all  # headless render + layout/i18n/icon audit
 node match/bin/match.mjs dev web         # live preview studio
 node scripts/match-live-reload.mjs       # live reload on real devices + feedback inbox (docs/DEV_SERVER.md)
 ```
+
+## Shared screen contracts
+
+`match facts` reads `screens` and their fact tables from the configured schema. Set
+`codegen.factsTypes` to the declaration file to keep current during `match regen`.
+The default path for `match facts` and `dev batch-new` is `match-screens/generated/facts.d.ts`.
+For a separate fact table, add an entry such as `{"id":"feed","prefix":"feed"}`
+to `codegen.extraFacts`. The generated `ScreenFacts<'feed'>` has optional fields.
+Use `Nullable<ScreenFacts<'feed'>, 'distance'>` for a field that also accepts null.
+
+`match lint-vectors [screen ...]` reads the configured vectors and i18n catalog.
+Set `vectorBaseline` to a reviewed list of known findings. Run with
+`--write-baseline` on all screens to replace it after reviewing the findings.
+
+Rust hosts can depend on `crates/match-contract` for the no_std JSON reader,
+wire schema, typed commands and session fallback. Implement `session::Registry`
+with the app's screen IDs, allowed config keys and native factories, then alias
+`session::MatchSession<AppRegistry>` in the host. The optional `crates/match-macros`
+derives use the host's `crate::schema` and `crate::ui` modules. Re-export the
+corresponding Match modules there to share the same types.
 
 ## Testing Match Standalone
 
