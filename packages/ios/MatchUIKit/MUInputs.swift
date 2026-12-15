@@ -157,6 +157,7 @@ final class MUInputContent: MUContent, UITextFieldDelegate, UITextViewDelegate, 
         input = i
         kind = i.kind ?? "text"
         if builtKind != kind + "|" + (i.pickStyle ?? "") { rebuild(kind, style: i.pickStyle) }
+        control?.accessibilityIdentifier = node.id
         let enabled = !(i.off ?? false)
         let tint = MU.color(i.color) ?? MU.tone(node.tone)
         switch control {
@@ -581,7 +582,9 @@ final class MUToggleContent: MUContent {
         if sw.isOn != t.on { sw.setOn(t.on, animated: sw.window != nil) }
         sw.isEnabled = !(t.off ?? false)
         sw.onTintColor = MU.color(node.tint) ?? MU.tint
-        sw.accessibilityLabel = string
+        sw.accessibilityIdentifier = node.id
+        sw.accessibilityHint = node.a11yHint
+        sw.accessibilityLabel = node.a11yLabel ?? string
     }
 
     override func firstBaseline() -> CGFloat? { font.ascender }

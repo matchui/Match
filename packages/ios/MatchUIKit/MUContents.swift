@@ -514,6 +514,7 @@ final class MUTextContent: MUContent {
 
     override func configure(_ node: MatchNode) {
         guard case .text(let t) = node.kind else { return }
+        label.accessibilityIdentifier = node.id
         let s = MU.cased(t)
         let f = MU.font(for: t)
         let changed = configured && s != string
@@ -740,11 +741,13 @@ final class MURichTextContent: MUContent {
                 host.addSubview(tv)
                 textView = tv
             }
+            tv.accessibilityIdentifier = node.id
             tv.attributedText = attributed
             tv.textContainer.maximumNumberOfLines = lines
         } else {
             textView?.removeFromSuperview(); textView = nil
             let l = label ?? UILabel()
+            l.accessibilityIdentifier = node.id
             if label == nil {
                 l.backgroundColor = .clear
                 l.lineBreakMode = .byTruncatingTail
@@ -1080,6 +1083,8 @@ final class MUButtonContent: MURowContent {
             control.menu = nil
             control.showsMenuAsPrimaryAction = false
         }
+        control.accessibilityIdentifier = node.id
+        control.accessibilityHint = node.a11yHint
         control.accessibilityLabel = node.a11yLabel ?? b.label?.renderedString ?? MU.sfSymbol(b.icon)
         host.bringSubviewToFront(control)
     }
@@ -1274,7 +1279,9 @@ final class MUHoldButtonContent: MUContent {
         label.font = MU.font(size: 15, weight: .bold)
         label.textColor = MU.color(b.color) ?? .white
         control.isEnabled = !(b.off ?? false)
-        control.accessibilityLabel = idle
+        control.accessibilityIdentifier = node.id
+        control.accessibilityHint = node.a11yHint
+        control.accessibilityLabel = node.a11yLabel ?? idle
     }
 
     private func begin() {

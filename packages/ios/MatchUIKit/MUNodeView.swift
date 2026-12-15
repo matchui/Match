@@ -323,6 +323,7 @@ struct MUChromeDefaults {
     private func configure() {
         ctx.enter()
         let n = node
+        accessibilityIdentifier = n.id
         content.configure(n)
         let d = content.chrome
         let surface = !content.ignoresSurface
@@ -402,7 +403,7 @@ struct MUChromeDefaults {
                 e.glass?.effect = g
             } else {
                 e.glass?.effect = UIBlurEffect(style: sf == "glass-dark" ? .systemUltraThinMaterialDark : .systemUltraThinMaterial)
-                e.glass?.contentView.backgroundColor = sf == "glass-dark" ? UIColor.black.withAlphaComponent(0.25) : nil
+                e.glass?.contentView.backgroundColor = sf == "glass-dark" ? UIColor.black.withAlphaComponent(0.25) : d.glassTint
             }
         } else {
             if let g = extras?.glass { g.removeFromSuperview(); extras?.glass = nil }
@@ -571,11 +572,18 @@ struct MUChromeDefaults {
         }
 
         // Accessibility and misc.
-        if let l = n.a11yLabel, !l.isEmpty { isAccessibilityElement = true; accessibilityLabel = l } else if accessibilityLabel != nil && kind != .text { accessibilityLabel = nil; isAccessibilityElement = false }
+        // A control owns its own accessibility element. Making its wrapper an element
+        // would hide the control's activation, value and disabled state from VoiceOver.
+        let explicit = n.a11yLabel.flatMap { $0.isEmpty ? nil : $0 }
+        let ownsControl = kind == .button || kind == .holdButton || kind == .toggle
+        let label = ownsControl ? nil : (explicit ?? combinedTapLabel())
+        isAccessibilityElement = label != nil
+        accessibilityLabel = label
         accessibilityHint = n.a11yHint
         accessibilityElementsHidden = n.a11yHidden == true
         if n.a11yHeading == true { accessibilityTraits.insert(.header) } else { accessibilityTraits.remove(.header) }
-        if tapTarget != nil { accessibilityTraits.insert(.button) }
+        if tapTarget != nil { accessibilityTraits.insert(.button) } else { accessibilityTraits.remove(.button) }
+        if tapTarget != nil && !interactive { accessibilityTraits.insert(.notEnabled) } else { accessibilityTraits.remove(.notEnabled) }
         if let t = MU.color(n.tint) { tintColor = t } else if n.tint == nil && tintAdjustmentMode != .automatic { tintColor = nil }
 
         switch n.blend {
@@ -702,6 +710,39 @@ struct MUChromeDefaults {
             let ctx = ctx
             presenter.mu_top.present(MU.alert(dlg, sheet: true, source: self) { a, b in ctx.onTap(a, b) }, animated: true)
         }
+    }
+
+    private func combinedTapLabel() -> String? {
+        guard tapTarget != nil else { return nil }
+        var words: [String] = []
+        func collect(_ view: MUNodeView) -> Bool {
+            let n = view.node
+            if n.hidden == true || n.a11yHidden == true || n.opacity == 0 { return true }
+            // Keep independently actionable descendants reachable.
+            if view !== self && (view.tapTarget != nil || view.content.handlesTap || view.kind == .input || view.kind == .slot) {
+                return false
+            }
+            if let label = n.a11yLabel, !label.isEmpty { words.append(label) }
+            else if case .text(let text) = n.kind {
+                if text.selectable == true { return false }
+                let value = text.renderedString
+                if !value.isEmpty { words.append(value) }
+            } else {
+                for child in view.kids {
+                    if !collect(child) { return false }
+                }
+            }
+            return true
+        }
+        guard collect(self), !words.isEmpty else { return nil }
+        return words.joined(separator: ", ")
+    }
+
+    override func accessibilityActivate() -> Bool {
+        guard tapTarget != nil else { return super.accessibilityActivate() }
+        guard isUserInteractionEnabled else { return false }
+        onTapGesture()
+        return true
     }
 
     @objc private func onTapGesture() {

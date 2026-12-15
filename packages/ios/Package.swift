@@ -12,11 +12,14 @@ let package = Package(
         .library(name: "MatchUIKitSwiftUI", targets: ["MatchUIKitSwiftUI"]),
     ],
     targets: [
+        .testTarget(name: "MatchUIKitTests", dependencies: ["MatchUIKit"], path: "Tests",
+                    swiftSettings: [.swiftLanguageMode(.v5)]),
         // One module, as Bazel builds it (BUILD.bazel): the engine plus the wire model and JS
         // runtime from MatchUI, which the engine's own types (MatchVector…) complete.
         .target(
             name: "MatchUIKit",
             path: ".",
+            exclude: ["Tests"],
             sources: [
                 "MatchUIKit",
                 "MatchUI/MatchBundleStore.swift",
