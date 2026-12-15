@@ -8,6 +8,19 @@ import kotlin.test.assertTrue
 import kotlin.test.fail
 
 class MatchWireTest {
+    @Test
+    fun combinedTapLabelRespectsOtherControlsAndHiddenWords() {
+        val decoder = MatchWireDecoder()
+        fun label(extra: String, attrs: String = "") = decoder.decode(
+            """{"v":1,"body":[{"t":"row","a":"open",$attrs"c":[{"t":"text","v":"Loop"},$extra]}]}"""
+        ).body.single().combinedTapLabel()
+        val nested = """{"t":"stack","c":[{"t":"text","v":"3 km"},{"t":"text","v":"hidden","ahl":true}]}"""
+        assertEquals("Loop, 3 km", label(nested))
+        assertEquals("Open route", label(nested, "\"al\":\"Open route\","))
+        assertEquals(null, label("""{"t":"button","a":"save","label":{"v":"Save"}}"""))
+        assertEquals(null, label("""{"t":"stack","a":"save","c":[]}"""))
+    }
+
     private val vectorsDir: File? = System.getProperty("match.vectors")?.let { File(it) }?.takeIf { it.isDirectory }
 
     private data class Case(val file: String, val name: String, val json: String)

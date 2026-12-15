@@ -1208,7 +1208,6 @@ class MVButtonContent(host: MVNodeView) : MVRowContent(host) {
             labelPaint.typeface = MV.typeface(MV.weight(look?.labelWeight ?: "semibold"), false)
             labelPaint.color = fg
             hasLabel = labelText.isNotEmpty()
-            host.contentDescription = node.a11yLabel ?: b.label?.renderedString
             val iconName = if (busy) null else (b.icon ?: look?.fallbackIcon)
             iconPath = iconName?.let { ctx.theme.icon(it) }
             iconTint = fg

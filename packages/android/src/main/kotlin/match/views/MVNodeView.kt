@@ -5,6 +5,8 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
+import match.combinedTapLabel
 import match.MatchNode
 import match.MatchNodeKind
 import kotlin.math.max
@@ -140,6 +142,8 @@ class MVNodeView(context: Context, var node: MatchNode, var env: MVEnv, val ctx:
     private var innerW = 0f; private var innerH = 0f
 
     val isSpacer: Boolean get() = kind == MVKind.Spacer && !(ctx.theme.flexSpacersShare && (node.flex ?: 0) > 0)
+
+    private var groupForAccessibility = false
 
     init { MV.cNodeViews++; configure(); setWillNotDraw(false) }
 
@@ -349,11 +353,30 @@ class MVNodeView(context: Context, var node: MatchNode, var env: MVEnv, val ctx:
         // text or stack would take the touch from the row that owns the tap.
         isClickable = interactive && (n.tap != null || content.handlesTap)
         isLongClickable = interactive && !cm.isNullOrEmpty()
-        val label = n.a11yLabel
-        if (label != null || kind != MVKind.Button) contentDescription = label // a button names itself in content.configure
+        val combined = n.combinedTapLabel()
+        groupForAccessibility = combined != null
+        contentDescription = combined ?: n.a11yLabel ?: (n.kind as? MatchNodeKind.Button)?.v?.label?.renderedString
+        importantForAccessibility = when {
+            n.a11yHidden == true || n.hidden == true -> IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            groupForAccessibility || kind == MVKind.Button -> IMPORTANT_FOR_ACCESSIBILITY_YES
+            else -> IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        }
 
         greedyW = computeGreedyW()
         greedyH = fixedH == null && content.greedyH
+    }
+
+    override fun addChildrenForAccessibility(outChildren: ArrayList<View>) {
+        if (!groupForAccessibility) super.addChildrenForAccessibility(outChildren)
+    }
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        node.id?.let { info.viewIdResourceName = it }
+        if (groupForAccessibility || kind == MVKind.Button) {
+            info.className = "android.widget.Button"
+            info.isEnabled = isEnabled && node.disabled != true && (node.kind as? MatchNodeKind.Button)?.v?.off != true
+        }
     }
 
     /** The scroll effect's values over the modifier base: [a] multiplies opacity, [s] scale, [ty] is the px translate. */
