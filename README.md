@@ -1,12 +1,14 @@
 # Match
 
-**Match** is a cross-platform declarative UI framework that renders **100% natively** on iOS (UIKit) and Android (Views) from a shared, typed, OTA-updatable screen definition.
+**Match** is a cross-platform declarative UI framework that renders **100% natively** on iOS (UIKit), Android (Views), and macOS (AppKit) from a shared, typed, OTA-updatable screen definition.
 
 - **One wire contract (`MatchScreen` v1 JSON):** zero prose, zero hardcoded pixels — semantic nodes, tones, icons, catalog keys, and rounded `Num` tuples.
 - **Declarative JSX + Loom hooks (`@matchui/jsx`):** author screens in TypeScript/JSX (`useState`, `useMemo`, `useRef`, closure `onTap`, typed catalog keys, typed config decoders) and compile to ~20–40 KB ES2019 bundles.
 - **Zero-fallback OTA delivery (`@matchui/server` + `crates/match-js`):** apps ship compiled-in bundles for instant offline cold start and refresh over the air with ETag / SHA-256 verification and runtime fault quarantine. iOS executes bundles in built-in JavaScriptCore; Android embeds QuickJS-ng via `crates/match-js`.
+- **Shared persistent state (`crates/match-data`):** Match Data provides a single typed document store across iOS and Android so screens read and update stored records identically on both platforms.
 - **Compile-time schema codegen (`@matchui/codegen`):** generates exhaustive Swift and Kotlin types from your app's `match-ui-schema.json`.
 - **Fast dev loop (`@matchui/dev`):** calibrated headless web renderer + live studio + native iOS/Android screenshot & parity diffing without rebuilding full apps.
+- **Match Canvas ([`matchui/MatchCanvas`](https://github.com/matchui/MatchCanvas)):** multi-screen web design canvas with large-text preview, contextual UI state auditor, and an MCP feedback server for AI agents.
 - **Match Lab ([`matchui/MatchLab`](https://github.com/matchui/MatchLab)):** standalone iPad visual studio & AI design agent for authoring and inspecting Match screens on device.
 
 ## Monorepo Layout
@@ -19,9 +21,15 @@ Match/
 │   ├── jsx/                   # @matchui/jsx — JSX runtime, components, decoders, compiler
 │   ├── codegen/               # @matchui/codegen — schema.json -> Swift & Kotlin types
 │   ├── dev/                   # @matchui/dev — fast loop, studio, web/native render harnesses
-│   └── server/                # @matchui/server — zero-dep OTA manifest + ETag bundle store
+│   ├── server/                # @matchui/server — zero-dep OTA manifest + ETag bundle store
+│   ├── ios/                   # MatchUIKit native UIKit renderer, MatchUI runtime & AppDevFeedback
+│   ├── android/               # Native Android Views renderer & AppDevFeedback
+│   └── macos/                 # Native AppKit renderer
 ├── crates/
-│   └── match-js/              # QuickJS-ng C + Rust FFI engine (32 MB / 256 KB / 250 ms guards)
+│   ├── match-contract/        # no_std wire schema, typed commands & session registry
+│   ├── match-data/            # Shared document store for both apps
+│   ├── match-js/              # QuickJS-ng C + Rust FFI engine (32 MB / 256 KB / 250 ms guards)
+│   └── match-macros/          # Derive macros for Match hosts
 ├── templates/
 │   └── app/                   # Starter match.config.json for adopting apps
 ├── docs/
@@ -30,6 +38,7 @@ Match/
 │   ├── JSX.md                 # Authoring screens, OTA pipeline, packed i18n strings
 │   ├── DEV_SERVER.md          # Live reload on devices, feedback inbox, OTA + patch tier
 │   ├── DATA.md                # Match Data: one store for both apps, bindings, the data.* verbs
+│   ├── NATIVE_UX.md           # Platform UX rules (alerts, popups, glass, chrome ownership)
 │   ├── OTA_TARGETING.md       # requires, pinned builds, revoking a build
 │   └── LOOM.md                # Hooks, typed catalog keys, closure taps, decoders
 └── skills/match-ui/           # Agent skill: the screen loop, parity, live reload + feedback
@@ -74,6 +83,9 @@ corresponding Match modules there to share the same types.
 
 ```sh
 cargo test --manifest-path crates/match-js/Cargo.toml
+cargo test --manifest-path crates/match-data/Cargo.toml
+node --test packages/jsx/test/*.test.mjs
+node --test packages/server/test/index.test.js
 ```
 
 ## Agent Skill
