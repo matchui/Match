@@ -41,6 +41,8 @@ public enum AppDevFeedback {
     public static var shakeEnabled = true
     /// Offer a voice note on the sheet (also needs NSMicrophoneUsageDescription in the app's Info.plist).
     public static var voiceEnabled = true
+    /// Automatically send a feedback report on the next launch after a crash.
+    public static var autoReportCrashes = true
 
     /// Call once at launch (App.init or application(_:didFinishLaunchingWithOptions:)).
     public static func start(key: String, server: URL = URL(string: "https://appdev.agent4.xyz")!) {
@@ -49,6 +51,10 @@ public enum AppDevFeedback {
         guard !started else { return }
         started = true
         startedAt = Date()
+        if autoReportCrashes {
+            checkAndSendPendingCrash()
+            installCrashHandlers()
+        }
         startNetworkMonitor()
         _ = chatSince
         let center = NotificationCenter.default
@@ -56,10 +62,25 @@ public enum AppDevFeedback {
             Task { @MainActor in if AppDevFeedback.shakeEnabled { AppDevFeedback.show() } }
         }
         _ = center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
-            Task { @MainActor in AppDevFeedback.becameActive() }
+            Task { @MainActor in
+                AppDevFeedback.setSessionAlive(true)
+                AppDevFeedback.becameActive()
+            }
+        }
+        _ = center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { _ in
+            Task { @MainActor in AppDevFeedback.setSessionAlive(false) }
+        }
+        _ = center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+            Task { @MainActor in AppDevFeedback.setSessionAlive(false) }
+        }
+        _ = center.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { _ in
+            Task { @MainActor in AppDevFeedback.setSessionAlive(false) }
         }
         flushOutbox()
-        if UIApplication.shared.applicationState == .active { becameActive() }
+        if UIApplication.shared.applicationState == .active {
+            setSessionAlive(true)
+            becameActive()
+        }
     }
 
     /// Open the feedback sheet now (a button, a launch argument). Does nothing if it is already open.
@@ -724,6 +745,121 @@ extension UIWindow {
         super.motionEnded(motion, with: event)
         if motion == .motionShake {
             NotificationCenter.default.post(name: .appDevFeedbackShake, object: self)
+        }
+    }
+}
+
+// MARK: - Auto Crash Reporting (next-launch feedback report)
+
+private var gCrashFilePath: UnsafeMutablePointer<CChar>?
+
+private func appDevSignalHandler(_ sig: Int32) {
+    if let path = gCrashFilePath {
+        let fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0o644)
+        if fd >= 0 {
+            let msg: StaticString
+            switch sig {
+            case SIGABRT: msg = "{\"kind\":\"signal\",\"name\":\"SIGABRT\"}"
+            case SIGILL:  msg = "{\"kind\":\"signal\",\"name\":\"SIGILL\"}"
+            case SIGSEGV: msg = "{\"kind\":\"signal\",\"name\":\"SIGSEGV\"}"
+            case SIGFPE:  msg = "{\"kind\":\"signal\",\"name\":\"SIGFPE\"}"
+            case SIGBUS:  msg = "{\"kind\":\"signal\",\"name\":\"SIGBUS\"}"
+            case SIGTRAP: msg = "{\"kind\":\"signal\",\"name\":\"SIGTRAP\"}"
+            default:      msg = "{\"kind\":\"signal\",\"name\":\"UNKNOWN\"}"
+            }
+            _ = write(fd, msg.utf8Start, msg.utf8CodeUnitCount)
+            close(fd)
+        }
+    }
+    signal(sig, SIG_DFL)
+    raise(sig)
+}
+
+private func appDevExceptionHandler(_ exception: NSException) {
+    if let path = gCrashFilePath {
+        let payload: [String: Any] = [
+            "kind": "exception",
+            "name": exception.name.rawValue,
+            "reason": exception.reason ?? "",
+            "stack": Array(exception.callStackSymbols.prefix(24)),
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: payload) {
+            let url = URL(fileURLWithPath: String(cString: path))
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+}
+
+extension AppDevFeedback {
+    private static let sessionAliveKey = "appdev.feedback.sessionAlive"
+
+    private static func crashFileURL() -> URL? {
+        guard let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
+        return dir.appendingPathComponent("appdev_pending_crash.json")
+    }
+
+    static func setSessionAlive(_ alive: Bool) {
+        UserDefaults.standard.set(alive, forKey: sessionAliveKey)
+    }
+
+    static func installCrashHandlers() {
+        guard gCrashFilePath == nil, let url = crashFileURL() else { return }
+        gCrashFilePath = strdup(url.path)
+        NSSetUncaughtExceptionHandler(appDevExceptionHandler)
+        for sig in [SIGABRT, SIGILL, SIGSEGV, SIGFPE, SIGBUS, SIGTRAP] {
+            signal(sig, appDevSignalHandler)
+        }
+    }
+
+    static func checkAndSendPendingCrash() {
+        let wasAlive = UserDefaults.standard.bool(forKey: sessionAliveKey)
+        UserDefaults.standard.set(false, forKey: sessionAliveKey)
+
+        let crashURL = crashFileURL()
+        var crashDetails: String?
+        if let crashURL, let data = try? Data(contentsOf: crashURL) {
+            try? FileManager.default.removeItem(at: crashURL)
+            if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                let kind = (obj["kind"] as? String) ?? "crash"
+                let name = (obj["name"] as? String) ?? "unknown"
+                let reason = (obj["reason"] as? String) ?? ""
+                let stack = (obj["stack"] as? [String])?.joined(separator: "\n") ?? ""
+                var lines = ["[Auto Crash Report] \(kind): \(name)"]
+                if !reason.isEmpty { lines.append("Reason: \(reason)") }
+                if !stack.isEmpty { lines.append("\nStack:\n\(stack)") }
+                crashDetails = lines.joined(separator: "\n")
+            } else if let raw = String(data: data, encoding: .utf8), !raw.isEmpty {
+                crashDetails = "[Auto Crash Report]\n\(raw)"
+            }
+        } else if wasAlive {
+            crashDetails = "[Auto Crash Report] Previous foreground session terminated unexpectedly (possible Swift assertion / SIGTRAP / OOM)."
+        }
+
+        guard let text = crashDetails else { return }
+        let device = deviceInfo(window: keyWindow() ?? UIWindow(), view: "PostCrashLaunch")
+        let report = Report(
+            token: token,
+            text: String(text.prefix(4000)),
+            screenshot: nil,
+            marked: false,
+            contact: nil,
+            at: nowMs(),
+            device: device,
+            voice: nil,
+            voiceSeconds: nil,
+            activePatch: activePatch
+        )
+        guard let body = (try? JSONEncoder().encode(report)).map({ reportTransform($0) }) else { return }
+        let name = "\(report.at)-crash.json"
+        let file = outboxDir()?.appendingPathComponent(name)
+        if let file { try? body.write(to: file, options: .atomic) }
+        inFlight.insert(name)
+        Task {
+            let outcome = await post(body)
+            inFlight.remove(name)
+            if case .sent = outcome, let file {
+                try? FileManager.default.removeItem(at: file)
+            }
         }
     }
 }

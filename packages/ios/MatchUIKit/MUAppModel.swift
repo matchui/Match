@@ -54,6 +54,18 @@ public final class MUAppModel {
         if debugErrors.first == message { return }
         debugErrors.insert(message, at: 0)
         if debugErrors.count > 20 { debugErrors.removeLast() }
+        #if DEBUG
+        NSLog("[MatchRuntimeError] %@: %@", bundleName, message)
+        let saved = MatchDevLiveReload.shared.serverURL
+        let base = liveReloadURL ?? (!saved.isEmpty ? URL(string: saved) : nil)
+        if let endpoint = base?.appendingPathComponent("api/runtime-error") {
+            var req = URLRequest(url: endpoint)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: ["bundle": bundleName, "message": message])
+            URLSession.shared.dataTask(with: req).resume()
+        }
+        #endif
     }
 
     public func clearDebugErrors() {

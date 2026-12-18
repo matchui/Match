@@ -1080,7 +1080,7 @@ private enum MatchJSCDecoder {
         defer { JSPropertyNameArrayRelease(names) }
         var id = ""; var title: MatchText?; var bg: String?; var bleed: Bool?
         var detents: [MatchSheetDetent]?; var cover: Bool?
-        var dismissDisabled: Bool?; var cornerRadius: Double?
+        var dismissDisabled: Bool?; var cornerRadius: Double?; var zoomId: String?
         var body: [MatchNode] = []; var foot: [MatchNode] = []; var dismiss = ""
         for i in 0..<JSPropertyNameArrayGetCount(names) {
             let keyRef = JSPropertyNameArrayGetNameAtIndex(names, i)!
@@ -1093,6 +1093,7 @@ private enum MatchJSCDecoder {
             case k("cv"): cover = jsBool(ctx, pv)
             case k("dd"): dismissDisabled = jsBool(ctx, pv)
             case k("cr"): cornerRadius = jsDouble(ctx, pv)
+            case k("zm"): zoomId = jsString(ctx, pv)
             case k("body"): body = decodeNodeArray(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
             case k("foot"): foot = decodeNodeArray(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
             case k("dismiss"): dismiss = jsString(ctx, pv) ?? ""
@@ -1112,7 +1113,7 @@ private enum MatchJSCDecoder {
             default: break
             }
         }
-        return MatchSheet(id: id, title: title, bg: bg, bleed: bleed, detents: detents, cover: cover, dismissDisabled: dismissDisabled, cornerRadius: cornerRadius, body: body, foot: foot, dismiss: dismiss)
+        return MatchSheet(id: id, title: title, bg: bg, bleed: bleed, detents: detents, cover: cover, dismissDisabled: dismissDisabled, cornerRadius: cornerRadius, zoomId: zoomId, body: body, foot: foot, dismiss: dismiss)
     }
 
     static func decodeTabs(_ ctx: JSContextRef, _ val: JSValueRef) -> [MatchTabItem]? {

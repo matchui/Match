@@ -336,6 +336,7 @@ export interface MatchSheetWire {
   cv?: boolean;
   dd?: boolean;
   cr?: number;
+  zm?: string;
   body: MatchNodeWire[];
   foot: MatchNodeWire[];
   dismiss: string;

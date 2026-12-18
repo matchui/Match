@@ -641,6 +641,7 @@ public struct MatchSheet: Codable, Equatable, Sendable {
     public let cover: Bool?
     public let dismissDisabled: Bool?
     public let cornerRadius: Double?
+    public let zoomId: String?
     public let body: [MatchNode]
     public let foot: [MatchNode]
     public let dismiss: String
@@ -648,16 +649,16 @@ public struct MatchSheet: Codable, Equatable, Sendable {
     public init(
         id: String, title: MatchText? = nil, bg: String? = nil, bleed: Bool? = nil,
         detents: [MatchSheetDetent]? = nil, cover: Bool? = nil,
-        dismissDisabled: Bool? = nil, cornerRadius: Double? = nil,
+        dismissDisabled: Bool? = nil, cornerRadius: Double? = nil, zoomId: String? = nil,
         body: [MatchNode], foot: [MatchNode], dismiss: String
     ) {
         self.id = id; self.title = title; self.bg = bg; self.bleed = bleed
         self.detents = detents; self.cover = cover
-        self.dismissDisabled = dismissDisabled; self.cornerRadius = cornerRadius
+        self.dismissDisabled = dismissDisabled; self.cornerRadius = cornerRadius; self.zoomId = zoomId
         self.body = body; self.foot = foot; self.dismiss = dismiss
     }
 
-    enum CodingKeys: String, CodingKey { case id, title, bg, bleed, detents = "dt", cover = "cv", dismissDisabled = "dd", cornerRadius = "cr", body, foot, dismiss }
+    enum CodingKeys: String, CodingKey { case id, title, bg, bleed, detents = "dt", cover = "cv", dismissDisabled = "dd", cornerRadius = "cr", zoomId = "zm", body, foot, dismiss }
 }
 
 public struct MatchToolbar: Codable, Equatable, Sendable {

@@ -35,6 +35,17 @@ struct MUEnv: Equatable {
     /// The host's traits and display scale, recorded by the root whenever it enters.
     var traits: UITraitCollection?
     var scale: CGFloat = 0
+    /// Weak registry of rendered views by wire `zoomId` (`zm`) for iOS 18+ `.zoom` transitions.
+    private var zoomSources: [String: () -> UIView?] = [:]
+
+    func registerZoomSource(_ id: String, view: UIView) {
+        zoomSources[id] = { [weak view] in view }
+    }
+
+    func zoomSource(id: String) -> UIView? {
+        guard let view = zoomSources[id]?(), view.window != nil else { return nil }
+        return view
+    }
 
     /// Makes this host's theme, traits and scale the engine's current ones. The engine's style
     /// globals (`MU.theme`, `MU.traits`, `MU.scale`) are shared by every host on screen, so each
@@ -323,6 +334,7 @@ struct MUChromeDefaults {
     private func configure() {
         ctx.enter()
         let n = node
+        if let zm = n.zoomId, !zm.isEmpty { ctx.registerZoomSource(zm, view: self) }
         accessibilityIdentifier = n.id
         content.configure(n)
         let d = content.chrome

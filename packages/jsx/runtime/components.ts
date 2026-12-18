@@ -234,6 +234,7 @@ export const Sheet = '__sheet__' as unknown as Primitive<{
   cover?: boolean;
   dismissDisabled?: boolean;
   cornerRadius?: number;
+  zoomId?: string;
   foot?: Child;
   dismiss?: string;
   onDismiss?: () => void;

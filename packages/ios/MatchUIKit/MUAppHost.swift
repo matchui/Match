@@ -31,12 +31,12 @@ struct MUPageSpec: Equatable {
     /// SwiftUI's scrolling root never expanded its large title (its top safe-area inset blocked the tracking).
     var inlineTitleOnly = false
 
-    static func root(_ s: MatchScreen, customBackground: Bool, backgroundScrollable: Bool) -> MUPageSpec {
+    static func root(_ s: MatchScreen, customBackground: Bool, backgroundScrollable: Bool, suppressFoot: Bool = false) -> MUPageSpec {
         var p = MUPageSpec()
         // Screen `lead` is the first row of the content (the SwiftUI host dropped it).
         p.body = (s.lead.map { [$0] } ?? []) + s.peek + s.body
         p.head = s.head
-        p.foot = s.foot
+        p.foot = suppressFoot ? [] : s.foot
         p.back = s.back
         p.bg = s.bg
         p.bleed = s.bleed == true
@@ -543,6 +543,19 @@ struct MUPageSpec: Equatable {
     /// The tab bar, once the screen declares tabs: for what only the app knows to put there
     /// (a bottom accessory, hiding the bar under a full-screen page).
     public var tabs: UITabBarController? { tabBar }
+    private var tabAccessoryView: MUTabAccessoryView?
+    private var tabAccessoryActive = false
+    /// Rendered view currently registered for a Match wire `zoomId` (`zm`), for iOS 18+ `.zoom` transitions.
+    public func zoomSourceView(id: String) -> UIView? { ctx.zoomSource(id: id) }
+    /// Present a native view controller with an Apple Music / Podcasts style zoom morph from a Match node's `zoomId`.
+    public func presentZoomed(_ viewController: UIViewController, fromZoomId id: String, animated: Bool = true) {
+        if #available(iOS 18.0, *), !id.isEmpty {
+            viewController.preferredTransition = .zoom { [weak self] _ in
+                self?.zoomSourceView(id: id)
+            }
+        }
+        mu_top.present(viewController, animated: animated)
+    }
     private let tabRoot: (String) -> UIViewController?
     /// Tabs whose root is the app's own controller (`tabRoot`), by key.
     private var nativeRoots: [String: UIViewController] = [:]
@@ -701,7 +714,9 @@ struct MUPageSpec: Equatable {
         errorLabel?.removeFromSuperview(); errorLabel = nil
         shell?.view.isHidden = false
         guard let screen = model.screen, screen != applied else { return }
-        let animated = screen.anim == true && applied != nil && !UIAccessibility.isReduceMotionEnabled
+        let tabChanged = applied != nil && applied?.tab != screen.tab
+        let pagesChanged = applied != nil && (applied?.pages?.map(\.id) ?? []) != (screen.pages?.map(\.id) ?? [])
+        let animated = screen.anim == true && applied != nil && !tabChanged && !pagesChanged && !UIAccessibility.isReduceMotionEnabled
         applied = screen
         ctx.vectors = screen.vecs ?? [:]
         ctx.requestedAnim = nil
@@ -769,10 +784,15 @@ struct MUPageSpec: Equatable {
             navs = [:]; roots = [:]; pageIds = [:]; nativeRoots = [:]
             if tabs.isEmpty {
                 tabBar = nil
+                tabAccessoryView = nil
+                tabAccessoryActive = false
                 setShell(makeNav("_root"))
             } else {
                 let tb = UITabBarController()
                 tb.delegate = self
+                if #available(iOS 26.0, *) {
+                    tb.tabBarMinimizeBehavior = .onScrollDown
+                }
                 // A tab the app draws itself (a map, a feed it already has) is its own controller, with no
                 // navigation controller around it: it keeps its own navigation.
                 tb.viewControllers = keys.map { key in
@@ -780,6 +800,8 @@ struct MUPageSpec: Equatable {
                     return makeNav(key)
                 }
                 tabBar = tb
+                tabAccessoryView = nil
+                tabAccessoryActive = false
                 setShell(tb)
             }
         }
@@ -799,12 +821,17 @@ struct MUPageSpec: Equatable {
             if let i = keys.firstIndex(of: active), tb.selectedIndex != i, selectingTabIndex != i {
                 tb.selectedIndex = i
             }
+            syncTabAccessory(screen, on: tb)
         }
         if nativeRoots[active] != nil { return }
         guard let nav = navs[active], let root = roots[active] else { return }
         let pages = screen.pages ?? []
         let needsNav = screen.title != nil || screen.toolbar != nil || screen.search != nil || !pages.isEmpty
-        root.set(.root(screen, customBackground: makeBackground != nil, backgroundScrollable: backgroundScrollable))
+        var usesTabAccessory = false
+        if #available(iOS 26.0, *), tabBar != nil, screen.footFloat == true, !screen.foot.isEmpty {
+            usesTabAccessory = true
+        }
+        root.set(.root(screen, customBackground: makeBackground != nil, backgroundScrollable: backgroundScrollable, suppressFoot: usesTabAccessory))
 
         // The runtime's page list drives the stack; a user's back gesture is reported through backAction and
         // otherwise stays popped until the page list itself changes (same rule as the SwiftUI host).
@@ -816,6 +843,9 @@ struct MUPageSpec: Equatable {
             for p in pages {
                 let vc = existing.first { $0.pageId == p.id } ?? MUScreenController(ctx: ctx)
                 vc.set(.page(p, screen: screen))
+                if #available(iOS 18.0, *), let zm = p.zoomId, !zm.isEmpty {
+                    vc.preferredTransition = .zoom { [weak self] _ in self?.zoomSourceView(id: zm) }
+                }
                 stack.append(vc)
             }
             if nav.viewControllers != stack {
@@ -855,19 +885,42 @@ struct MUPageSpec: Equatable {
         }
     }
 
+    private func syncTabAccessory(_ screen: MatchScreen, on tb: UITabBarController) {
+        guard #available(iOS 26.0, *) else { return }
+        let wantsAccessory = screen.footFloat == true && !screen.foot.isEmpty
+        if wantsAccessory {
+            let av = tabAccessoryView ?? {
+                let v = MUTabAccessoryView(ctx: ctx)
+                tabAccessoryView = v
+                return v
+            }()
+            av.set(screen.foot)
+            if !tabAccessoryActive {
+                tabAccessoryActive = true
+                tb.setBottomAccessory(UITabAccessory(contentView: av), animated: tb.view.window != nil)
+            }
+        } else if tabAccessoryActive {
+            tabAccessoryActive = false
+            tb.setBottomAccessory(nil, animated: tb.view.window != nil)
+        }
+    }
+
     // MARK: sheet and dialog
 
     private func syncSheet(_ screen: MatchScreen) {
-        guard view.window != nil else { return }
         if let sh = screen.sheet {
             if let vc = sheetVC, vc.sheet.id == sh.id, (vc.sheet.cover == true) == (sh.cover == true), vc.presentingViewController != nil {
                 vc.set(sh)
                 return
             }
+            guard view.window != nil else { return }
             let present = { [weak self] in
                 guard let self else { return }
                 let vc = MUSheetController(sheet: sh, ctx: self.ctx, fallbackBg: self.sheetBg)
                 vc.configurePresentation()
+                if #available(iOS 18.0, *), let zm = sh.zoomId, !zm.isEmpty {
+                    vc.preferredTransition = .zoom { [weak self] _ in self?.zoomSourceView(id: zm) }
+                }
                 vc.presentationController?.delegate = self
                 vc.overrideUserInterfaceStyle = self.view.window?.overrideUserInterfaceStyle ?? .unspecified
                 self.sheetVC = vc
@@ -887,9 +940,9 @@ struct MUPageSpec: Equatable {
     }
 
     private func syncDialog(_ screen: MatchScreen) {
-        guard view.window != nil else { return }
         if let dlg = screen.dialog {
             if alertId == dlg.id, alertVC?.presentingViewController != nil { return }
+            guard view.window != nil || sheetVC?.presentingViewController != nil else { return }
             alertVC?.dismiss(animated: false)
             let ac = MU.alert(dlg, sheet: dlg.style == "sheet", source: view, onTap: { [weak self] a, b in self?.model.tap(a, b) }, done: { [weak self] in
                 guard let self else { return }
@@ -903,7 +956,7 @@ struct MUPageSpec: Equatable {
             }
             alertVC = ac
             alertId = dlg.id
-            mu_top.present(ac, animated: view.window != nil)
+            mu_top.present(ac, animated: true)
         } else if let ac = alertVC {
             alertVC = nil
             alertId = nil
@@ -1075,5 +1128,49 @@ public final class MUSceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     public func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
         MUApp.continueActivity(userActivity)
+    }
+}
+
+// MARK: - iOS 26 Floating Tab Bar Accessory (Apple Music / Podcasts mini player)
+
+@MainActor private final class MUTabAccessoryView: UIView {
+    private let ctx: MUContext
+    private var column: MUColumn!
+    private var lastNodes: [MatchNode] = []
+
+    init(ctx: MUContext) {
+        self.ctx = ctx
+        super.init(frame: .zero)
+        backgroundColor = .clear
+        column = MUColumn(ctx: ctx, container: self)
+        column.spacing = 0
+        column.insets = UIEdgeInsets(top: 0, left: 6, bottom: 0, right: 6)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func set(_ nodes: [MatchNode]) {
+        guard nodes != lastNodes else { return }
+        lastNodes = nodes
+        column.set(nodes)
+        invalidateIntrinsicContentSize()
+        setNeedsLayout()
+    }
+
+    override var intrinsicContentSize: CGSize {
+        let w = bounds.width > 1 ? bounds.width : 350
+        let h = column.layout(width: w, origin: .zero)
+        return CGSize(width: UIView.noIntrinsicMetric, height: max(48, min(68, ceil(h))))
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.width > 1 else { return }
+        ctx.enter(traits: traitCollection)
+        let h = column.layout(width: bounds.width, origin: .zero)
+        if h < bounds.height {
+            let y = (bounds.height - h) / 2
+            _ = column.layout(width: bounds.width, origin: CGPoint(x: 0, y: y))
+        }
     }
 }

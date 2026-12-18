@@ -933,6 +933,7 @@ function renderSheet(val: Child, ctx: RenderContext): MatchSheetWire | undefined
   if (p.cover) wire.cv = true;
   if (p.dismissDisabled) wire.dd = true;
   if (p.cornerRadius !== undefined) wire.cr = p.cornerRadius;
+  if (typeof p.zoomId === 'string' && p.zoomId) wire.zm = p.zoomId;
   return wire;
 }
 

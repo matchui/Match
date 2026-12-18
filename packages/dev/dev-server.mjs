@@ -365,6 +365,20 @@ export function startDevServer(opts) {
       return;
     }
 
+    if (url.pathname === '/api/runtime-error' && req.method === 'POST') {
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      try {
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        console.log(`\n[runtime-error] ${body.bundle || 'unknown'}: ${body.message || ''}`);
+      } catch {
+        console.log(`\n[runtime-error] ${Buffer.concat(chunks).toString('utf8')}`);
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{"ok":true}');
+      return;
+    }
+
     if (url.pathname === '/feedback/api/list') {
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
       res.end(JSON.stringify(listFeedbackItems()));
@@ -432,6 +446,16 @@ export function startDevServer(opts) {
       return;
     }
 
+    if (url.pathname === '/version') {
+      res.writeHead(200, {
+        'content-type': 'text/plain; charset=utf-8',
+        'cache-control': 'no-store',
+        'access-control-allow-origin': '*',
+      });
+      res.end(String(rev));
+      return;
+    }
+
     if (url.pathname === '/manifest') {
       res.writeHead(200, {
         'content-type': 'application/json; charset=utf-8',
@@ -442,8 +466,10 @@ export function startDevServer(opts) {
       return;
     }
 
-    if (url.pathname.startsWith('/bundle/')) {
-      const rawId = decodeURIComponent(url.pathname.slice('/bundle/'.length)).replace(/\.js$/, '');
+    if (url.pathname.startsWith('/bundle/') || /^\/[a-zA-Z0-9_-]+\.js$/.test(url.pathname)) {
+      const rawId = decodeURIComponent(
+        url.pathname.startsWith('/bundle/') ? url.pathname.slice('/bundle/'.length) : url.pathname.slice(1),
+      ).replace(/\.js$/, '');
       if (!/^[a-zA-Z0-9_-]+$/.test(rawId)) {
         res.writeHead(400);
         res.end('invalid bundle id');

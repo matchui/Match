@@ -1,0 +1,269 @@
+#!/usr/bin/env node
+// Generic Match UX & Exitability Audit
+// Verifies that every rendered screen, pushed page, sheet (especially full-screen covers),
+// and dialog has a working exit path, adequate tap targets, and clean navigation invariants.
+//
+// Usage:
+//   node match/bin/match.mjs ux-audit [screen ...]
+//   or import { auditScreenUX } from '../match/packages/dev/ux-audit.mjs'
+
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+import { loadMatchConfig } from '../config/index.mjs';
+
+function walkNodes(nodes, visit) {
+  if (!Array.isArray(nodes)) return;
+  for (const n of nodes) {
+    if (!n || typeof n !== 'object') continue;
+    visit(n);
+    if (Array.isArray(n.c)) walkNodes(n.c, visit);
+    if (Array.isArray(n.children)) walkNodes(n.children, visit);
+    if (Array.isArray(n.items)) walkNodes(n.items, visit);
+  }
+}
+
+function collectActions(nodes) {
+  const actions = [];
+  walkNodes(nodes, (n) => {
+    const act = n.a || n.action;
+    if (act) actions.push({ action: act, arg: n.arg || '', node: n });
+  });
+  return actions;
+}
+
+/**
+ * Pure static + structural UX audit on one rendered MatchScreen wire object.
+ * Returns { errors: Array<{rule, message}>, warnings: Array<{rule, message}> }.
+ */
+export function auditScreenUX(screen) {
+  const errors = [];
+  const warnings = [];
+  if (!screen || typeof screen !== 'object') return { errors, warnings };
+
+  // 1. Pushed pages must declare an onBack handler so swipe-back / back button can pop them.
+  const pages = Array.isArray(screen.pg) ? screen.pg : Array.isArray(screen.pages) ? screen.pages : [];
+  for (const pg of pages) {
+    const back = pg.back || pg.backAction;
+    if (!back) {
+      errors.push({
+        rule: 'page-no-back',
+        message: `Pushed page "${pg.id || '?'}" has no onBack handler — user cannot cleanly exit it.`,
+      });
+    }
+  }
+
+  // 2. Sheets must be exitable. Full-screen covers (`cv: true`) and `dismissDisabled` sheets
+  //    cannot be swiped down, so they MUST contain at least one tappable control inside body/foot.
+  const sheet = screen.sheet;
+  if (sheet && typeof sheet === 'object') {
+    const isCover = sheet.cv === true || sheet.cover === true;
+    const noSwipe = isCover || sheet.dd === true || sheet.dismissDisabled === true;
+    const sheetNodes = [...(sheet.body || []), ...(sheet.foot || [])];
+    const actions = collectActions(sheetNodes);
+    if (!sheet.dismiss) {
+      errors.push({
+        rule: 'sheet-no-dismiss',
+        message: `Sheet "${sheet.id || '?'}" has no onDismiss handler — dismissing it will desync state.`,
+      });
+    }
+    if (noSwipe && actions.length === 0) {
+      errors.push({
+        rule: 'sheet-no-exit',
+        message: `Full-screen/locked sheet "${sheet.id || '?'}" has zero tappable controls — user is trapped.`,
+      });
+    }
+  }
+
+  // 3. Dialogs must have at least one action and a dismiss handler.
+  const dialog = screen.dialog;
+  if (dialog && typeof dialog === 'object') {
+    const acts = Array.isArray(dialog.actions) ? dialog.actions : [];
+    if (acts.length === 0) {
+      errors.push({
+        rule: 'dialog-no-exit',
+        message: `Dialog "${dialog.id || '?'}" has no action buttons.`,
+      });
+    }
+    if (!dialog.dismiss) {
+      warnings.push({
+        rule: 'dialog-no-dismiss',
+        message: `Dialog "${dialog.id || '?'}" has no onDismiss handler.`,
+      });
+    }
+  }
+
+  // 4. Floating tab accessory (iOS 26 UITabAccessory) height budget check:
+  //    When a tabbed screen sets `footFloat` (`ff: true`), `foot` mounts inside the ~48pt
+  //    system UITabAccessory capsule. Content taller than 44pt clips or overflows vertically.
+  const hasTabs = Array.isArray(screen.tabs) && screen.tabs.length > 0;
+  const footFloat = screen.ff === true || screen.footFloat === true;
+  if (hasTabs && footFloat && Array.isArray(screen.foot) && screen.foot.length > 0) {
+    const estimateNodeHeight = (n) => {
+      if (!n || typeof n !== 'object') return 0;
+      if (typeof n.h === 'number') return n.h;
+      const py = typeof n.py === 'number' ? n.py * 2 : typeof n.p === 'number' ? n.p * 2 : 0;
+      const kids = Array.isArray(n.c) ? n.c : Array.isArray(n.children) ? n.children : [];
+      if (!kids.length) return py;
+      if (n.t === 'row') {
+        return py + Math.max(0, ...kids.map(estimateNodeHeight));
+      }
+      const gap = typeof n.gap === 'number' ? n.gap : 0;
+      return py + kids.reduce((sum, k) => sum + estimateNodeHeight(k), 0) + Math.max(0, kids.length - 1) * gap;
+    };
+    for (const fNode of screen.foot) {
+      const estH = estimateNodeHeight(fNode);
+      if (estH > 44) {
+        errors.push({
+          rule: 'floating-foot-overflow',
+          message: `Floating tab accessory foot estimates ${estH}pt tall (> 44pt safe height inside iOS 26 UITabAccessory capsule) — reduce child heights or padY.`,
+        });
+      }
+    }
+  }
+
+  // 5. Tap-target size check: interactive nodes with explicit w or h < 30pt are hard to tap.
+  const allTrees = [
+    ...(screen.body || []),
+    ...(screen.foot || []),
+    ...(sheet ? [...(sheet.body || []), ...(sheet.foot || [])] : []),
+    ...pages.flatMap((p) => [...(p.body || []), ...(p.foot || [])]),
+  ];
+  walkNodes(allTrees, (n) => {
+    const hasTap = !!(n.a || n.action);
+    if (!hasTap) return;
+    const w = typeof n.w === 'number' ? n.w : null;
+    const h = typeof n.h === 'number' ? n.h : null;
+    if ((w !== null && w < 30) || (h !== null && h < 30)) {
+      warnings.push({
+        rule: 'tap-target-small',
+        message: `Interactive ${n.t || 'node'} has tight dimensions (${w ?? 'auto'}×${h ?? 'auto'}pt; recommend ≥ 36pt).`,
+      });
+    }
+  });
+
+  return { errors, warnings };
+}
+
+/**
+ * Interactive exitability check: replays tapping exit/dismiss handlers on any
+ * presented sheet, cover, dialog, or pushed page to prove it actually exits or emits a dismiss command.
+ */
+function verifyInteractiveExits(bundle, facts, env) {
+  const errors = [];
+  const create = () => {
+    const s = bundle.createSession(JSON.stringify({ env }));
+    s.update(JSON.stringify(facts || {}));
+    return s;
+  };
+
+  const s0 = create();
+  const screen0 = JSON.parse(s0.screenJson());
+
+  // Verify sheet exitability (especially full-screen cover sheets)
+  if (screen0.sheet) {
+    const sh = screen0.sheet;
+    const isCover = sh.cv === true || sh.cover === true;
+    const noSwipe = isCover || sh.dd === true || sh.dismissDisabled === true;
+    if (noSwipe) {
+      const actions = collectActions([...(sh.body || []), ...(sh.foot || [])]);
+      let canExit = false;
+      for (const act of actions) {
+        const probe = create();
+        probe.tap(act.action, act.arg);
+        const after = JSON.parse(probe.screenJson());
+        const cmds = JSON.parse(probe.commandsJson() || '[]');
+        const emittedExit = cmds.some((c) => /dismiss|close|back|cancel|pop|exit/i.test(c.c || ''));
+        if (!after.sheet || after.sheet.id !== sh.id || emittedExit) {
+          canExit = true;
+          break;
+        }
+      }
+      if (!canExit) {
+        errors.push({
+          rule: 'sheet-unexitable',
+          message: `Full-screen/locked sheet "${sh.id}" could not be dismissed by any tappable control inside it.`,
+        });
+      }
+    }
+  }
+
+  // Verify pushed page exitability
+  const pages = Array.isArray(screen0.pg) ? screen0.pg : [];
+  for (const pg of pages) {
+    const back = pg.back || pg.backAction;
+    if (!back) continue;
+    const probe = create();
+    probe.tap(back, pg.id || '');
+    const after = JSON.parse(probe.screenJson());
+    const cmds = JSON.parse(probe.commandsJson() || '[]');
+    const afterPages = Array.isArray(after.pg) ? after.pg : [];
+    const popped = !afterPages.some((p) => p.id === pg.id);
+    const emittedBack = cmds.some((c) => /pop|back|close|dismiss/i.test(c.c || ''));
+    if (!popped && !emittedBack) {
+      errors.push({
+        rule: 'page-unexitable',
+        message: `Pushed page "${pg.id}" onBack handler neither popped the page nor emitted a pop/back command.`,
+      });
+    }
+  }
+
+  return errors;
+}
+
+function loadBundle(bundlePath) {
+  const code = fs.readFileSync(bundlePath, 'utf8');
+  const ctx = vm.createContext({ globalThis: {}, console });
+  ctx.globalThis = ctx;
+  vm.runInContext(code, ctx);
+  return ctx.__MATCH_BUNDLE__ || ctx.__matchBundle;
+}
+
+function runCli() {
+  const cfg = loadMatchConfig();
+  const filter = process.argv.slice(2).filter((a) => !a.startsWith('-'));
+  const bundlesDir = cfg.bundlesOut;
+  const fixturesDir = cfg.fixtures;
+
+  const files = fs.readdirSync(bundlesDir).filter((f) => f.endsWith('.js')).sort();
+  let totalCases = 0;
+  let totalErrors = 0;
+  let totalWarnings = 0;
+
+  for (const file of files) {
+    const id = file.replace(/\.js$/, '');
+    if (filter.length && !filter.includes(id)) continue;
+    const bundle = loadBundle(path.join(bundlesDir, file));
+    const fixPath = path.join(fixturesDir, `${id}.json`);
+    const cases = fs.existsSync(fixPath)
+      ? (JSON.parse(fs.readFileSync(fixPath, 'utf8')).cases || [])
+      : [{ name: 'default', facts: {} }];
+
+    for (const c of cases) {
+      totalCases++;
+      const env = { w: 390, h: 844, scheme: 'light', locale: 'en', dynamicType: 'large', sizeClass: 'compact' };
+      const s = bundle.createSession(JSON.stringify({ env }));
+      s.update(JSON.stringify(c.facts || {}));
+      const screen = JSON.parse(s.screenJson());
+
+      const { errors, warnings } = auditScreenUX(screen);
+      const replayErrors = verifyInteractiveExits(bundle, c.facts || {}, env);
+      const allErrors = [...errors, ...replayErrors];
+
+      if (allErrors.length || warnings.length) {
+        console.log(`\n${id} · ${c.name}`);
+        for (const e of allErrors) console.log(`  FAIL [${e.rule}] ${e.message}`);
+        for (const w of warnings) console.log(`  WARN [${w.rule}] ${w.message}`);
+      }
+      totalErrors += allErrors.length;
+      totalWarnings += warnings.length;
+    }
+  }
+
+  console.log(`\nux-audit: ${totalCases} case(s) checked — ${totalErrors} error(s), ${totalWarnings} warning(s)`);
+  if (totalErrors > 0) process.exit(1);
+}
+
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+if (isMain) runCli();
