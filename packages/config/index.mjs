@@ -85,6 +85,7 @@ export function loadMatchConfig({ startDir = process.cwd(), required = true } = 
     },
     esbuildSearchDirs: [
       ...(raw.esbuildSearchDirs ?? []).map((d) => path.resolve(appRoot, d)),
+      path.join(appRoot, '.match-tools'),
       MATCH_REPO_ROOT,
       appRoot,
       path.join(appRoot, 'web'),

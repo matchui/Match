@@ -58,7 +58,7 @@ struct CatalystScreenView: View {
                             .background(Circle().fill(Color.secondary.opacity(0.16)))
                     }
                     if let t = screen.title {
-                        Text(MatchFormat.string(t)).font(.system(size: 20, weight: .bold)).lineLimit(2)
+                        Text(t.renderedString).font(.system(size: 20, weight: .bold)).lineLimit(2)
                     }
                     Spacer(minLength: 0)
                 }
@@ -174,7 +174,8 @@ struct CatalystScreenView: View {
             host.view.backgroundColor = .clear
             host.safeAreaRegions = []
             let fitted = host.sizeThatFits(in: CGSize(width: width, height: 20000))
-            let targetH = max(ceil(fitted.height), minH ?? 0, 120)
+            let measuredH = fitted.height >= 19000 ? (minH ?? 844) : min(ceil(fitted.height), 4000)
+            let targetH = max(measuredH, minH ?? 0, 120)
             host.view.frame = CGRect(origin: .zero, size: CGSize(width: width, height: targetH))
             window.rootViewController?.view.addSubview(host.view)
             host.view.setNeedsLayout()

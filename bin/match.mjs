@@ -24,6 +24,9 @@ const routes = {
   facts: path.join(root, 'packages/codegen/generate-facts.mjs'),
   'lint-vectors': path.join(root, 'packages/dev/lint-vectors.mjs'),
   'ux-audit': path.join(root, 'packages/dev/ux-audit.mjs'),
+  'render-service': path.join(root, 'packages/dev/render-service.mjs'),
+  'export-icons': path.join(root, 'packages/dev/export-icons.mjs'),
+  setup: path.join(root, 'packages/dev/setup.mjs'),
   dump: path.join(root, 'packages/dev/jsx-dump.mjs'),
 };
 
@@ -36,9 +39,12 @@ Commands:
   regen        Regenerate schema from Rust core + platform types (packages/codegen/regen.mjs)
   dev          Fast render loop, studio, parity diff (packages/dev/match-dev.mjs)
   facts        Generate JSX facts from the screen schema (--check for drift)
-  lint-vectors Validate saved wire trees and catalog use [screen ...] [--write-baseline]
-  ux-audit     Verify screen/sheet/page/dialog exitability & tap targets [screen ...]
-  dump         Dump or check JSX golden vectors (packages/dev/jsx-dump.mjs)
+  lint-vectors   Validate saved wire trees and catalog use [screen ...] [--write-baseline]
+  ux-audit       Verify screen/sheet/page/dialog exitability & tap targets [screen ...]
+  render-service Start simulator-free Mac Catalyst + SF Symbols HTTP render service
+  export-icons   Export real SF Symbol PNGs into Shared/match-icons/ for Linux/offline preview
+  setup          Standardized bootstrap (fetches Match, installs esbuild/tsc, builds & audits)
+  dump           Dump or check JSX golden vectors (packages/dev/jsx-dump.mjs)
 `);
   process.exit(cmd && cmd !== '-h' && cmd !== '--help' ? 1 : 0);
 }
