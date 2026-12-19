@@ -678,6 +678,9 @@ class MVScrollListContent(host: MVNodeView) : MVContent(host) {
     override fun layout(x: Float, y: Float, w: Float, h: Float, innerW: Float, innerH: Float) {
         val atBottom = scroll.scrollY >= contentH - scroll.height - MV.dp(4f)
         contentH = column.layout(innerW)
+        // the specs are the same as last time: without this the views keep the height the rows had then, and the next
+        // layout pass scrolls back to what fits in it
+        box.forceLayout(); scroll.forceLayout(); frame.forceLayout()
         frame.measure(View.MeasureSpec.makeMeasureSpec(innerW.toInt(), View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(innerH.toInt(), View.MeasureSpec.EXACTLY))
         frame.layout(x.toInt(), y.toInt(), (x + innerW).toInt(), (y + innerH).toInt())
         box.layout(0, 0, innerW.toInt(), contentH.toInt())
