@@ -24,6 +24,8 @@ class MVScreenHost(
 ) : FrameLayout(context) {
     /** Whether what is on show is dark, for the system bars over it. */
     var onScheme: (Boolean) -> Unit = {}
+    /** The app's view for a `<Slot>`; `old` is the one it gave last time, to reuse. */
+    var slot: (match.MatchSlot, View?) -> View? = { _, _ -> null }
     var screen: MatchScreen? = null; private set
 
     /** One page's screen, kept current by [set]. */
@@ -33,6 +35,7 @@ class MVScreenHost(
         override fun start(show: (MatchScreen) -> Unit) { this.show = show; now?.let(show) }
         override fun stop() { show = null }
         override fun tap(action: String, arg: String) = onTap(action, arg)
+        override fun slot(s: match.MatchSlot, old: View?): View? = this@MVScreenHost.slot(s, old)
         fun give(s: MatchScreen) { if (s !== now) { now = s; show?.invoke(s) } }
     }
 
