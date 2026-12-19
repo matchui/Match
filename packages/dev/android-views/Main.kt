@@ -315,6 +315,7 @@ fun main(args: Array<String>) {
     val out = File(dir, "out").apply { mkdirs() }
     java.util.logging.LogManager.getLogManager().reset()
     File(dir, "android.pid").writeText(ProcessHandle.current().pid().toString())
+    val idle = args.indexOf("--idle").takeIf { it >= 0 }?.let { args[it + 1].toLong() * 60_000 } ?: 7_200_000
     val parent = ProcessHandle.current().parent().orElse(null).takeIf { "--with-parent" in args }
     val renderer = Renderer(dir)
     var last = ""
@@ -323,7 +324,7 @@ fun main(args: Array<String>) {
         val r = runCatching { Json.parseToJsonElement(File(dir, "req.json").readText()).jsonObject }.getOrNull()
         val seq = r?.get("seq")?.toString()
         if (r == null || seq == null || seq == last) {
-            if (System.currentTimeMillis() - used > 7_200_000 || parent?.isAlive == false) break
+            if (System.currentTimeMillis() - used > idle || parent?.isAlive == false) break
             Thread.sleep(8)
             continue
         }

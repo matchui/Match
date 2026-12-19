@@ -129,41 +129,78 @@ async function build() {
   return { built: true, ms: Date.now() - t, key, classes, lib }
 }
 
-// Hosts belong to this process and end with it.
+// Hosts belong to this process and end with it. With MATCH_ANDROID_STAY=<minutes> the first one is left running for the
+// processes after it (a service that draws in short jobs) until it has had nothing to do for that long; one process
+// holds it at a time, and another that comes meanwhile starts its own.
+const STAY = Number(process.env.MATCH_ANDROID_STAY || 0)
 const hosts = []
 let work
 process.once('exit', stopAndroid)
 
-/** Stops this process's hosts. */
+/** Stops this process's hosts, and lets go of the one that stays. */
 export function stopAndroid() {
-  for (const h of hosts.splice(0)) { try { h.child.kill('SIGKILL') } catch { /* gone */ } }
+  for (const h of hosts.splice(0)) {
+    if (h?.held) fs.rmSync(h.held, { recursive: true, force: true })
+    else if (h) h.kill()
+  }
   if (work) { fs.rmSync(work, { recursive: true, force: true }); work = undefined }
 }
 
+const running = (pid) => { try { process.kill(pid, 0); return true } catch { return false } }
+const number = (file) => { try { return Number(fs.readFileSync(file, 'utf8')) } catch { return 0 } }
+
+/** The host that stays, held for this process: null when another process has it. */
+function hold(b) {
+  const dir = path.join(cacheRoot, 'stay-' + b.key), held = dir + '.held'
+  for (let again = false; ; again = true) {
+    try { fs.mkdirSync(held); break } catch (e) {
+      if (e.code !== 'EEXIST') throw e
+      // its holder died without letting go
+      const owner = number(path.join(held, 'pid'))
+      if (again || !owner || running(owner)) return null
+      fs.rmSync(held, { recursive: true, force: true })
+    }
+  }
+  fs.writeFileSync(path.join(held, 'pid'), String(process.pid))
+  const pid = number(path.join(dir, 'pid'))
+  // by its command too: the number may be another process's by now
+  if (pid && running(pid) && spawnSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8' }).stdout.includes(dir)) {
+    return { dir, key: b.key, held, stopped: () => !running(pid), kill: () => { try { process.kill(pid, 'SIGKILL') } catch { /* gone */ } }, turn: Promise.resolve() }
+  }
+  return { ...launch(dir, b, ['--idle', String(STAY)]), held }
+}
+
 function start(n, b) {
-  if (hosts[n]?.key === b.key && hosts[n].child.exitCode === null) return hosts[n]
-  hosts[n]?.child.kill('SIGKILL')
+  if (hosts[n]?.key === b.key && !hosts[n].stopped()) return hosts[n]
+  if (hosts[n]?.held) fs.rmSync(hosts[n].held, { recursive: true, force: true })
+  hosts[n]?.kill()
+  const kept = n === 0 && STAY > 0 ? hold(b) : null
+  if (kept) return (hosts[n] = kept)
   work ??= fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'match-android-'))
-  const dir = path.join(work, 'host-' + n)
+  return (hosts[n] = launch(path.join(work, 'host-' + n), b, ['--with-parent']))
+}
+
+function launch(dir, b, args) {
   fs.rmSync(dir, { recursive: true, force: true })
   fs.mkdirSync(path.join(dir, 'out'), { recursive: true })
   const log = fs.openSync(path.join(dir, 'log'), 'w')
   const child = spawn(java(), ['-Djava.awt.headless=true', '-XX:+UseSerialGC', '-XX:TieredStopAtLevel=1', '-Xshare:auto', '-Xmx1g', '-XX:+EnableDynamicAgentLoading',
     '--add-opens', 'java.base/java.lang=ALL-UNNAMED', '--add-opens', 'java.base/java.lang.reflect=ALL-UNNAMED',
     '-Dpaparazzi.layoutlib.runtime.root=' + path.join(b.lib.data, 'runtime'), '-Dpaparazzi.layoutlib.resources.root=' + path.join(b.lib.data, 'resources'),
-    '-cp', [b.classes, ...b.lib.cp].join(path.delimiter), 'MainKt', '--dir', dir, '--with-parent'], { stdio: ['ignore', log, log], cwd: dir })
+    '-cp', [b.classes, ...b.lib.cp].join(path.delimiter), 'MainKt', '--dir', dir, ...args], { stdio: ['ignore', log, log], cwd: dir, detached: args[0] === '--idle' })
   fs.closeSync(log)
   child.on('error', (e) => fs.appendFileSync(path.join(dir, 'log'), String(e)))
   child.unref()
-  return (hosts[n] = { dir, child, key: b.key, turn: Promise.resolve() })
+  if (child.pid) fs.writeFileSync(path.join(dir, 'pid'), String(child.pid))
+  return { dir, key: b.key, stopped: () => child.exitCode !== null || !!child.signalCode || !child.pid, kill: () => child.kill('SIGKILL'), turn: Promise.resolve() }
 }
 
-let seq = Date.now() % 1000000
+let seq = 0
 /** One request to host `n`; requests to a host take turns. */
 function ask(n, b, req) {
   const h = start(n, b)
   const task = h.turn.then(async () => {
-    const s = ++seq
+    const s = process.pid + '-' + Date.now() % 1e9 + '-' + ++seq
     fs.writeFileSync(path.join(h.dir, 'req.tmp'), JSON.stringify({ seq: s, ...req }))
     fs.renameSync(path.join(h.dir, 'req.tmp'), path.join(h.dir, 'req.json'))
     const until = Date.now() + 60000 + req.items.length * 500
@@ -174,7 +211,7 @@ function ask(n, b, req) {
         if (done.error) throw new Error('Android render error: ' + done.error)
         return { ...done, dir: path.join(h.dir, 'out') }
       }
-      if (h.child.exitCode !== null || h.child.signalCode) throw new Error('the Android render host stopped: ' + fs.readFileSync(path.join(h.dir, 'log'), 'utf8').slice(-1500))
+      if (h.stopped()) throw new Error('the Android render host stopped: ' + fs.readFileSync(path.join(h.dir, 'log'), 'utf8').slice(-1500))
       await sleep(8)
     }
     throw new Error('the Android render host did not answer')

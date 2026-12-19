@@ -5,8 +5,11 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { renderAndroid } from './android-views/runner.mjs'
 
+const here = path.dirname(fileURLToPath(import.meta.url))
 const there = fs.existsSync(path.join(process.env.MATCH_ANDROID_DIR || path.join(os.homedir(), '.cache/match-android'), 'lib'))
 const skip = there || process.env.MATCH_ANDROID_TEST ? false : 'no Android library here'
 const text = (k) => ({ t: 'text', k, s: 'title' })
@@ -37,4 +40,23 @@ test('draws, says what is wrong, and keeps a picture by what made it', { skip, t
 test('a screen that cannot be read is an error, and the next one still draws', { skip, timeout: 240000 }, async () => {
   await assert.rejects(renderAndroid([{ name: 'bad', screen: 'nonsense' }]), /Android render error/)
   assert.equal((await renderAndroid([{ name: 'good', screen: screen(text('x')) }])).paths.length, 1)
+})
+
+test('a host that stays is taken over by the next process, and one that is held is left alone', { skip, timeout: 240000 }, () => {
+  const run = (code) => {
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', `import { renderAndroid } from ${JSON.stringify(path.join(here, 'android-views/runner.mjs'))}
+      const draw = () => renderAndroid([{ name: 'a', screen: ${JSON.stringify(screen(text('x')))} }])
+      ${code}`], { encoding: 'utf8', env: { ...process.env, MATCH_ANDROID_STAY: '1' } })
+    assert.equal(r.status, 0, r.stderr)
+    return r.stdout.trim().split('\n')
+  }
+  const one = 'const r = await draw(); console.log(r.paths[0]); process.exit(0)'
+  const [first] = run(one), [second] = run(one)
+  assert.equal(path.dirname(first), path.dirname(second))
+  assert.match(first, /stay-[0-9a-f]{16}/)
+  const held = path.dirname(path.dirname(first)) + '.held'
+  fs.mkdirSync(held)
+  fs.writeFileSync(path.join(held, 'pid'), String(process.pid))
+  try { assert.doesNotMatch(run(one)[0], /stay-/) } finally { fs.rmSync(held, { recursive: true }) }
+  process.kill(Number(fs.readFileSync(path.join(path.dirname(path.dirname(first)), 'pid'), 'utf8')))
 })
