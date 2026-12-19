@@ -125,6 +125,12 @@ machines that cannot: `POST /render/ios` with `items` (wire JSON), or `bundleJs`
 `Tests/match-fixtures` holds them. Also `width`, `height`, `dark`, `big`, `locale` and `strings` (catalog key to
 words; without them a key shows as the key). Slots show their name.
 
+`POST /render/android` takes the same and draws with the Android Views engine (`packages/android`) in layoutlib, Android's
+own view code for the desktop (`packages/dev/android-views`). It needs Java 17 and no Android SDK, and works on Linux
+x64 too. The first one fetches its library (about 250 MB, pinned in `jars.txt`, kept in `~/.cache/match-android` or
+`MATCH_ANDROID_DIR`) and compiles the engine. `match-dev shot` and `verify` use it for an app without a bridge of its own.
+Both answer `issues` beside the pictures: words without a translation, icons that do not exist, content that is cut off.
+
 - It listens on 127.0.0.1. For other machines pass `--host` and a `--token`, which is then required.
 - A bundle runs in QuickJS (`crates/match-js`, built with cargo on first use) in a process of its own.
 - A case that does not replay (a tap nothing handles, config a screen refuses) answers 422 with the reason.

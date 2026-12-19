@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// High-efficiency simulator-free Match Render Service (macOS).
+// High-efficiency simulator-free Match Render Service (macOS; Android alone on Linux too).
 // Exposes Match's resident Mac Catalyst daemon (MatchUIKit, the engine apps ship; zero iOS Simulator)
 // and resident SF Symbol rasterizer (~2ms/icon) over HTTP so Linux/cloud agents
 // and CI pipelines get real native iOS renders and real SF Symbols without a local Mac.
@@ -14,6 +14,8 @@
 //   POST /render/ios                      Render wire JSON or bundle+cases -> native iOS PNGs + UX audit
 //                                         (cases as in Tests/match-fixtures; also width, height, dark, big, locale,
 //                                         strings: {catalog key: words}). Bundles run in QuickJS, in their own process.
+//   POST /render/android                  The same, drawn by Match's Android Views engine in layoutlib (Java 17; the first one
+//                                         fetches about 250 MB and compiles, under a minute). Works on Linux too.
 //   POST /audit                           Run generic Match UX & exitability audit (wire or bundle+cases)
 
 import fs from 'node:fs';
@@ -22,6 +24,7 @@ import crypto from 'node:crypto';
 import { isMain } from '../config/index.mjs';
 import { ensureEvaluator, evalBundle } from './bundle-eval.mjs';
 import { renderIOS, ensureCatalyst } from './ios-catalyst/runner.mjs';
+import { renderAndroid } from './android-views/runner.mjs';
 import { handleSFSymbolRequest, isSFSymbolPath } from './sf-symbols/sf-symbols.mjs';
 import { auditScreenUX } from './ux-audit.mjs';
 
@@ -135,7 +138,7 @@ export function startRenderService({
       if (await handleSFSymbolRequest(req, res, url)) return;
     }
 
-    if (req.method === 'POST' && (url.pathname === '/render/ios' || url.pathname === '/audit')) {
+    if (req.method === 'POST' && (url.pathname === '/render/ios' || url.pathname === '/render/android' || url.pathname === '/audit')) {
       const t0 = Date.now();
       try {
         const body = await readJsonBody(req);
@@ -177,12 +180,13 @@ export function startRenderService({
           return;
         }
 
-        if (!isMac) {
+        const android = url.pathname === '/render/android';
+        if (!isMac && !android) {
           json(res, 501, { ok: false, error: 'Native iOS Catalyst rendering requires macOS host' });
           return;
         }
 
-        const rendered = await renderIOS(items.map(({ name, screen }) => ({ name: String(name ?? 'screen'), screen })), {
+        const rendered = await (android ? renderAndroid : renderIOS)(items.map(({ name, screen }) => ({ name: String(name ?? 'screen'), screen })), {
           width,
           dark,
           big,
@@ -209,6 +213,7 @@ export function startRenderService({
           pngBase64: fs.readFileSync(rendered.paths[idx]).toString('base64'),
           uxErrors: audited[idx].uxErrors,
           uxWarnings: audited[idx].uxWarnings,
+          issues: rendered.issues?.[idx] ?? [],
         }));
 
         json(res, 200, {
@@ -229,6 +234,7 @@ export function startRenderService({
   server.listen(port, host, () => {
     console.log(`[match-render-service] listening on http://${host}:${port}`);
     console.log(`  POST /render/ios   — native Mac Catalyst iOS renders (zero Simulator)`);
+    console.log(`  POST /render/android — native Android renders (Views engine in layoutlib)`);
     console.log(`  GET  /__sf/<n>.png — real SF Symbol PNGs`);
     console.log(`  POST /audit        — generic Match UX & exitability audit`);
     console.log(`  GET  /health       — capabilities & uptime`);

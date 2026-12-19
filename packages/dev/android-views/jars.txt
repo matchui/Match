@@ -1,0 +1,40 @@
+# What the Android renderer is built from and runs on: repository, coordinates, SHA-256 of the file.
+# run: on the host's classpath; build: the Kotlin compiler; data: unpacked (Android's resources; its fonts and natives per system).
+[run]
+google com.android.tools.layoutlib:layoutlib:15.2.3 e826a88e448a0c1d42abc30c9d047131badbac6fc3922b8e93ac3ea27bb0eb2c
+google com.android.tools.layoutlib:layoutlib-api:31.11.0-rc02 d06bc650247632a4a4e6596b87312019f45e900267c5476c47a5bfa6e3fd3132
+google com.android.tools:common:31.10.1 32fc109f0fdd6069f6e3e386188a6077422e7433369bc30ed51953881d9f8eb1
+google com.android.tools:sdk-common:31.10.1 c8408df75e04498a878f349ea8660ed84d1a4c15e971a021d73810d921279c11
+google com.android.tools:ninepatch:31.10.1 12cbb4cb936157728076660320c7e1bc7ea14eb925421e4f7029a9a5a350a2c0
+central app.cash.paparazzi:paparazzi:2.0.0-alpha02 e73874679a3a10438e61511e2c000b74c1444509d695e527089012c162e4813b
+central com.google.guava:guava:33.4.0-jre b918c98a7e44dbe94ebd9fe3e40cddaadb5a93e6a78eb6008b42df237241e538
+central com.google.guava:failureaccess:1.0.2 8a8f81cf9b359e3f6dfa691a1e776985c061ef2f223c9b2c80753e1b458e8064
+central net.sf.kxml:kxml2:2.3.0 f264dd9f79a1fde10ce5ecc53221eff24be4c9331c830b7d52f2f08a7b633de2
+central org.jetbrains.intellij.deps:trove4j:1.0.20200330 c5fd725bffab51846bf3c77db1383c60aaaebfe1b7fe2f00d23fe1b7df0a439d
+central org.jetbrains.kotlin:kotlin-stdlib:2.2.10 9c67cc79efd6b9215b49d2a4308f5f3433537376c7c88e89bdd6729bd096e61a
+central org.jetbrains:annotations:13.0 ace2a10dc8e2d5fd34925ecac03e4988b2c0f851650c94b8cef49ba1bd111478
+central org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.8.0 9860906a1937490bf5f3b06d2f0e10ef451e65b95b269f22daf68a3d1f5065c5
+central org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.0 aad1c54d3e4c2a0558a246e9e11610aa12bd7075756b7c39dea15ef84f9fff48
+central org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.7.3 f0adde45864144475385cf4aa7e0b7feb27f61fcf9472665ed98cc971b06b1eb
+central org.jetbrains.kotlinx:kotlinx-serialization-json-jvm:1.7.3 b1e9138499ed8d20375edda3f2b1c95f3103a258eff6af9edc5ea07100f2b29c
+central com.squareup.okio:okio-jvm:3.13.0 1f848594558a856beb0309e81870c2c5876b03cc048bc8ad5d22f59eda2af99a
+central com.squareup.moshi:moshi:1.15.2 767f7592c6c61eb693549a26d333c121f5383826bd287b899867aa326dae55e4
+central net.bytebuddy:byte-buddy:1.17.6 d26382a839cb26d5c62a0b0f04715bcef55a531f96ac6ce40de452a1c0539e70
+central net.bytebuddy:byte-buddy-agent:1.17.6 8a80959465bb09848cd41a89301490c55b9d940dc6ec30d8abac0f63b39fd5d0
+central junit:junit:4.13.2 8e495b634469d64fb8acfa3495a065cbacc8a0fff55ce1e31007be4c16dc57d3
+google androidx.core:core:1.13.1@aar 2c27de199535675005553066597a4b20fa1eea7c228ab4ef6b32b5fe39ca1f59
+google androidx.customview:customview:1.1.0@aar 01f76ab043770a97b054046f9815717b82ce0355c02967d16c61981359dc189a
+google androidx.annotation:annotation-jvm:1.8.0 9aab326d9492800991854360ac248f493ce7f7c3183519309b78ace9e240f6f6
+google androidx.collection:collection-jvm:1.4.0 d5cf7b72647c7995071588fe870450ff9c8f127f253d2d4851e161b800f67ae0
+google androidx.lifecycle:lifecycle-common-jvm:2.8.0 61c873a7327c946ec033c310bb98f3f92eeabcede0e1a5200ab8a1896483c7bf
+[build]
+central org.jetbrains.kotlin:kotlin-compiler-embeddable:2.2.10 79628fd5d64b4692a62f98962baab00e9076a37e2cffd6ace33cd0b7be7d1cdf
+central org.jetbrains.kotlin:kotlin-script-runtime:2.2.10 c304a67dba6a61dde560e6310920bed746307c3854f6675c29ac29114731b6b0
+central org.jetbrains.kotlin:kotlin-reflect:1.6.10 3277ac102ae17aad10a55abec75ff5696c8d109790396434b496e75087854203
+central org.jetbrains.kotlin:kotlin-daemon-embeddable:2.2.10 b31573d418961fa080760fedcfc90d68ad67a85eafa245c73fe3d551476777ba
+central org.jetbrains.kotlin:kotlin-serialization-compiler-plugin-embeddable:2.2.10 c70a592804a59525ba1e314579c01a23ecc8566119fe21cd977f5a290d28bfa9
+[data]
+google com.android.tools.layoutlib:layoutlib-resources:15.2.3 722c9a5354238c3249de53cd575b71d6c9b1a25b8332efe95f2adc5609a72e89
+google com.android.tools.layoutlib:layoutlib-runtime:15.2.3:mac-arm b66fe5cf84c2248fadecb10216aecc945792ad48f1ac8313e8c0d76d063ee17a
+google com.android.tools.layoutlib:layoutlib-runtime:15.2.3:mac 4b1817c351d8f479ae16468ad6a909543dfc373a8d22e3661bbfefc96ec5535f
+google com.android.tools.layoutlib:layoutlib-runtime:15.2.3:linux 5ba444f38294173943d91a3a40286032ea53bbf4cc99e49ecc2e1ab0b3ea63d3

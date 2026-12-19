@@ -63,7 +63,8 @@ What each stage does:
 - **`verify` / `shot`** use resident native hosts, not a simulator:
   - The iOS lane compiles the app's real MatchUIKit engine (`Packages/MatchUIKit`) and its SwiftUI bridge into a hidden Mac Catalyst app. It uses the iPad idiom, avatars draw their initials and slots draw their name.
   - The iOS lane's declarations lifted from app files are listed in `extracted()` in `match-dev.mjs`. If it stops compiling after an app refactor, fix that list.
-  - The Android lane draws the real views engine in layoutlib (Paparazzi) through the app's own bridge: a resident `:app` unit test (`android/app/src/matchDevLane`) built only under `-DmatchDevLane`, on JDK 21 (`brew install openjdk@21`). Its first start compiles `:app`; it reports accidental clipping (`MVClipAudit`).
+  - The Android lane of an app without `android/app/src/matchDevLane` draws the views engine alone, in its standard look (`MVTheme.material`, `MVIcons`): `packages/dev/android-views`, Java 17, no Gradle, no app build.
+  - The Android lane of an app with one draws the real views engine in layoutlib (Paparazzi) through the app's own bridge: a resident `:app` unit test (`android/app/src/matchDevLane`) built only under `-DmatchDevLane`, on JDK 21 (`brew install openjdk@21`). Its first start compiles `:app`; it reports accidental clipping (`MVClipAudit`).
 - **`review`**: run it only when a screen's rendered output changed. A refactor whose vectors stay byte-identical needs no render; the vectors prove it. Read every sheet and fix what's wrong.
 - **Match Canvas** ([`matchui/MatchCanvas`](https://github.com/matchui/MatchCanvas), sibling checkout):
   - `node src/server.mjs --project <app> --port 4190` shows every screen and case on web, iOS and Android side by side.

@@ -368,6 +368,11 @@ export async function render(items, opts = {}, which = ['ios', 'android'], timeo
     ])
     return { ...rest, android }
   }
+  if (which.includes('android') && !hasAppAndroidLane()) {
+    const others = which.filter((l) => l !== 'android')
+    const [android, rest] = await Promise.all([renderAndroidEngine(items, opts), others.length ? render(items, opts, others, timeoutMs) : {}])
+    return { ...rest, android }
+  }
   const release = await lockRequests(timeoutMs)
   try {
     let out = await renderLocked(items, opts, which, timeoutMs)
@@ -524,13 +529,27 @@ function androidKey() {
   ].sort())
 }
 
+/** Whether the app brings a bridge of its own to draw through (android/app/src/matchDevLane). */
+const hasAppAndroidLane = () => fs.existsSync(path.join(root, 'android/app/src/matchDevLane'))
+
+/** An app without one is drawn by the engine alone, in its standard look (android-views/): no app build, no Gradle. */
+async function renderAndroidEngine(items, opts) {
+  try {
+    const { renderAndroid } = await import('./android-views/runner.mjs')
+    const { seq: _, items: __, lproj, intl, colors, ...look } = renderRequest(items, opts)
+    const file = cfg.i18n.catalog && fs.existsSync(cfg.i18n.catalog) ? cfg.i18n.catalog : path.join(root, 'Shared/i18n/catalog.json')
+    const catalog = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {}
+    const strings = Object.fromEntries(Object.entries(catalog.strings || catalog).filter(([, e]) => typeof e?.source === 'string')
+      .map(([k, e]) => [k, look.locale === 'en' ? e.source : e.translations?.[look.locale] ?? e.source]))
+    const r = await renderAndroid(items, { ...look, strings, cacheDir: path.join(cache, 'android-views') })
+    return { files: r.paths, ms: r.ms, wallMs: r.ms, issues: Object.fromEntries(r.paths.map((f, i) => [f, r.issues[i]]).filter(([, l]) => l.length)) }
+  } catch (e) {
+    return { error: e.message }
+  }
+}
+
 /** Start the Android host (building what changed), and wait until it serves. */
 export function ensureAndroid() {
-  // The lane renders through the app's own bridge (android/app/src/matchDevLane); an app without one
-  // has no Android lane yet (the Compose renderer the generic lane drew with is gone).
-  if (!fs.existsSync(path.join(root, 'android/app/src/matchDevLane'))) {
-    throw new Error('no Android lane for this app: it needs a views-engine bridge and android/app/src/matchDevLane (see OnlyTrails)')
-  }
   const key = androidKey()
   const pid = readPid('android.pid')
   const ready = path.join(work, 'android.ready')

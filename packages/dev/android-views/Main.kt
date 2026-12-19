@@ -1,0 +1,345 @@
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.DashPathEffect
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Typeface
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.core.graphics.PathParser
+import app.cash.paparazzi.DeviceConfig
+import app.cash.paparazzi.Environment
+import app.cash.paparazzi.PaparazziSdk
+import com.android.ide.common.rendering.api.SessionParams
+import com.android.resources.Density
+import com.android.resources.LayoutDirection
+import com.android.resources.NightMode
+import kotlinx.serialization.json.*
+import match.*
+import match.views.*
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.util.Locale
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.zip.CRC32
+import java.util.zip.Deflater
+
+// Standalone, app-agnostic Android renderer for Match screens: the Views engine apps ship (packages/android), drawn on this
+// computer by layoutlib, Android's own view and graphics code for the desktop. The twin of ios-catalyst/main.swift: the same
+// requests, the same answers. Slots show their name, pictures from the web stay empty: the host has no app and no network.
+
+private const val SCALE = 2
+private fun px(dp: Int) = dp * SCALE
+
+private class Look(val light: Map<String, String>, val dark: Map<String, String>, val text: JsonObject, val art: Map<String, MatchVector>)
+
+/** What the pictures cannot say: words without a translation, icons that do not exist. */
+private object Audit {
+    val keys = sortedSetOf<String>()
+    val icons = sortedSetOf<String>()
+    fun take(view: View): List<String> {
+        val out = ArrayList<String>()
+        if (keys.isNotEmpty()) out += "missingKeys(" + keys.joinToString(",") + ")"
+        if (icons.isNotEmpty()) out += "missingIcons(" + icons.joinToString(",") + ")"
+        fun walk(v: View) { if (v is MVFragmentView) out += v.clipAudit() else if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i)) }
+        walk(view)
+        keys.clear(); icons.clear()
+        return out
+    }
+}
+
+/** A slot draws its name in a dashed box, and hugs it: one that filled a row would leave its neighbours nothing. */
+private class SlotView(context: Context, name: String, boxed: Boolean, ink: Int) : View(context) {
+    private val words = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.MONOSPACE; textSize = px(12).toFloat(); color = ink; textAlign = Paint.Align.CENTER }
+    private val dash = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = px(1).toFloat(); color = ink; pathEffect = DashPathEffect(floatArrayOf(8f, 8f), 0f) }
+    private val label = "slot: $name"
+    init { layoutParams = ViewGroup.LayoutParams(if (boxed) ViewGroup.LayoutParams.MATCH_PARENT else maxOf(px(44), words.measureText(label).toInt() + px(20)), ViewGroup.LayoutParams.MATCH_PARENT) }
+    override fun onMeasure(w: Int, h: Int) {
+        // the node's own width, which the slot is not told of when it is made
+        val own = (parent?.parent as? MVNodeView)?.node?.w?.let { px(it.toInt()) }
+        setMeasuredDimension(own ?: getDefaultSize(0, w), if (MeasureSpec.getMode(h) == MeasureSpec.EXACTLY) MeasureSpec.getSize(h) else px(44))
+    }
+    override fun onDraw(c: Canvas) {
+        c.clipRect(0, 0, width, height)
+        c.drawRoundRect(1f, 1f, width - 1f, height - 1f, px(12).toFloat(), px(12).toFloat(), dash)
+        c.drawText(label, width / 2f, height / 2f - (words.ascent() + words.descent()) / 2f, words)
+    }
+}
+
+/** A whole screen: the host's bar, lead, peek, body and foot, then its sheet or its dialog over the bottom. */
+private class ScreenView(context: Context, screen: MatchScreen, theme: MVTheme, dark: Boolean) : FrameLayout(context) {
+    private val covered = screen.sheet != null || screen.dialog != null
+    private val page = column(px(16), px(16))
+    private val card = column(px(16), px(20))
+
+    private fun column(h: Int, v: Int) = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(h, v, h, v); clipChildren = false; clipToPadding = false }
+    private fun LinearLayout.row(v: View) = addView(v, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { if (childCount > 0) topMargin = px(14) })
+
+    init {
+        val ink = MV.color(theme, "ink") ?: if (dark) Color.WHITE else Color.BLACK
+        val dim = MV.color(theme, "dim") ?: Color.GRAY
+        MV.resources = resources
+        fun fragment(nodes: List<MatchNode>, gap: Float = 14f) = MVFragmentView(context, theme).apply {
+            spacing = gap
+            slot = { s, _ -> SlotView(context, s.name, (s.box?.getOrNull(0) ?: 0.0).toDouble() > 0, dim) }
+            set(nodes, screen.vecs ?: emptyMap())
+        }
+        fun label(words: String, size: Float, bold: Boolean, center: Boolean = false, color: Int = ink) = TextView(context).apply {
+            text = words; setTextSize(TypedValue.COMPLEX_UNIT_SP, size); setTextColor(color)
+            typeface = Typeface.create(Typeface.DEFAULT, if (bold) 700 else 400, false)
+            gravity = if (center) Gravity.CENTER else Gravity.START
+        }
+        clipChildren = false
+        setBackgroundColor(MV.color(theme, "background") ?: MV.color(theme, "bg") ?: if (dark) Color.BLACK else Color.WHITE)
+        screen.bg?.let { spec ->
+            val backdrop = MV.backdrop(theme, spec)
+            if (backdrop != null) background = android.graphics.drawable.GradientDrawable(
+                when (backdrop.kind) { MVBackdrop.VERTICAL -> android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM; MVBackdrop.HORIZONTAL -> android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT; else -> android.graphics.drawable.GradientDrawable.Orientation.TL_BR }, backdrop.colors)
+            else MV.color(theme, spec)?.let(::setBackgroundColor)
+        }
+        // The host's bar (<Screen title onBack>), drawn as the app draws it: a screen checked here without it would look
+        // like a page with no title and no way back.
+        if (screen.title != null || screen.backAction != null) page.row(label((if (screen.backAction != null) "←  " else "") + (screen.title?.let(MVFormat::text) ?: ""), 20f, true))
+        val nodes = screen.head + listOfNotNull(screen.lead) + screen.peek + screen.body
+        if (nodes.isNotEmpty()) page.row(fragment(nodes))
+        if (screen.foot.isNotEmpty()) page.row(fragment(screen.foot, 10f))
+        addView(page, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        if (covered) {
+            addView(View(context).apply { setBackgroundColor(Color.argb(115, 0, 0, 0)) }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            card.background = android.graphics.drawable.GradientDrawable().apply { setColor(MV.color(theme, "raised") ?: Color.WHITE); cornerRadius = px(24).toFloat() }
+            screen.dialog?.let { d ->
+                card.row(label(MVFormat.text(d.title), 17f, true, true))
+                d.body?.let { card.row(label(MVFormat.text(it), 13f, false, true)) }
+                for (a in d.actions) card.row(label(a.label?.let(MVFormat::text) ?: "", 17f, a.style == "cancel", true, MV.tone(theme, if (a.tone == "red") "red" else "blue") ?: ink))
+            } ?: screen.sheet?.let { s ->
+                s.title?.let { card.row(label(MVFormat.text(it), 17f, true, true)) }
+                card.row(fragment(s.body))
+                if (s.foot.isNotEmpty()) card.row(fragment(s.foot, 10f))
+            }
+            addView(card, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply { setMargins(px(8), 0, px(8), px(8)) })
+        }
+    }
+
+    fun layOut(width: Int, minHeight: Int) {
+        val w = MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY)
+        measure(w, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+        val h = maxOf(page.measuredHeight, if (covered) card.measuredHeight + px(60) else 0, minHeight).coerceAtMost(px(8000))
+        measure(w, MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY))
+        layout(0, 0, width, h)
+    }
+}
+
+/** A PNG of opaque pixels, packed for speed: most of a screen is flat, so each row is told by its difference from the one above. */
+private fun png(pixels: IntArray, w: Int, h: Int): ByteArray {
+    val line = w * 3
+    val raw = ByteArray((line + 1) * h)
+    var at = 0
+    for (y in 0 until h) {
+        raw[at++] = 2
+        val row = y * w
+        for (x in 0 until w) {
+            val p = pixels[row + x]
+            val up = if (y > 0) pixels[row - w + x] else 0
+            raw[at++] = ((p shr 16 and 255) - (up shr 16 and 255)).toByte()
+            raw[at++] = ((p shr 8 and 255) - (up shr 8 and 255)).toByte()
+            raw[at++] = ((p and 255) - (up and 255)).toByte()
+        }
+    }
+    val packer = Deflater(Deflater.BEST_SPEED)
+    packer.setInput(raw); packer.finish()
+    val body = ByteArrayOutputStream(raw.size / 16 + 1024)
+    val buf = ByteArray(1 shl 16)
+    while (!packer.finished()) body.write(buf, 0, packer.deflate(buf))
+    packer.end()
+    val bytes = ByteArrayOutputStream(body.size() + 64)
+    val out = DataOutputStream(bytes)
+    out.write(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A))
+    fun chunk(type: String, data: ByteArray) {
+        val name = type.toByteArray()
+        out.writeInt(data.size); out.write(name); out.write(data)
+        out.writeInt(CRC32().apply { update(name); update(data) }.value.toInt())
+    }
+    chunk("IHDR", ByteArrayOutputStream().also { DataOutputStream(it).apply { writeInt(w); writeInt(h); write(byteArrayOf(8, 2, 0, 0, 0)) } }.toByteArray())
+    chunk("IDAT", body.toByteArray())
+    chunk("IEND", ByteArray(0))
+    return bytes.toByteArray()
+}
+
+private class Renderer(private val dir: File) {
+    private val sdk = PaparazziSdk(
+        Environment(dir.path, "host", 35, emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList()),
+        DeviceConfig(screenWidth = px(390), screenHeight = px(844), xdpi = 320, ydpi = 320, density = Density.XHIGH, softButtons = false),
+        "android:Theme.Material.NoActionBar.Fullscreen", SessionParams.RenderingMode.NORMAL, false, emptySet(), true, false, true,
+    ) {}
+    private var shown = ""
+    private val encoders = Executors.newFixedThreadPool(2) { Thread(it).apply { isDaemon = true } }
+
+    init { sdk.setup(); sdk.prepare() }
+
+    private fun wear(dark: Boolean, big: Boolean, rtl: Boolean, width: Int) {
+        val key = "$dark $big $rtl $width"
+        if (key == shown) return
+        shown = key
+        sdk.unsafeUpdateConfig(DeviceConfig(
+            screenWidth = px(width), screenHeight = px(844), xdpi = 320, ydpi = 320, density = Density.XHIGH, softButtons = false,
+            nightMode = if (dark) NightMode.NIGHT else NightMode.NOTNIGHT, fontScale = if (big) 2f else 1f,
+            layoutDirection = if (rtl) LayoutDirection.RTL else LayoutDirection.LTR,
+        ))
+        MV.invalidateMetrics()
+    }
+
+    /** The app's look, sent as data and put together as an app's own bridge does; else the engine's. */
+    private fun theme(look: Look?, dark: Boolean): MVTheme {
+        val theme = MVTheme.material(dark)
+        val art = HashMap<String, Path?>()
+        if (look != null) {
+            val c = (if (dark) look.dark else look.light).mapValues { Color.parseColor(it.value) }
+            val white = Color.WHITE
+            val inverse = c["inverse-ink"] ?: white
+            theme.tones = buildMap {
+                putAll(c)
+                for ((name, from) in listOf("background" to "bg", "primary" to "ink", "secondary" to "dim", "accent" to "green", "greenInk" to "green-ink", "orange" to "orange-text")) c[from]?.let { if (name == "orange" || name !in c) put(name, it) }
+            }
+            theme.fills = buildMap {
+                for ((name, ink) in listOf("green" to (c["green-ink"] ?: white), "red" to white, "orange" to white, "amber" to inverse, "blue" to inverse, "ink" to inverse, "violet" to inverse, "slate" to inverse)) c[name]?.let { put(name, it to ink) }
+                this["green"]?.let { put("", it) }
+            }
+            theme.tint = c["green"]
+            theme.applyStandardLooks()
+            val weights = mapOf(400 to "regular", 500 to "medium", 600 to "semibold", 700 to "bold", 800 to "heavy")
+            theme.textStyles = theme.textStyles + look.text.mapValues { (_, v) ->
+                val s = v.jsonObject
+                fun flag(k: String) = s[k]?.jsonPrimitive?.booleanOrNull == true
+                MVTextStyle(s["size"]!!.jsonPrimitive.float, weights[s["weight"]!!.jsonPrimitive.int] ?: "regular", flag("mono"), flag("caps"), s["color"]?.jsonPrimitive?.contentOrNull, flag("digits"))
+            }
+        }
+        theme.icon = { name ->
+            art.getOrPut(name) { look?.art?.get(name)?.let(::drawing) } ?: MVIcons.path(name) ?: run { Audit.icons += name; null }
+        }
+        theme.imageLoader = { _, _ -> }
+        return theme
+    }
+
+    /** One of the app's own drawings (a compiled SVG) as an outline in the icons' 24x24 box. */
+    private fun drawing(v: MatchVector): Path {
+        val out = Path()
+        for (p in v.p) {
+            val shape = PathParser.createPathFromPathData(p.d) ?: continue
+            if (p.fill != null) { out.addPath(shape); if (p.fillRule == "e") out.fillType = Path.FillType.EVEN_ODD }
+            if (p.stroke != null) out.addPath(Path().also { line ->
+                Paint().apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = (p.strokeWidth ?: 1.0).toFloat()
+                    strokeCap = when (p.lineCap) { "r" -> Paint.Cap.ROUND; "s" -> Paint.Cap.SQUARE; else -> Paint.Cap.BUTT }
+                    strokeJoin = when (p.lineJoin) { "r" -> Paint.Join.ROUND; "b" -> Paint.Join.BEVEL; else -> Paint.Join.MITER }
+                }.getFillPath(shape, line)
+            })
+        }
+        out.transform(Matrix().apply { setTranslate(-v.vb[0].toFloat(), -v.vb[1].toFloat()); postScale(24f / v.vb[2].toFloat(), 24f / v.vb[3].toFloat()) })
+        return out
+    }
+
+    private fun words(strings: Map<String, String>, tag: String) {
+        val locale = Locale.forLanguageTag(tag)
+        Locale.setDefault(locale)
+        val units = listOf("", "unit.km", "unit.mi", "unit.m", "unit.ft", "unit.kmh", "unit.mph", "unit.per_km", "unit.per_mi", "unit.percent")
+        MVFormat.install(MVLocale(
+            tr = { key, args ->
+                val words = strings[key] ?: key.also { if (strings.isNotEmpty()) Audit.keys += key }
+                // catalogs are written for both platforms: %@ is iOS's %s
+                if (args.isEmpty()) words else runCatching { String.format(locale, words.replace(Regex("%(\\d+\\$)?@"), "%$1s"), *args) }.getOrDefault(words)
+            },
+            hasKey = { it in strings },
+            locale = { locale },
+            formatTime = { ms -> java.time.format.DateTimeFormatter.ofLocalizedTime(java.time.format.FormatStyle.SHORT).withLocale(locale).format(java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault())) },
+            unitKey = { units.getOrNull(it)?.takeIf { key -> key in strings } },
+            isPercentUnit = { it == 9 },
+        ))
+    }
+
+    fun render(r: JsonObject): Pair<List<String>, Map<String, List<String>>> {
+        fun flag(k: String) = r[k]?.jsonPrimitive?.booleanOrNull == true
+        fun strings(o: JsonElement?) = (o as? JsonObject)?.mapValues { it.value.jsonPrimitive.content } ?: emptyMap()
+        val look = (r["theme"] as? JsonObject)?.let { t ->
+            // an icon the app draws itself is named by its asset ("asset:<Name>")
+            val art = t["art"]?.let { MatchWireDecoder.decodeScreen("{\"v\":1,\"body\":[],\"vecs\":$it}").vecs } ?: emptyMap()
+            Look(strings(t["light"]), strings(t["dark"]), t["text"]!!.jsonObject, strings(t["icons"]).mapNotNull { (name, sf) -> if (sf.startsWith("asset:")) art[sf.removePrefix("asset:")]?.let { name to it } else null }.toMap())
+        }
+        val width = r["width"]?.jsonPrimitive?.doubleOrNull?.toInt() ?: 390
+        val minHeight = maxOf(120, r["minHeight"]?.jsonPrimitive?.doubleOrNull?.toInt() ?: 0)
+        words(strings(r["strings"]), r["locale"]?.jsonPrimitive?.contentOrNull ?: "en")
+        val themes = HashMap<Boolean, MVTheme>()
+        val issues = LinkedHashMap<String, List<String>>()
+        val pending = ArrayList<java.util.concurrent.Future<*>>()
+        val out = File(dir, "out")
+        class Item(val file: String, val screen: MatchScreen, val dark: Boolean)
+        val items = r["items"]!!.jsonArray.mapIndexed { i, one ->
+            val screen = MatchWireDecoder.decodeScreen(one.jsonObject["screen"].toString())
+            val name = one.jsonObject["name"]!!.jsonPrimitive.content.replace(Regex("[^A-Za-z0-9_-]"), "_")
+            // a screen that fixes its scheme is drawn in it
+            Item("${r["seq"]!!.jsonPrimitive.content}-$i-$name.png", screen, when (screen.scheme) { "dark" -> true; "light" -> false; else -> r["dark"]?.jsonPrimitive?.booleanOrNull ?: true })
+        }
+        for (item in items.sortedBy { it.dark }) {
+            wear(item.dark, flag("big"), flag("rtl"), width)
+            val view = ScreenView(sdk.context, item.screen, themes.getOrPut(item.dark) { theme(look, item.dark) }, item.dark)
+            view.layoutDirection = if (flag("rtl")) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            view.layOut(px(width), px(minHeight))
+            Audit.take(view).takeIf { it.isNotEmpty() }?.let { issues[item.file] = it }
+            val w = view.width
+            val h = view.height
+            val picture = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            view.draw(Canvas(picture))
+            val pixels = IntArray(w * h)
+            picture.getPixels(pixels, 0, w, 0, 0, w, h)
+            picture.recycle()
+            pending += encoders.submit(Callable { File(out, item.file).writeBytes(png(pixels, w, h)) })
+            if (pending.size > 6) pending.removeFirst().get()
+        }
+        pending.forEach { it.get() }
+        return items.map { it.file } to issues
+    }
+}
+
+fun main(args: Array<String>) {
+    val dir = File(args[args.indexOf("--dir") + 1])
+    val out = File(dir, "out").apply { mkdirs() }
+    java.util.logging.LogManager.getLogManager().reset()
+    File(dir, "android.pid").writeText(ProcessHandle.current().pid().toString())
+    val parent = ProcessHandle.current().parent().orElse(null).takeIf { "--with-parent" in args }
+    val renderer = Renderer(dir)
+    var last = ""
+    var used = System.currentTimeMillis()
+    while (true) {
+        val r = runCatching { Json.parseToJsonElement(File(dir, "req.json").readText()).jsonObject }.getOrNull()
+        val seq = r?.get("seq")?.toString()
+        if (r == null || seq == null || seq == last) {
+            if (System.currentTimeMillis() - used > 7_200_000 || parent?.isAlive == false) break
+            Thread.sleep(8)
+            continue
+        }
+        last = seq
+        val t = System.currentTimeMillis()
+        val done = runCatching { renderer.render(r) }
+        used = System.currentTimeMillis()
+        val answer = buildJsonObject {
+            put("seq", r["seq"]!!)
+            put("ms", used - t)
+            put("files", JsonArray(done.getOrNull()?.first.orEmpty().map(::JsonPrimitive)))
+            put("issues", JsonObject(done.getOrNull()?.second.orEmpty().mapValues { (_, l) -> JsonArray(l.map(::JsonPrimitive)) }))
+            done.exceptionOrNull()?.let { put("error", it.toString() + "\n" + it.stackTrace.take(8).joinToString("\n")) }
+        }
+        File(out, "done.json.tmp").writeText(answer.toString())
+        File(out, "done.json.tmp").renameTo(File(out, "done.json"))
+    }
+    Runtime.getRuntime().halt(0)
+}
