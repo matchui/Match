@@ -12,7 +12,14 @@ fun MVTheme.Companion.material(dark: Boolean): MVTheme = MVTheme().apply {
         "soft" to c(0xFF3C3C43, 0xFFD1D1D6),
         "dim" to c(0xFF6B6B70, 0xFF9A9AA0), "secondary" to c(0xFF6B6B70, 0xFF9A9AA0), "tertiary" to c(0xFF6B6B70, 0xFF9A9AA0),
     )
+    val blue = c(0xFF007AFF, 0xFF0A84FF)
+    tint = blue
+    tones = tones + mapOf("blue" to blue, "accent" to blue)
+    fills = listOf("green", "red", "orange", "amber", "blue", "violet", "slate").mapNotNull { name -> MV.tone(this, name)?.let { name to (it to android.graphics.Color.WHITE) } }.toMap() +
+        ("ink" to (tones.getValue("ink") to tones.getValue("background"))) + ("" to (blue to android.graphics.Color.WHITE))
     applyStandardLooks()
+    // a button is as wide as its words, as the iPhone's standard one is, unless the screen says `fill`
+    for (name in listOf("primary", "glass-prominent", "glass", "outline", "cancel")) buttonLooks[name]?.fillsWidth = false
     textStyles = emptyMap()
     icon = MVIcons::path
 }
