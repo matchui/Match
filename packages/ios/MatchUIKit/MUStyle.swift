@@ -213,7 +213,8 @@ import MatchCore
     /// `size` points fills.
     static let ownPrefix = "asset:"
     static func own(_ name: String, size: CGFloat) -> UIImage? {
-        guard let art = UIImage(named: String(name.dropFirst(ownPrefix.count))) else { return nil }
+        let asset = String(name.dropFirst(ownPrefix.count))
+        guard let art = theme.art?(asset) ?? UIImage(named: asset) else { return nil }
         let side = (size * 1.4).rounded()
         return UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in
             art.draw(in: CGRect(x: 0, y: 0, width: side, height: side))

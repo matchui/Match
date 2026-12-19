@@ -106,6 +106,8 @@ public struct MUInputLook {
     public var textStyles: [String: MUTextStyle] = [:]
     /// The app's icon names as SF Symbol names.
     public var icon: ((String) -> String?)?
+    /// The drawing for an `asset:<Name>` icon, for a host that has it as something other than an image asset.
+    public var art: ((String) -> UIImage?)?
     var colorCache: [String: UIColor] = [:]
     var gradientCache: [String: MU.Backdrop] = [:]
 

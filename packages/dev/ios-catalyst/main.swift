@@ -17,8 +17,54 @@ struct CatalystRequest: Decodable {
     /// Large text (accessibility2), as the web renderer's `--big`.
     let big: Bool?
     let locale: String?
+    /// The language reads right to left.
+    let rtl: Bool?
     /// Catalog key → words in `locale`.
     let strings: [String: String]?
+    /// The app's look as data (runner.mjs reads it from the web renderer's tokens and the schema's icon table).
+    let theme: Theme?
+
+    struct Theme: Decodable {
+        struct Style: Decodable { let size: Double; let weight: Int; let color: String?; let caps: Bool?; let mono: Bool?; let digits: Bool? }
+        /// Colours by token name ("bg", "raised", "ink", "green", "green-ink", …), one set per scheme.
+        let light: [String: String]
+        let dark: [String: String]
+        let text: [String: Style]
+        let icons: [String: String]
+        /// The app's own drawings, by asset name: what an icon says as "asset:<Name>".
+        let art: [String: MatchVector]?
+    }
+}
+
+/// What the pictures cannot say: words without a translation, icons that do not exist, content past the edge.
+@MainActor enum CatalystAudit {
+    static var missingKeys = Set<String>(), missingIcons = Set<String>()
+    static func start() { missingKeys = []; missingIcons = [] }
+
+    static func issues(_ root: UIView) -> [String] {
+        var past: [String] = []
+        func walk(_ v: UIView) {
+            if v.isHidden || v.alpha == 0 || v is UIScrollView { return }
+            if let l = v as? UILabel, let words = l.text, !words.isEmpty, l.bounds.width > 0 {
+                let r = l.convert(l.bounds, to: root)
+                if r.maxX > root.bounds.maxX + 1.5 || r.minX < -1.5 { past.append(String(words.prefix(40))) }
+            }
+            v.subviews.forEach(walk)
+        }
+        walk(root)
+        var out: [String] = []
+        if !missingKeys.isEmpty { out.append("missingKeys(\(missingKeys.sorted().joined(separator: ",")))") }
+        if !missingIcons.isEmpty { out.append("missingIcons(\(missingIcons.sorted().joined(separator: ",")))") }
+        if !past.isEmpty { out.append("overflows(\(past.count)): \(past.prefix(3).joined(separator: " / "))") }
+        return out
+    }
+}
+
+extension UIColor {
+    convenience init?(css: String?) {
+        guard let css, css.hasPrefix("#"), css.count == 7, let v = UInt32(css.dropFirst(), radix: 16) else { return nil }
+        self.init(red: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255, blue: CGFloat(v & 0xFF) / 255, alpha: 1)
+    }
 }
 
 @MainActor private func label(_ text: String, size: CGFloat, weight: UIFont.Weight, center: Bool = false) -> UILabel {
@@ -31,7 +77,7 @@ struct CatalystRequest: Decodable {
 }
 
 /// A slot draws its name in a dashed box.
-final class CatalystSlotView: UIView {
+final class CatalystSlotView: UIView, MUSlotHugging {
     private let name = UILabel()
     private let dash = CAShapeLayer()
 
@@ -48,6 +94,8 @@ final class CatalystSlotView: UIView {
         addSubview(name)
     }
     required init?(coder: NSCoder) { fatalError("CatalystSlotView is created in code") }
+    /// In a row it hugs its name, as the web and Android hosts' slots do: one that filled a row would leave its neighbours nothing.
+    var idealSlotWidth: CGFloat? { max(44, ceil(name.intrinsicContentSize.width) + 20) }
     override var intrinsicContentSize: CGSize { CGSize(width: UIView.noIntrinsicMetric, height: 44) }
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -98,14 +146,14 @@ final class CatalystScreenView: UIView {
     private let card = CatalystColumn()
     private let covered: Bool
 
-    init(screen: MatchScreen, dark: Bool) {
+    init(screen: MatchScreen, dark: Bool, theme: MUTheme, background: UIColor?) {
         covered = screen.sheet != nil || screen.dialog != nil
         super.init(frame: .zero)
-        backgroundColor = dark ? UIColor(red: 0.04, green: 0.05, blue: 0.05, alpha: 1) : UIColor(red: 0.96, green: 0.96, blue: 0.97, alpha: 1)
-        MU.tint = MU.color(screen.tint) ?? .systemBlue
+        backgroundColor = background ?? (dark ? UIColor(red: 0.04, green: 0.05, blue: 0.05, alpha: 1) : UIColor(red: 0.96, green: 0.96, blue: 0.97, alpha: 1))
+        MU.tint = MU.color(screen.tint) ?? theme.tint ?? .systemBlue
         let vectors = screen.vecs ?? [:]
         func fragment(_ nodes: [MatchNode], spacing: CGFloat = 14) -> MUFragmentView {
-            let f = MUFragmentView()
+            let f = MUFragmentView(theme: theme)
             f.spacing = spacing
             f.slot = { CatalystSlotView(slot: $0) }
             f.set(nodes, vectors: vectors)
@@ -201,63 +249,131 @@ final class CatalystScreenView: UIView {
         Task { await render(r) }
     }
 
+    private let encoding = DispatchQueue(label: "match.png", attributes: .concurrent)
+    private let encoded = DispatchGroup()
+
+    /// A screen that fixes its scheme is drawn in it, as the app and the web renderer do.
+    private func dark(_ item: CatalystRequest.Item, _ r: CatalystRequest) -> Bool {
+        item.screen.scheme == "dark" || (item.screen.scheme != "light" && (r.dark ?? true))
+    }
+
     func render(_ r: CatalystRequest) async {
         let t0 = Date()
         let out = dir.appendingPathComponent("out")
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         let width = CGFloat(r.width ?? 390)
         let minH = r.minHeight.map { CGFloat($0) }
+        window.traitOverrides.layoutDirection = r.rtl == true ? .rightToLeft : .leftToRight
         window.traitOverrides.preferredContentSizeCategory = r.big == true ? .accessibilityLarge : .large
-        setTextSize(big: r.big == true)
+        let light = look(r, dark: false), night = look(r, dark: true)
         install(strings: r.strings ?? [:], locale: r.locale ?? "en")
 
-        var files: [String] = []
-        for item in r.items {
-            // A screen that fixes its scheme is drawn in it, as the app and the web renderer do.
-            let isDark = item.screen.scheme == "dark" || (item.screen.scheme != "light" && (r.dark ?? true))
+        let safe = r.items.enumerated().map { i, item in
+            "\(r.seq)-\(i)-" + String(item.name.map { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" ? $0 : "_" }) + ".png"
+        }
+        // A group is laid out in the window together and committed once; its pictures are then read one by one, and
+        // encoded off the main thread. Screens of one scheme only: the window has one.
+        var next = 0
+        var issues: [String: [String]] = [:]
+        while next < r.items.count {
+            let isDark = dark(r.items[next], r)
+            var end = next, tall: CGFloat = 0
+            var hosts: [CatalystScreenView] = []
             let style: UIUserInterfaceStyle = isDark ? .dark : .light
             window.overrideUserInterfaceStyle = style
-            let host = CatalystScreenView(screen: item.screen, dark: isDark)
-            host.overrideUserInterfaceStyle = style
-            window.rootViewController?.view.addSubview(host)
-            // In the window first: fonts, colours and text size come from its traits.
-            let targetH = min(max(host.height(forWidth: width), minH ?? 0, 120), 4000)
-            host.frame = CGRect(x: 0, y: 0, width: width, height: targetH)
-            host.setNeedsLayout()
-            host.layoutIfNeeded()
-            try? await Task.sleep(for: .milliseconds(45))
-
+            while end < r.items.count, end - next < 24, tall < 16000, dark(r.items[end], r) == isDark {
+                CatalystAudit.start()
+                let host = CatalystScreenView(screen: r.items[end].screen, dark: isDark, theme: isDark ? night : light,
+                                              background: UIColor(css: (isDark ? r.theme?.dark : r.theme?.light)?["bg"]))
+                host.overrideUserInterfaceStyle = style
+                host.semanticContentAttribute = r.rtl == true ? .forceRightToLeft : .unspecified
+                window.rootViewController?.view.addSubview(host)
+                // In the window first: fonts, colours and text size come from its traits.
+                let height = min(max(host.height(forWidth: width), minH ?? 0, 120), 8000)
+                host.frame = CGRect(x: 0, y: 0, width: width, height: height)
+                host.layoutIfNeeded()
+                let found = CatalystAudit.issues(host)
+                if !found.isEmpty { issues[safe[end]] = found }
+                hosts.append(host)
+                tall += height
+                end += 1
+            }
+            CATransaction.flush()
             let fmt = UIGraphicsImageRendererFormat()
             fmt.scale = 2
             fmt.opaque = true
-            let bounds = host.bounds
-            let img = UIGraphicsImageRenderer(size: bounds.size, format: fmt).image { _ in
-                host.drawHierarchy(in: bounds, afterScreenUpdates: true)
+            for (i, host) in hosts.enumerated() {
+                let bounds = host.bounds
+                let img = UIGraphicsImageRenderer(size: bounds.size, format: fmt).image { _ in
+                    host.drawHierarchy(in: bounds, afterScreenUpdates: i == 0)
+                }
+                let file = out.appendingPathComponent(safe[next + i])
+                encoding.async(group: encoded) { try? img.pngData()?.write(to: file) }
             }
-            host.removeFromSuperview()
-
-            let safe = item.name.map { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" ? $0 : "_" }
-            let name = "\(r.seq)-\(files.count)-\(String(safe)).png"
-            try? img.pngData()?.write(to: out.appendingPathComponent(name))
-            files.append(name)
+            hosts.forEach { $0.removeFromSuperview() }
+            next = end
+            await Task.yield()
         }
-        writeDone(seq: r.seq, files: files, ms: Int(Date().timeIntervalSince(t0) * 1000), error: nil)
+        await withCheckedContinuation { done in encoded.notify(queue: .main) { done.resume() } }
+        let files = safe
+        writeDone(seq: r.seq, files: files, ms: Int(Date().timeIntervalSince(t0) * 1000), error: nil, issues: issues)
     }
 
-    /// Large text. Catalyst answers its preferred fonts unscaled, so the standard theme is given a style for each of the
-    /// engine's text tokens (as apps with scaling text do): those go through the engine's measured curves.
-    private func setTextSize(big: Bool) {
-        let theme = MUTheme.standard
-        theme.scalesText = big
-        theme.textStyles = [:]
+    /// The theme for one scheme: the app's, sent as data and put together as an app's own bridge does; else the engine's.
+    private func look(_ r: CatalystRequest, dark: Bool) -> MUTheme {
         MU.invalidateMetrics()
-        guard big else { return }
-        let usual = UITraitCollection(preferredContentSizeCategory: .large)
-        for name in ["display", "hero", "title", "lead", "sub", "label", "caption", "detail", "value", "mono", "button", "eyebrow", "badge", "body"] {
-            let token = MU.token(name)
-            let size = UIFont.preferredFont(forTextStyle: token.textStyle, compatibleWith: usual).pointSize
-            theme.textStyles[name] = MUTextStyle(size: size, weight: token.weight, mono: token.mono)
+        let theme = MUTheme()
+        let big = r.big == true
+        theme.scalesText = big
+        if let t = r.theme {
+            let colors = (dark ? t.dark : t.light).compactMapValues { UIColor(css: $0) }
+            let white = UIColor.white, inverse = colors["inverse-ink"] ?? .white
+            theme.tones = colors.merging(["primary": colors["ink"], "secondary": colors["dim"], "accent": colors["green"], "greenInk": colors["green-ink"]]
+                .compactMapValues { $0 }) { a, _ in a }
+            if let text = colors["orange-text"] { theme.tones["orange"] = text }
+            for (name, ink) in ["green": colors["green-ink"] ?? white, "red": white, "orange": white, "amber": inverse, "blue": inverse, "ink": inverse, "violet": inverse, "slate": inverse] {
+                if let fill = colors[name] { theme.fills[name] = (fill, ink) }
+            }
+            if let green = theme.fills["green"] { theme.fills[""] = green }
+            theme.tint = colors["green"]
+            theme.applyStandardLooks()
+            let weights: [Int: UIFont.Weight] = [400: .regular, 500: .medium, 600: .semibold, 700: .bold, 800: .heavy]
+            for (name, s) in t.text {
+                var style = MUTextStyle(size: s.size, weight: weights[s.weight] ?? .regular, mono: s.digits ?? false, caps: s.caps ?? false, color: s.color.flatMap { colors[$0] })
+                style.monospaced = s.mono ?? false
+                theme.textStyles[name] = style
+            }
+        } else if big {
+            // Catalyst answers its preferred fonts unscaled; a theme's styles go through the engine's measured curves.
+            let usual = UITraitCollection(preferredContentSizeCategory: .large)
+            for name in ["display", "hero", "title", "lead", "sub", "label", "caption", "detail", "value", "mono", "button", "eyebrow", "badge", "body"] {
+                let token = MU.token(name)
+                let size = UIFont.preferredFont(forTextStyle: token.textStyle, compatibleWith: usual).pointSize
+                theme.textStyles[name] = MUTextStyle(size: size, weight: token.weight, mono: token.mono)
+            }
         }
+        let icons = r.theme?.icons ?? [:]
+        let art = r.theme?.art ?? [:]
+        var drawn: [String: UIImage] = [:]
+        theme.art = { name in
+            if let image = drawn[name] { return image }
+            guard let vector = art[name] else { return nil }
+            return MainActor.assumeIsolated {
+                let view = MUVectorView(frame: CGRect(x: 0, y: 0, width: 24, height: 24))
+                view.vector = vector
+                let fmt = UIGraphicsImageRendererFormat()
+                fmt.scale = 6
+                let image = UIGraphicsImageRenderer(size: view.bounds.size, format: fmt).image { _ in view.draw(view.bounds) }
+                drawn[name] = image
+                return image
+            }
+        }
+        theme.icon = { name in
+            let symbol = icons[name] ?? MatchIconMap.table[name] ?? name
+            if symbol.hasPrefix(MU.ownPrefix) ? art[String(symbol.dropFirst(MU.ownPrefix.count))] == nil : UIImage(systemName: symbol) == nil { MainActor.assumeIsolated { _ = CatalystAudit.missingIcons.insert(name) } }
+            return symbol
+        }
+        return theme
     }
 
     /// The words: the request's catalog strings in its language; a key without one shows as the key.
@@ -266,7 +382,11 @@ final class CatalystScreenView: UIView {
         numbers.locale = Locale(identifier: locale)
         numbers.numberStyle = .decimal
         MUFormat.install(MULocale(
-            tr: { strings[$0] ?? $0 },
+            tr: { key in
+                if let words = strings[key] { return words }
+                if !strings.isEmpty { MainActor.assumeIsolated { _ = CatalystAudit.missingKeys.insert(key) } }
+                return key
+            },
             hasKey: { strings[$0] != nil },
             number: { value, digits in
                 numbers.minimumFractionDigits = digits
@@ -274,14 +394,20 @@ final class CatalystScreenView: UIView {
                 return numbers.string(from: value as NSNumber) ?? String(value)
             },
             localeCode: { locale },
-            unitKey: { _ in nil }
+            // the wire's unit codes; a project without these words shows the number alone
+            unitKey: { unit in
+                let keys = ["", "unit.km", "unit.mi", "unit.m", "unit.ft", "unit.kmh", "unit.mph", "unit.per_km", "unit.per_mi", "unit.percent"]
+                guard keys.indices.contains(unit), strings[keys[unit]] != nil else { return nil }
+                return keys[unit]
+            },
+            isPercentUnit: { $0 == 9 }
         ))
     }
 
-    func writeDone(seq: Int, files: [String], ms: Int, error: String?) {
+    func writeDone(seq: Int, files: [String], ms: Int, error: String?, issues: [String: [String]] = [:]) {
         let out = dir.appendingPathComponent("out")
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-        var obj: [String: Any] = ["seq": seq, "files": files, "ms": ms, "pid": getpid()]
+        var obj: [String: Any] = ["seq": seq, "files": files, "ms": ms, "pid": getpid(), "issues": issues]
         if let error { obj["error"] = error }
         if let d = try? JSONSerialization.data(withJSONObject: obj) {
             try? d.write(to: out.appendingPathComponent("done.json"), options: .atomic)

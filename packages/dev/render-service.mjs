@@ -187,6 +187,8 @@ export function startRenderService({
           dark,
           big,
           locale,
+          ...(body.rtl === true ? { rtl: true } : {}),
+          ...(body.theme && typeof body.theme === 'object' ? { theme: body.theme } : {}),
           ...(body.strings && typeof body.strings === 'object' ? { strings: body.strings } : {}),
           minHeight: body.minHeight || height,
         });
