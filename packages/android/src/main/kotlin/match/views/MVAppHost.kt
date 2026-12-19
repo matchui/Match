@@ -368,7 +368,7 @@ class MVAppHost(context: Context) : ViewGroup(context) {
     var selected: String = ""; private set
     /** The app's tab bar; it lays itself out at the bottom and is hidden on pushed pages. */
     var tabBar: View? = null
-        set(v) { field?.let { removeView(it) }; field = v; v?.let { addView(it) }; requestLayout() }
+        set(v) { field?.let { removeView(it) }; field = v; lastBarH = 0; v?.let { addView(it) }; requestLayout() }
     /** Told after every change of what is on screen (tab or stack). */
     var onChange: () -> Unit = {}
     private var sysTop = 0

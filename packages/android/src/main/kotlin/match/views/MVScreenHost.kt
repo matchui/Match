@@ -86,6 +86,10 @@ class MVScreenHost(
                 ViewCompat.requestApplyInsets(this)
             }
             shown.set(s)
+        } else if (bar != null) {
+            // the screen has no tabs any more (back on a list, signed out): its bar goes with them
+            bar = null
+            host.tabBar = null
         }
     }
 
