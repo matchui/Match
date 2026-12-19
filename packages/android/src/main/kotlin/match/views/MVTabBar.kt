@@ -118,7 +118,7 @@ class MVTabBar(context: Context, theme: MVTheme = MVTheme.standard) : ViewGroup(
         if (tabs != items) {
             items = tabs
             while (cells.size > tabs.size) removeView(cells.removeAt(cells.size - 1))
-            while (cells.size < tabs.size) Cell().also { cells += it; addView(it) }
+            while (cells.size < tabs.size) Cell().also { it.restyle(ink); cells += it; addView(it) }
             tabs.forEachIndexed { i, item -> cells[i].bind(item) }
             requestLayout()
         }
@@ -145,8 +145,9 @@ class MVTabBar(context: Context, theme: MVTheme = MVTheme.standard) : ViewGroup(
         restyle()
     }
 
+    private val ink: Int get() = look.ink ?: MV.tone(theme, "ink") ?: Color.BLACK
+
     private fun restyle() {
-        val ink = look.ink ?: MV.tone(theme, "ink") ?: Color.BLACK
         val fill = look.fill ?: theme.surfaces["raised"] ?: Color.WHITE
         bgPaint.color = fill
         borderPaint.color = look.border ?: Color.argb(36, 128, 128, 128)
