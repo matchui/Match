@@ -886,6 +886,8 @@ public final class MatchNodeModifiers: Equatable, Sendable {
     public let mask: String?
     public let loop: String?
     public let zoomId: String?
+    /// Deep-link URL for widget nodes (iOS WidgetKit `Link` / Android `PendingIntent`).
+    public let linkUrl: String?
 
     public init(
         tap: MatchTap? = nil, flex: Int? = nil, opacity: Double? = nil, rotate: Double? = nil,
@@ -903,7 +905,8 @@ public final class MatchNodeModifiers: Equatable, Sendable {
         priority: Double? = nil, fixedSize: MatchFixedSize? = nil, ignoresSafeArea: String? = nil, place: String? = nil,
         scrollEffect: String? = nil, popover: [MatchNode]? = nil, actionSheet: MatchDialog? = nil, redacted: Bool? = nil,
         sensory: String? = nil, badge: String? = nil, tint: String? = nil,
-        hitTest: Bool? = nil, blend: String? = nil, mask: String? = nil, loop: String? = nil, zoomId: String? = nil
+        hitTest: Bool? = nil, blend: String? = nil, mask: String? = nil, loop: String? = nil, zoomId: String? = nil,
+        linkUrl: String? = nil
     ) {
         self.tap = tap; self.flex = flex; self.opacity = opacity; self.rotate = rotate
         self.scale = scale; self.clip = clip; self.z = z; self.layer = layer
@@ -921,6 +924,7 @@ public final class MatchNodeModifiers: Equatable, Sendable {
         self.scrollEffect = scrollEffect; self.popover = popover; self.actionSheet = actionSheet; self.redacted = redacted
         self.sensory = sensory; self.badge = badge; self.tint = tint
         self.hitTest = hitTest; self.blend = blend; self.mask = mask; self.loop = loop; self.zoomId = zoomId
+        self.linkUrl = linkUrl
     }
 
     public var chromeFlags: MatchChromeFlags {
@@ -982,7 +986,7 @@ public final class MatchNodeModifiers: Equatable, Sendable {
             lhs.badge == rhs.badge && lhs.tint == rhs.tint &&
             lhs.padEdges == rhs.padEdges && lhs.radiusCorners == rhs.radiusCorners &&
             lhs.hitTest == rhs.hitTest && lhs.blend == rhs.blend &&
-            lhs.mask == rhs.mask && lhs.loop == rhs.loop && lhs.zoomId == rhs.zoomId
+            lhs.mask == rhs.mask && lhs.loop == rhs.loop && lhs.zoomId == rhs.zoomId && lhs.linkUrl == rhs.linkUrl
     }
 }
 
@@ -1163,6 +1167,7 @@ public struct MatchNode: Codable, Equatable, Sendable {
     @inlinable public var mask: String? { modifiers?.mask }
     @inlinable public var loop: String? { modifiers?.loop }
     @inlinable public var zoomId: String? { modifiers?.zoomId }
+    @inlinable public var linkUrl: String? { modifiers?.linkUrl }
 
     public static func == (lhs: MatchNode, rhs: MatchNode) -> Bool {
         if lhs.structuralHash != rhs.structuralHash { return false }
@@ -1181,7 +1186,7 @@ public struct MatchNode: Codable, Equatable, Sendable {
         case on = "ev", contextMenu = "cm", swipeActions = "sw"
         case priority = "pri", fixedSize = "fix", ignoresSafeArea = "ed", place = "pl"
         case scrollEffect = "se", popover = "pop", redacted = "red", sensory = "sen", badge = "bdg", tint = "tnt"
-        case actionSheet = "as", hitTest = "ht", blend = "bm", mask = "mk", loop = "lp", zoomId = "zm"
+        case actionSheet = "as", hitTest = "ht", blend = "bm", mask = "mk", loop = "lp", zoomId = "zm", linkUrl = "lu"
     }
 
     public init(from decoder: Decoder) throws {
@@ -1208,7 +1213,7 @@ public struct MatchNode: Codable, Equatable, Sendable {
         var priority: Double?; var fixedSize: MatchFixedSize?; var ignoresSafeArea: String?; var place: String?
         var scrollEffect: String?; var popover: [MatchNode]?; var redacted: Bool?
         var sensory: String?; var badge: String?; var tint: String?
-        var actionSheet: MatchDialog?; var hitTest: Bool?; var blend: String?; var mask: String?; var loop: String?; var zoomId: String?
+        var actionSheet: MatchDialog?; var hitTest: Bool?; var blend: String?; var mask: String?; var loop: String?; var zoomId: String?; var linkUrl: String?
         var hasAnyMod = false
 
         for key in c.allKeys {
@@ -1273,6 +1278,7 @@ public struct MatchNode: Codable, Equatable, Sendable {
             case .mask: mask = try c.decodeIfPresent(String.self, forKey: .mask); hasAnyMod = true
             case .loop: loop = try c.decodeIfPresent(String.self, forKey: .loop); hasAnyMod = true
             case .zoomId: zoomId = try c.decodeIfPresent(String.self, forKey: .zoomId); hasAnyMod = true
+            case .linkUrl: linkUrl = try c.decodeIfPresent(String.self, forKey: .linkUrl); hasAnyMod = true
             }
         }
 
@@ -1288,7 +1294,7 @@ public struct MatchNode: Codable, Equatable, Sendable {
             matchId: matchId, on: on, contextMenu: contextMenu, swipeActions: swipeActions,
             priority: priority, fixedSize: fixedSize, ignoresSafeArea: ignoresSafeArea, place: place,
             scrollEffect: scrollEffect, popover: popover, actionSheet: actionSheet, redacted: redacted, sensory: sensory,
-            badge: badge, tint: tint, hitTest: hitTest, blend: blend, mask: mask, loop: loop, zoomId: zoomId
+            badge: badge, tint: tint, hitTest: hitTest, blend: blend, mask: mask, loop: loop, zoomId: zoomId, linkUrl: linkUrl
         ) : nil
 
         let kind: Kind
@@ -1309,6 +1315,31 @@ public struct MatchNode: Codable, Equatable, Sendable {
     }
 
     public func encode(to encoder: Encoder) throws {}
+}
+
+public struct MatchWidgetMeta: Codable, Equatable, Hashable, Sendable {
+    public let url: String?
+    public let refreshMinutes: Double?
+    public let accent: String?
+    public let families: [String]?
+    public let pad: Double?
+    public let family: String?
+
+    public init(
+        url: String? = nil,
+        refreshMinutes: Double? = nil,
+        accent: String? = nil,
+        families: [String]? = nil,
+        pad: Double? = nil,
+        family: String? = nil
+    ) {
+        self.url = url
+        self.refreshMinutes = refreshMinutes
+        self.accent = accent
+        self.families = families
+        self.pad = pad
+        self.family = family
+    }
 }
 
 public struct MatchScreen: Codable, Equatable, Sendable {
@@ -1345,6 +1376,7 @@ public struct MatchScreen: Codable, Equatable, Sendable {
     public let tabs: [MatchTabItem]?
     public let tab: String?
     public let tabAction: String?
+    public let widget: MatchWidgetMeta?
 
     public init(
         v: Int = 1, lead: MatchNode? = nil, peek: [MatchNode] = [], body: [MatchNode] = [],
@@ -1355,7 +1387,7 @@ public struct MatchScreen: Codable, Equatable, Sendable {
         scrollStep: Double? = nil, barOver: Double? = nil, title: MatchText? = nil, titleMode: String? = nil,
         backAction: String? = nil, toolbar: MatchToolbar? = nil, search: MatchSearch? = nil,
         refreshAction: String? = nil, pages: [MatchPage]? = nil, tabs: [MatchTabItem]? = nil,
-        tab: String? = nil, tabAction: String? = nil
+        tab: String? = nil, tabAction: String? = nil, widget: MatchWidgetMeta? = nil
     ) {
         self.v = v; self.lead = lead; self.peek = peek; self.body = body; self.foot = foot
         self.vecs = vecs; self.dialog = dialog; self.sheet = sheet; self.bg = bg
@@ -1364,12 +1396,12 @@ public struct MatchScreen: Codable, Equatable, Sendable {
         self.scrollYAction = scrollYAction; self.scrollStep = scrollStep; self.barOver = barOver; self.title = title
         self.titleMode = titleMode; self.backAction = backAction; self.toolbar = toolbar; self.search = search
         self.refreshAction = refreshAction; self.pages = pages; self.tabs = tabs
-        self.tab = tab; self.tabAction = tabAction
+        self.tab = tab; self.tabAction = tabAction; self.widget = widget
     }
 
     enum CodingKeys: String, CodingKey {
         case v, lead, peek, body, foot, vecs, dialog, sheet, bg, footFloat, anim, bleed, scheme, tint, back, fit, layout = "lay", head, scrollYAction = "sy", scrollStep = "ss", barOver = "bo"
-        case title = "tt", titleMode = "tm", backAction = "ba", toolbar = "tb", search = "sr", refreshAction = "rf", pages = "pg", tabs, tab, tabAction = "ta"
+        case title = "tt", titleMode = "tm", backAction = "ba", toolbar = "tb", search = "sr", refreshAction = "rf", pages = "pg", tabs, tab, tabAction = "ta", widget
     }
 
     private struct DynamicKey: CodingKey {
@@ -1420,6 +1452,7 @@ public struct MatchScreen: Codable, Equatable, Sendable {
         tabs = try c.decodeIfPresent([MatchTabItem].self, forKey: .tabs)
         tab = try c.decodeIfPresent(String.self, forKey: .tab)
         tabAction = try c.decodeIfPresent(String.self, forKey: .tabAction)
+        widget = try c.decodeIfPresent(MatchWidgetMeta.self, forKey: .widget)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -1440,5 +1473,6 @@ public struct MatchScreen: Codable, Equatable, Sendable {
         try c.encodeIfPresent(back, forKey: .back)
         try c.encodeIfPresent(fit, forKey: .fit)
         try c.encodeIfPresent(barOver, forKey: .barOver)
+        try c.encodeIfPresent(widget, forKey: .widget)
     }
 }

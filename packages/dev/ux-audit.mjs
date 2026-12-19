@@ -143,6 +143,72 @@ export function auditScreenUX(screen) {
     }
   });
 
+  // 6. Home Screen / Lock Screen Widget constraints (when `screen.widget` is present).
+  if (screen.widget && typeof screen.widget === 'object') {
+    const wAudit = auditWidgetUX(screen);
+    errors.push(...wAudit.errors);
+    warnings.push(...wAudit.warnings);
+  }
+
+  return { errors, warnings };
+}
+
+const WIDGET_UNSUPPORTED_PRIMITIVES = new Set(['input', 'toggle', 'list', 'slot']);
+
+/**
+ * Audit a rendered Match widget wire object for iOS WidgetKit and Android AppWidget constraints.
+ */
+export function auditWidgetUX(screen) {
+  const errors = [];
+  const warnings = [];
+  if (!screen || typeof screen !== 'object') return { errors, warnings };
+
+  if (screen.sheet) {
+    errors.push({ rule: 'widget-unsupported-chrome', message: 'Widgets cannot present sheets.' });
+  }
+  if (screen.dialog) {
+    errors.push({ rule: 'widget-unsupported-chrome', message: 'Widgets cannot present dialogs.' });
+  }
+  if (Array.isArray(screen.tabs) && screen.tabs.length > 0) {
+    errors.push({ rule: 'widget-unsupported-chrome', message: 'Widgets cannot use tab bars.' });
+  }
+  if (Array.isArray(screen.pg) && screen.pg.length > 0) {
+    errors.push({ rule: 'widget-unsupported-chrome', message: 'Widgets cannot push navigation pages.' });
+  }
+
+  let hasDeepLink = !!(screen.widget && typeof screen.widget.url === 'string' && screen.widget.url.length > 0);
+  walkNodes(screen.body || [], (n) => {
+    if (WIDGET_UNSUPPORTED_PRIMITIVES.has(n.t)) {
+      errors.push({
+        rule: 'widget-unsupported-primitive',
+        message: `Widget contains unsupported primitive "${n.t}" — iOS WidgetKit and Android AppWidget only support stack, row, text, button, image, chart, spacer, and divider.`,
+      });
+    }
+    if ((typeof n.lu === 'string' && n.lu.length > 0) || (typeof n.href === 'string' && n.href.length > 0)) {
+      hasDeepLink = true;
+    }
+  });
+
+  if (!hasDeepLink) {
+    warnings.push({
+      rule: 'widget-missing-url',
+      message: 'Widget defines no root `url` or child `url`/`href` — tapping the widget will have no deep-link destination.',
+    });
+  }
+
+  const bytes = Buffer.byteLength(JSON.stringify(screen), 'utf8');
+  if (bytes > 65536) {
+    errors.push({
+      rule: 'widget-payload-size',
+      message: `Widget wire payload is ${bytes} bytes (> 64 KB budget for WidgetKit / Android Binder IPC).`,
+    });
+  } else if (bytes > 24576) {
+    warnings.push({
+      rule: 'widget-payload-size',
+      message: `Widget wire payload is ${bytes} bytes (> 24 KB recommended budget).`,
+    });
+  }
+
   return { errors, warnings };
 }
 

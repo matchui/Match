@@ -502,6 +502,7 @@ data class MatchNodeModifiers(
     val mask: String? = null,
     val loop: String? = null,
     val zoomId: String? = null,
+    val linkUrl: String? = null,
 ) {
     val chromeFlags: Int
         get() {
@@ -625,6 +626,7 @@ class MatchNode(
     val mask: String? get() = modifiers?.mask
     val loop: String? get() = modifiers?.loop
     val zoomId: String? get() = modifiers?.zoomId
+    val linkUrl: String? get() = modifiers?.linkUrl
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -635,6 +637,15 @@ class MatchNode(
 
     override fun hashCode(): Int = structuralHash
 }
+
+data class MatchWidgetMeta(
+    val url: String? = null,
+    val refreshMinutes: Double? = null,
+    val accent: String? = null,
+    val families: List<String>? = null,
+    val pad: Double? = null,
+    val family: String? = null,
+)
 
 data class MatchScreen(
     val v: Int = 1,
@@ -670,4 +681,5 @@ data class MatchScreen(
     val tabs: List<MatchTabItem>? = null,
     val tab: String? = null,
     val tabAction: String? = null,
+    val widget: MatchWidgetMeta? = null,
 )

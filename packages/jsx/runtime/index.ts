@@ -28,9 +28,12 @@ import type {
   MatchTextWire,
   MatchToolbarWire,
   MatchVector,
+  MatchWidgetBundleExport,
+  MatchWidgetMetaWire,
   TextArgWire,
   TextStyle,
   Tone,
+  WidgetFamily,
 } from './types';
 
 export type Child =
@@ -657,6 +660,10 @@ export function useEnv(): MatchEnv {
   return requireCtx('useEnv').env;
 }
 
+export function useWidgetFamily(): WidgetFamily | undefined {
+  return requireCtx('useWidgetFamily').env.widgetFamily;
+}
+
 /** What the host performs and what the screen shows (config `host`). */
 export function useHost(): MatchHostInfo {
   return requireCtx('useHost').host;
@@ -1268,6 +1275,7 @@ function renderIntrinsic(
       case 'mask': if (v) base.mk = v; break;
       case 'loop': if (v) base.lp = v; break;
       case 'zoomId': if (v) base.zm = v; break;
+      case 'url': if (typeof v === 'string' && v) base.lu = v; break;
     }
   }
   if (ev) base.ev = ev;
@@ -2341,8 +2349,24 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
           let tabs: MatchTabItemWire[] | undefined;
           let tab: string | undefined;
           let tabAction: string | undefined;
+          let widget: MatchWidgetMetaWire | undefined;
 
-          if (out && typeof out === 'object' && out.type === '__screen__') {
+          if (out && typeof out === 'object' && out.type === '__widget__') {
+            if (out.props.children) flattenChildren(out.props.children, ctx, body);
+            fit = true;
+            if (Array.isArray(out.props.bg)) bg = out.props.bg.join(',');
+            else if (typeof out.props.bg === 'string' && out.props.bg) bg = out.props.bg;
+            if (out.props.scheme) scheme = out.props.scheme;
+            const fam = ctx.env.widgetFamily ?? (isWidgetFamily(part) ? part : undefined);
+            widget = {
+              ...(typeof out.props.url === 'string' && out.props.url ? { url: out.props.url } : {}),
+              ...(typeof out.props.refreshMinutes === 'number' ? { refreshMinutes: out.props.refreshMinutes } : {}),
+              ...(typeof out.props.accent === 'string' && out.props.accent ? { accent: out.props.accent } : {}),
+              ...(Array.isArray(out.props.families) && out.props.families.length ? { families: out.props.families } : {}),
+              ...(typeof out.props.pad === 'number' ? { pad: out.props.pad } : {}),
+              ...(fam ? { family: fam } : {}),
+            };
+          } else if (out && typeof out === 'object' && out.type === '__screen__') {
             if (out.props.lead) {
               const l: MatchNodeWire[] = [];
               flattenChildren(out.props.lead, ctx, l);
@@ -2435,6 +2459,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
           if (tabs) screen.tabs = tabs;
           if (tab !== undefined) screen.tab = tab;
           if (tabAction) screen.ta = tabAction;
+          if (widget) screen.widget = widget;
           for (const [path, scope] of ctx.scopes) {
             if (!scope.visited) {
               cleanupScope(ctx, scope);
@@ -2531,6 +2556,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
                 ...(v.sizeClass === 'compact' || v.sizeClass === 'regular' ? { sizeClass: v.sizeClass } : {}),
                 ...(typeof v.locale === 'string' ? { locale: v.locale } : {}),
                 ...(typeof v.rtl === 'boolean' ? { rtl: v.rtl } : {}),
+                ...(isWidgetFamily(v.widgetFamily) ? { widgetFamily: v.widgetFamily } : {}),
               };
               ctx.dirty = true;
               cachedScreenObj = null;
@@ -2734,6 +2760,102 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
       };
 
       return api as MatchSessionAPI;
+    },
+  };
+}
+
+const WIDGET_FAMILIES: ReadonlySet<string> = new Set([
+  'small',
+  'medium',
+  'large',
+  'extra-large',
+  'accessory-circular',
+  'accessory-rectangular',
+  'accessory-inline',
+]);
+
+function isWidgetFamily(value: unknown): value is WidgetFamily {
+  return typeof value === 'string' && WIDGET_FAMILIES.has(value);
+}
+
+/** Default logical viewport dimensions (pt/dp) for each home/lock screen widget family. */
+export const WIDGET_FAMILY_SIZES: Record<WidgetFamily, { w: number; h: number }> = {
+  small: { w: 170, h: 170 },
+  medium: { w: 364, h: 170 },
+  large: { w: 364, h: 378 },
+  'extra-large': { w: 716, h: 378 },
+  'accessory-circular': { w: 76, h: 76 },
+  'accessory-rectangular': { w: 172, h: 76 },
+  'accessory-inline': { w: 220, h: 24 },
+};
+
+export interface MatchWidgetDefinition<Facts = Record<string, any>, Config = Record<string, any>> {
+  id: string;
+  version: string;
+  minSchema?: number;
+  families?: WidgetFamily[];
+  requires?: MatchRequires;
+  data?: Record<string, MatchDataQuery>;
+  defaultConfig?: () => Config;
+  parseConfig?: (key: string, json: string, prev: Config) => Config | null;
+  render: (args: {
+    family: WidgetFamily;
+    facts: Facts;
+    config: Config;
+    env: MatchEnv;
+    emit: (cmd: MatchCommandWire) => void;
+  }) => any;
+}
+
+/**
+ * Define a cross-platform Match Home Screen / Lock Screen Widget bundle.
+ * Produces a standard MatchBundleExport (compatible with iOS MatchWidgetKit,
+ * Android MatchWidgetProvider, MatchRuntime, and MatchCanvas) plus a synchronous
+ * `renderWidget(family, factsJson, envJson)` helper for snapshot generation.
+ */
+export function defineMatchWidget<Facts = Record<string, any>, Config = Record<string, any>>(
+  def: MatchWidgetDefinition<Facts, Config>,
+): MatchWidgetBundleExport {
+  const families: WidgetFamily[] = def.families && def.families.length ? def.families : ['small', 'medium', 'large'];
+  const base = createMatchBundle<Facts, Config>({
+    id: def.id,
+    version: def.version,
+    minSchema: def.minSchema ?? 1,
+    requires: def.requires,
+    data: def.data,
+    defaultConfig: def.defaultConfig,
+    parseConfig: def.parseConfig,
+    render: ({ facts, config, part, emit }) => {
+      const env = useEnv();
+      const family: WidgetFamily = env.widgetFamily ?? (isWidgetFamily(part) ? part : families[0] ?? 'small');
+      return def.render({ family, facts, config, env, emit });
+    },
+  });
+
+  return {
+    ...base,
+    kind: 'widget',
+    families,
+    renderWidget(family: WidgetFamily, factsJson = '{}', envJson?: string): string {
+      const session = base.createSession();
+      const dims = WIDGET_FAMILY_SIZES[family] ?? WIDGET_FAMILY_SIZES.small;
+      let extraEnv: Record<string, unknown> = {};
+      if (envJson) {
+        try {
+          const parsed = JSON.parse(envJson);
+          if (parsed && typeof parsed === 'object') extraEnv = parsed;
+        } catch { /* ignore malformed env */ }
+      }
+      session.setConfig('env', JSON.stringify({
+        w: dims.w,
+        h: dims.h,
+        top: 0,
+        bottom: 0,
+        ...extraEnv,
+        widgetFamily: family,
+      }));
+      if (factsJson) session.update(factsJson);
+      return session.screenJson(family);
     },
   };
 }

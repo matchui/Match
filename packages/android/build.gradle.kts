@@ -27,6 +27,15 @@ tasks.test {
 // the stores, the feedback SDK and the views engine need android.*, so they stay out of it.
 sourceSets {
     main {
-        kotlin.exclude("**/*Store.kt", "app/**", "match/views/**", "match/MatchData.kt", "match/MatchRequirements.kt", "match/MatchVerbs.kt")
+        kotlin.exclude(
+            "**/*Store.kt",
+            "app/**",
+            "match/views/**",
+            "match/widget/MatchWidgetCanvasRenderer.kt",
+            "match/widget/MatchWidgetProvider.kt",
+            "match/MatchData.kt",
+            "match/MatchRequirements.kt",
+            "match/MatchVerbs.kt",
+        )
     }
 }

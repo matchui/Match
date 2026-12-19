@@ -73,6 +73,30 @@ export interface ChartScrub {
   labels?: string[];
 }
 
+export type WidgetFamily =
+  | 'small'
+  | 'medium'
+  | 'large'
+  | 'extra-large'
+  | 'accessory-circular'
+  | 'accessory-rectangular'
+  | 'accessory-inline';
+
+export interface MatchWidgetMetaWire {
+  /** Deep link URL opened when tapping the widget (iOS widgetURL / Android root PendingIntent). */
+  url?: string;
+  /** Suggested timeline refresh interval in minutes (advisory to OS scheduler). */
+  refreshMinutes?: number;
+  /** Optional accent hex color for lock-screen / tinted widget modes. */
+  accent?: string;
+  /** Families this widget supports. */
+  families?: WidgetFamily[];
+  /** Root inner padding inside the widget container (dp). */
+  pad?: number;
+  /** Widget family that produced this snapshot. */
+  family?: WidgetFamily;
+}
+
 export interface MatchEnv {
   w: number;
   h: number;
@@ -84,6 +108,8 @@ export interface MatchEnv {
   sizeClass: 'compact' | 'regular';
   locale: string;
   rtl: boolean;
+  /** Present when rendering a home screen or lock screen widget. */
+  widgetFamily?: WidgetFamily;
 }
 
 /** What a screen is showing, as the host names it (`{kind: "trail", id: "…"}`); every value a string. */
@@ -313,6 +339,8 @@ export interface MatchNodeWire {
   tone?: Tone;
   a?: string;
   x?: string;
+  /** Deep-link URL for widgets (iOS WidgetKit Link / Android PendingIntent ACTION_VIEW). */
+  lu?: string;
   w?: number;
   align?: Align;
   [key: string]: unknown;
@@ -408,6 +436,8 @@ export interface MatchScreenWire {
   ta?: string;
   /** dp of scroll over which the floating title bar fades in; absent or 0 keeps the bar inline. */
   bo?: number;
+  /** Present when this screen payload represents a home screen / lock screen widget. */
+  widget?: MatchWidgetMetaWire;
 }
 
 export interface MatchCommandWire {
@@ -449,4 +479,10 @@ export interface MatchBundleExport {
   data?: Record<string, MatchDataQuery>;
   theme?: MatchBundleTheme;
   createSession(): MatchSessionAPI;
+}
+
+export interface MatchWidgetBundleExport extends MatchBundleExport {
+  kind: 'widget';
+  families: WidgetFamily[];
+  renderWidget(family: WidgetFamily, factsJson?: string, envJson?: string): string;
 }

@@ -1030,6 +1030,7 @@ class MatchWireDecoder {
         var mask: String? = null
         var loop: String? = null
         var zoomIdMod: String? = null
+        var linkUrlMod: String? = null
 
         // Kind locals (shared wire keys are captured once and fanned out by type,
         // matching Swift where node modifiers and the kind both decode the same key).
@@ -1395,6 +1396,10 @@ class MatchWireDecoder {
                     zoomIdMod = strOrNull()
                     hasMod = true
                 }
+                "lu" -> {
+                    linkUrlMod = strOrNull()
+                    hasMod = true
+                }
 
                 // Kind keys
                 "dir" -> dir = strOrNull()
@@ -1633,7 +1638,7 @@ class MatchWireDecoder {
             priority = priority, fixedSize = fixedSize, ignoresSafeArea = ignoresSafeArea, place = place,
             scrollEffect = scrollEffect, popover = popover, actionSheet = actionSheet, redacted = redacted,
             sensory = sensory, badge = badge, tint = tintMod,
-            hitTest = hitTest, blend = blend, mask = mask, loop = loop, zoomId = zoomIdMod,
+            hitTest = hitTest, blend = blend, mask = mask, loop = loop, zoomId = zoomIdMod, linkUrl = linkUrlMod,
         )
 
         val kind: MatchNodeKind = when (t) {
@@ -2133,6 +2138,7 @@ class MatchWireDecoder {
         var tabs: List<MatchTabItem>? = null
         var tab: String? = null
         var tabAction: String? = null
+        var widget: MatchWidgetMeta? = null
         objEntries { k ->
             when (k) {
                 "v" -> v = numOrNull()?.toInt() ?: 1
@@ -2187,6 +2193,7 @@ class MatchWireDecoder {
                 }
                 "tab" -> tab = strOrNull()
                 "ta" -> tabAction = strOrNull()
+                "widget" -> widget = parseWidgetMeta()
                 else -> skipValue()
             }
         }
@@ -2197,7 +2204,46 @@ class MatchWireDecoder {
             layout = layout, head = head, scrollYAction = scrollYAction, scrollStep = scrollStep,
             barOver = barOver, title = title, titleMode = titleMode, backAction = backAction, toolbar = toolbar,
             search = search, refreshAction = refreshAction, pages = pages, tabs = tabs,
-            tab = tab, tabAction = tabAction,
+            tab = tab, tabAction = tabAction, widget = widget,
+        )
+    }
+
+    private fun parseWidgetMeta(): MatchWidgetMeta? {
+        ws()
+        if (peek() != '{') {
+            skipValue()
+            return null
+        }
+        var url: String? = null
+        var refreshMinutes: Double? = null
+        var accent: String? = null
+        var families: List<String>? = null
+        var pad: Double? = null
+        var family: String? = null
+        objEntries { k ->
+            when (k) {
+                "url" -> url = strOrNull()
+                "refreshMinutes" -> refreshMinutes = numOrNull()
+                "accent" -> accent = strOrNull()
+                "families" -> {
+                    ws()
+                    families = if (peek() == '[') arr { strOrNull() ?: "" }.filter { it.isNotEmpty() } else {
+                        skipValue()
+                        null
+                    }
+                }
+                "pad" -> pad = numOrNull()
+                "family" -> family = strOrNull()
+                else -> skipValue()
+            }
+        }
+        return MatchWidgetMeta(
+            url = url,
+            refreshMinutes = refreshMinutes,
+            accent = accent,
+            families = families,
+            pad = pad,
+            family = family,
         )
     }
 

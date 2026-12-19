@@ -33,3 +33,10 @@ swift_library(
     module_name = "MatchUIKitSwiftUI",
     deps = [":MatchUIKit"],
 )
+
+# Extension-safe SwiftUI + WidgetKit home/lock screen widget renderer.
+swift_library(
+    name = "MatchWidgetKit",
+    srcs = glob(["MatchWidgetKit/*.swift"]),
+    module_name = "MatchWidgetKit",
+)

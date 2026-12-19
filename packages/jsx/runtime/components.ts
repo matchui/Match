@@ -53,6 +53,7 @@ import type {
   Tone,
   TransitionKind,
   VAlign,
+  WidgetFamily,
 } from './types';
 
 type Primitive<P> = (props: P) => VNode;
@@ -128,6 +129,8 @@ type VisualProps = {
   mask?: MaskKind;
   loop?: LoopAnimKind;
   zoomId?: string;
+  /** Deep-link URL for widget nodes (iOS WidgetKit Link / Android PendingIntent ACTION_VIEW). */
+  url?: string;
 };
 
 type TypeProps = {
@@ -137,6 +140,24 @@ type TypeProps = {
   leading?: number;
   casing?: 'upper' | 'lower';
 };
+
+export const Widget = '__widget__' as unknown as Primitive<{
+  /** Deep-link URL opened when tapping the widget (iOS widgetURL / Android root PendingIntent). */
+  url?: string;
+  /** Background color or linear gradient string (or array of color stops). */
+  bg?: string | string[];
+  /** Optional accent color for lock-screen / tinted widget rendering. */
+  accent?: string;
+  /** Force light/dark appearance or follow system. */
+  scheme?: 'light' | 'dark' | 'system';
+  /** Suggested timeline refresh interval in minutes (default 30). */
+  refreshMinutes?: number;
+  /** Families this widget supports. */
+  families?: WidgetFamily[];
+  /** Root inner padding inside the widget container (dp). */
+  pad?: number;
+  children?: Child;
+}>;
 
 export const Screen = '__screen__' as unknown as Primitive<{
   lead?: Child;
