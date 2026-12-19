@@ -146,6 +146,8 @@ public final class MatchStore {
 
     /// One transaction: handed over, finished (Apple delivers it again until it is), and what the person has asked again.
     private func settle(_ t: Transaction, _ signed: String) async {
+        // a StoreKit configuration file's purchases are signed by Xcode, which no server believes
+        let server = t.environment == .xcode ? nil : server
         if t.productType == .consumable {
             if t.revocationDate == nil {
                 if server != nil {
@@ -168,9 +170,11 @@ public final class MatchStore {
     public func refresh() async -> [MatchEntitlement] {
         var next: [String: MatchEntitlement] = [:]
         var signed: [String] = []
+        var products: [String: String] = [:]
         for await result in Transaction.currentEntitlements {
             guard case .verified(let t) = result, t.revocationDate == nil, t.productType != .consumable else { continue }
-            signed.append(result.jwsRepresentation)
+            if t.environment != .xcode { signed.append(result.jwsRepresentation) }
+            products[String(t.id)] = t.productID
             let sub = t.productType == .autoRenewable || t.productType == .nonRenewable
             var renews: Bool?
             if t.productType == .autoRenewable, let status = await t.subscriptionStatus, case .verified(let info) = status.renewalInfo { renews = info.willAutoRenew }
@@ -179,7 +183,10 @@ public final class MatchStore {
         }
         if server != nil {
             if let said = await ask(signed) {
+                let refunded = Set(said.refused.compactMap { products[$0] })
                 for var e in said.entitlements {
+                    // the App Store keeps a subscription through a failed payment's grace period, which the server may not have heard of
+                    if !e.active, next[e.id] != nil, !refunded.contains(e.id) { continue }
                     if e.renews == nil { e.renews = next[e.id]?.renews }
                     next[e.id] = e
                 }

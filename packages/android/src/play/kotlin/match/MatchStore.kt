@@ -264,7 +264,7 @@ object MatchStore {
         // the server knows more: ends, refunds, what was bought on the person's other phone
         val refused = HashSet<String>()
         if (said != null) {
-            for (e in said.first) next[e.id] = e
+            for (e in said.first) if (e.id !in consumables) next[e.id] = e
             refused += said.second
             for (p in paid) if (p.purchaseToken in refused) for (id in p.products) if (said.first.none { it.id == id }) next.remove(id)
         }
@@ -299,7 +299,7 @@ object MatchStore {
                     c.connectTimeout = 10_000; c.readTimeout = 20_000
                     c.requestMethod = "POST"; c.doOutput = true
                     c.setRequestProperty("Content-Type", "application/json")
-                    val body = JSONObject().put("store", "play").put("purchases", JSONArray(paid.map { JSONObject().put("token", it.purchaseToken).put("kind", if (it.products.any(subscriptions::contains)) "subscription" else "one-time") }))
+                    val body = JSONObject().put("store", "play").put("purchases", JSONArray(paid.map { JSONObject().put("token", it.purchaseToken).put("kind", if (it.products.any(subscriptions::contains)) "subscription" else if (it.products.any(consumables::contains)) "consumable" else "one-time") }))
                     account?.let { body.put("account", it) }
                     c.outputStream.use { it.write(body.toString().toByteArray()) }
                     if (c.responseCode != 200) throw MatchStoreException("the purchase server said ${c.responseCode}")

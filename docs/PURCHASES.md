@@ -60,7 +60,7 @@ consumable waits. AppDev runs one for its apps; any server that answers this wil
 
 ```
 POST <server>/verify
-{"store":"play","account":"<uuid>","purchases":[{"token":"…","kind":"subscription"|"one-time"}]}
+{"store":"play","account":"<uuid>","purchases":[{"token":"…","kind":"subscription"|"one-time"|"consumable"}]}
 {"store":"appstore","account":"<uuid>","purchases":[{"signed":"<transaction JWS>"}]}
 → {"entitlements":[{"id","kind","active","expires","renews","verified":"server"}],
    "refused":["<token or transaction id>"], "acknowledged":["<token>"]}
