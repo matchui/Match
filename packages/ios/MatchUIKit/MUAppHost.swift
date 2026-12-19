@@ -16,6 +16,8 @@ struct MUPageSpec: Equatable {
     var head: [MatchNode] = []
     var foot: [MatchNode] = []
     var back: MatchNode?
+    /// The screen's own way back (`onBack`): the bar's back button on a root screen.
+    var backAction: String?
     var bg: String?
     var bleed = false
     var title: String?
@@ -38,6 +40,7 @@ struct MUPageSpec: Equatable {
         p.head = s.head
         p.foot = suppressFoot ? [] : s.foot
         p.back = s.back
+        p.backAction = s.backAction
         p.bg = s.bg
         p.bleed = s.bleed == true
         p.title = s.title?.renderedString
@@ -86,6 +89,7 @@ struct MUPageSpec: Equatable {
     private var scrollBucket = -1
     private var keyboardInset: CGFloat = 0
     private var toolbarKey: MatchToolbar?
+    private var barBack: String?
     private var customBackground: UIView?
     private var refresher: UIRefreshControl?
 
@@ -241,9 +245,18 @@ struct MUPageSpec: Equatable {
         navigationItem.largeTitleDisplayMode = s.largeTitle && !s.inlineTitleOnly ? .always : .never
         let tracked: UIScrollView? = isList ? table?.table : (s.mode == .scroll ? scroll : nil)
         setContentScrollView(tracked)
-        if toolbarKey != s.toolbar || (s.toolbar == nil && navigationItem.rightBarButtonItems?.isEmpty == false) {
+        if toolbarKey != s.toolbar || barBack != s.backAction || (s.toolbar == nil && navigationItem.rightBarButtonItems?.isEmpty == false) {
             toolbarKey = s.toolbar
-            navigationItem.leftBarButtonItems = barItems(s.toolbar?.lead)
+            barBack = s.backAction
+            var lead = barItems(s.toolbar?.lead)
+            if s.backAction != nil {
+                let item = UIBarButtonItem(image: UIImage(systemName: "chevron.backward"), primaryAction: UIAction { [weak self] _ in
+                    if let self, let back = self.spec.backAction { self.ctx.onTap(back, "") }
+                })
+                item.accessibilityLabel = MUHost.backButtonLabel()
+                lead.insert(item, at: 0)
+            }
+            navigationItem.leftBarButtonItems = lead
             navigationItem.leftItemsSupplementBackButton = true
             navigationItem.rightBarButtonItems = barItems(s.toolbar?.trail).reversed()
             toolbarItems = barItems(s.toolbar?.bottom).flatMap { [$0, UIBarButtonItem(systemItem: .flexibleSpace)] }.dropLast()
@@ -325,7 +338,9 @@ struct MUPageSpec: Equatable {
                 ctx.applyScrollFx(root: scroll)
             }
         case .fit:
-            fitBox.frame = b.inset(by: safe)
+            // the content ends above the foot and the keyboard: a list of its own inside must not run under them
+            fitBox.frame = b.inset(by: safe).inset(by: UIEdgeInsets(top: 0, left: 0, bottom: min(keyboardInset, max(0, b.height - safe.top - safe.bottom)), right: 0))
+            if footH > 0 { fitCol.insets.bottom = max(96, footH + 8) }
             fitCol.layout(width: b.width, height: fitBox.bounds.height)
         case .pinned:
             fitBox.frame = CGRect(x: 0, y: safe.top, width: b.width, height: max(0, b.height - safe.top - safe.bottom - footH - 8))

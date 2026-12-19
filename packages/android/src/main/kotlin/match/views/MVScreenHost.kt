@@ -82,6 +82,8 @@ class MVScreenHost(
                 bar = b
                 b.onTab = { x -> screen?.tabAction?.let { onTap(it, x) } }
                 host.tabBar = dock(b)
+                // a bar that comes after the window was laid out has not heard where the system's own bars are
+                ViewCompat.requestApplyInsets(this)
             }
             shown.set(s)
         }
