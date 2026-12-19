@@ -1,0 +1,134 @@
+package match.views
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.res.Configuration
+import android.widget.FrameLayout
+import match.MatchData
+import match.MatchDataBinding
+import match.MatchSession
+import match.MatchSubject
+import match.MatchVerbs
+import match.MatchWireDecoder
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * A bundle on show: its session, its screen in an [MVScreenHost], its timers, the phone's environment (`useEnv()`), the
+ * app-wide verbs with their answers (`hostCall`, `request`) and its own commands.
+ *
+ *     val view = MVBundleView(context, "home", MatchQuickJs.open(context, "home")!!) { name, fields -> … }
+ *     view.give(factsJson)   // again whenever they change
+ *     view.close()           // when it goes
+ *
+ * Colours come from the bundle (`createMatchBundle({ theme })`) unless the app gives a [look].
+ */
+@SuppressLint("ViewConstructor")
+class MVBundleView(
+    context: Context,
+    private val id: String,
+    private val session: MatchSession,
+    private val subject: MatchSubject? = null,
+    look: ((dark: Boolean) -> MVTheme)? = null,
+    /** A command of the screen's own (`emitCommand('play', {…})`): its name and all its fields. */
+    private val onCommand: (name: String, fields: JSONObject) -> Unit,
+) : FrameLayout(context) {
+    private val decoder = MatchWireDecoder()
+    private val colors = session.themeJson?.let { runCatching { JSONObject(it) }.getOrNull() }
+    private var facts = ""
+    private var last = ""
+    private var wait = 0.0
+    private var closed = false
+    private val timer = Runnable { if (!closed) { session.advance(wait); settle() } }
+
+    val host = MVScreenHost(context, look ?: { MVTheme.bundle(colors, it) }, ::tap).also(::addView)
+
+    /** The language the screen is told (`useEnv().locale`). */
+    var locale: String = "en"
+        set(v) { if (field != v) { field = v; env(); settle() } }
+
+    init {
+        session.config("host", MatchVerbs.hostConfigJson(subject))
+        env()
+    }
+
+    private fun env() = session.config("env", MVTheme.Env.json(context, locale = locale))
+
+    fun give(factsJson: String) {
+        if (closed || factsJson == facts) return
+        facts = factsJson
+        session.update(factsJson)
+        settle()
+    }
+
+    private fun tap(action: String, arg: String) {
+        if (closed) return
+        session.tap(action, arg)
+        settle()
+    }
+
+    /** A domain event for the screen (`useEvent`). */
+    fun event(json: String) { if (!closed && session.event(json)) settle() }
+
+    /** Shows what changed, then does what the screen asked for; an answer to it comes back through here. */
+    private fun settle() {
+        if (closed) return
+        val json = session.screenJson()
+        if (json != last) { last = json; host.set(decoder.decode(json)) }
+        removeCallbacks(timer)
+        wait = session.nextTimerMs()
+        if (wait >= 0) postDelayed(timer, wait.toLong().coerceAtLeast(16))
+        val all = session.commandsJson()
+        if (all == "[]") return
+        MatchVerbs.perform(context, all, id, subject) { reply -> post { event(reply) } }
+        val list = JSONArray(all)
+        for (i in 0 until list.length()) {
+            val c = list.optJSONObject(i) ?: continue
+            val name = c.optString("c")
+            if (name.isNotEmpty() && '.' !in name) onCommand(name, c)
+        }
+    }
+
+    fun scrollTo(id: String, animated: Boolean = true) = host.scrollTo(id, animated)
+    fun back(): Boolean = host.back()
+
+    override fun onConfigurationChanged(c: Configuration?) {
+        super.onConfigurationChanged(c)
+        if (!closed) { env(); last = ""; settle() }
+    }
+
+    fun close() {
+        if (closed) return
+        closed = true
+        removeCallbacks(timer)
+        host.dismiss()
+        session.close()
+    }
+}
+
+/** The standard look in a bundle's colours ([MVTheme.material] where it names none). */
+fun MVTheme.Companion.bundle(theme: JSONObject?, dark: Boolean): MVTheme {
+    val o = theme?.optJSONObject(if (dark) "dark" else "light") ?: theme?.optJSONObject("light")
+    return bundle(o?.let { t -> t.keys().asSequence().associateWith(t::optString) }.orEmpty(), dark)
+}
+
+/** As above, from the scheme's colours by tone name. */
+fun MVTheme.Companion.bundle(colors: Map<String, String>, dark: Boolean): MVTheme {
+    val out = MVTheme.material(dark)
+    val c = HashMap<String, Int>()
+    for ((name, hex) in colors) MV.color(out, hex)?.let { c[name] = it }
+    if (c.isEmpty()) return out
+    val icon = out.icon
+    for ((name, from) in listOf("bg" to "background", "primary" to "ink", "secondary" to "dim", "tertiary" to "dim")) c[from]?.let { c.putIfAbsent(name, it) }
+    out.tones = out.tones + c
+    c["ink"]?.let { out.fills = out.fills + ("ink" to (it to (c["background"] ?: out.tones.getValue("background")))) }
+    for (name in listOf("green", "red", "orange", "amber", "blue", "violet", "slate")) c[name]?.let { out.fills = out.fills + (name to (it to android.graphics.Color.WHITE)) }
+    out.applyStandardLooks()
+    for (name in listOf("primary", "glass-prominent", "glass", "outline", "cancel")) out.buttonLooks[name]?.fillsWidth = false
+    out.textStyles = emptyMap()
+    out.icon = icon
+    out.surfaces = out.surfaces + ("sheet" to (c["sheet"] ?: out.tones.getValue("background")))
+    c["tint"]?.let(out::wearTint)
+    out.colorCache.clear(); out.gradientCache.clear()
+    return out
+}

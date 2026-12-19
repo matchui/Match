@@ -19,7 +19,8 @@ import kotlin.math.roundToInt
 
 fun makeContent(kind: MVKind, host: MVNodeView): MVContent = when (kind) {
     MVKind.WindowList -> MVWindowList(host)
-    MVKind.VStack, MVKind.VList, MVKind.Sticky, MVKind.SVList, MVKind.Table, MVKind.Disclosure -> MVStackContent(host, MVStackContent.Mode.V)
+    MVKind.SVList -> MVScrollListContent(host)
+    MVKind.VStack, MVKind.VList, MVKind.Sticky, MVKind.Table, MVKind.Disclosure -> MVStackContent(host, MVStackContent.Mode.V)
     MVKind.ZStack -> MVStackContent(host, MVStackContent.Mode.Z)
     MVKind.Row -> MVRowContent(host)
     MVKind.Flow -> MVFlowContent(host)
@@ -620,6 +621,88 @@ class MVHListContent(host: MVNodeView) : MVContent(host) {
         ctx.onTap(action, i.toString())
     }
 
+}
+
+// MARK: - Nested vertical scroll (port of MUScrollListContent): `<Scroll anchor scrollTo>`
+
+class MVScrollListContent(host: MVNodeView) : MVContent(host) {
+    private val scroll = object : android.widget.ScrollView(host.context) {
+        // a feed inside a scrolling page takes the drag while it has somewhere to go
+        override fun onInterceptTouchEvent(ev: android.view.MotionEvent): Boolean {
+            if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN && box.height > height) parent?.requestDisallowInterceptTouchEvent(true)
+            return super.onInterceptTouchEvent(ev)
+        }
+    }
+    private val box = object : ViewGroup(host.context) {
+        override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(View.MeasureSpec.getSize(w), contentH.toInt())
+        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {}
+    }
+    private val frame = android.widget.FrameLayout(host.context)
+    private val column = MVColumn(ctx, box)
+    private var list: match.MatchList? = null
+    private var contentH = 0f
+    private var laidOut = false
+    private var pending: String? = null
+
+    override val greedyW: Boolean get() = true
+    override val greedyH: Boolean get() = true
+    override val heightDependent: Boolean get() = true
+
+    init {
+        scroll.isVerticalScrollBarEnabled = false
+        box.clipChildren = false
+        scroll.addView(box)
+        // the views around it do not clip: the frame does
+        frame.addView(scroll)
+        host.addView(frame)
+    }
+
+    override fun configure(node: MatchNode) {
+        val l = (node.kind as? MatchNodeKind.ListNode)?.v ?: return
+        if (!l.scrollTo.isNullOrEmpty() && l.scrollTo != list?.scrollTo) pending = l.scrollTo
+        list = l
+        column.spacing = MV.dp((l.gap ?: 10).toFloat())
+        column.set(l.children.orEmpty(), childEnv())
+    }
+
+    override fun traitsChanged() = column.refreshTraits()
+
+    override fun measure(p: MVProposal): Pair<Float, Float> {
+        val w = p.w ?: MV.dp(320f)
+        val h = p.h
+        if (h != null) return w to h
+        column.markDirty()
+        return w to column.measureHeight(w)
+    }
+
+    override fun layout(x: Float, y: Float, w: Float, h: Float, innerW: Float, innerH: Float) {
+        val atBottom = scroll.scrollY >= contentH - scroll.height - MV.dp(4f)
+        contentH = column.layout(innerW)
+        frame.measure(View.MeasureSpec.makeMeasureSpec(innerW.toInt(), View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(innerH.toInt(), View.MeasureSpec.EXACTLY))
+        frame.layout(x.toInt(), y.toInt(), (x + innerW).toInt(), (y + innerH).toInt())
+        box.layout(0, 0, innerW.toInt(), contentH.toInt())
+        val maxY = max(0f, contentH - innerH)
+        val to = pending?.let(column::frameOf)
+        if (to != null) {
+            pending = null
+            // as tall as its rows: it is the page that scrolls
+            if (maxY < 1f) { inPage(to); laidOut = true; return }
+            val at = min(maxY, max(0f, to.first + to.second - innerH)).toInt()
+            if (laidOut) scroll.post { scroll.smoothScrollTo(0, at) } else scroll.scrollTo(0, at)
+        } else if (list?.anchor == "bottom" && (!laidOut || atBottom)) scroll.scrollTo(0, maxY.toInt())
+        laidOut = true
+    }
+
+    private fun inPage(row: Pair<Float, Float>) = scroll.post {
+        var y = row.first
+        var at: View = scroll
+        while (true) {
+            val up = at.parent as? View ?: return@post
+            if (up is android.widget.ScrollView) { up.smoothScrollTo(0, max(0f, y + row.second - up.height / 2f).toInt()); return@post }
+            y += at.y
+            at = up
+        }
+    }
 }
 
 // MARK: - Grid (port of MUGridContent): cols / minItemW columns, equal cell widths, gap both ways

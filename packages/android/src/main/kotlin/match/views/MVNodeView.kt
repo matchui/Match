@@ -645,6 +645,9 @@ class MVColumn(val ctx: MVContext, val container: ViewGroup) {
 
     fun measureHeight(width: Float): Float = run(width, place = false)
 
+    /** Top and height, px, of the row with this id once laid out. */
+    fun frameOf(id: String): Pair<Float, Float>? = items.firstOrNull { it.key == id }?.view?.let { it.top.toFloat() to it.height.toFloat() }
+
     private fun run(width: Float, place: Boolean): Float {
         var y = 0f
         var known = 0f

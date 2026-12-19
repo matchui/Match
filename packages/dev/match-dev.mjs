@@ -26,7 +26,7 @@ import os from 'node:os'
 import crypto from 'node:crypto'
 import { spawn, spawnSync } from 'node:child_process'
 import { isMain, loadMatchConfig } from '../config/index.mjs'
-import { jsxScreenIds, renderJsxScreen, renderJsxBatch, checkJsxScreen } from './jsx-dump.mjs'
+import { jsxScreenIds, renderJsxScreen, renderJsxBatch, checkJsxScreen, bundleTheme } from './jsx-dump.mjs'
 
 const here = path.dirname(new URL(import.meta.url).pathname)
 const cfg = loadMatchConfig()
@@ -541,7 +541,9 @@ async function renderAndroidEngine(items, opts) {
     const catalog = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {}
     const strings = Object.fromEntries(Object.entries(catalog.strings || catalog).filter(([, e]) => typeof e?.source === 'string')
       .map(([k, e]) => [k, look.locale === 'en' ? e.source : e.translations?.[look.locale] ?? e.source]))
-    const r = await renderAndroid(items, { ...look, strings, cacheDir: path.join(cache, 'android-views') })
+    // the first screen's bundle that declares the app's colours
+    const own = [...new Set(items.map((i) => i.screenId))].map((id) => { try { return bundleTheme(id) } catch { return null } }).find(Boolean)
+    const r = await renderAndroid(items, { ...look, strings, ...(own ? { colors: own } : {}), cacheDir: path.join(cache, 'android-views') })
     return { files: r.paths, ms: r.ms, wallMs: r.ms, issues: Object.fromEntries(r.paths.map((f, i) => [f, r.issues[i]]).filter(([, l]) => l.length)) }
   } catch (e) {
     return { error: e.message }

@@ -113,6 +113,31 @@ public struct MUInputLook {
 
     public init() {}
 
+    /// The standard look in a bundle's colours (`createMatchBundle({ theme })`, read with `MatchBundleMeta.read(code).theme`):
+    /// one theme for both schemes. Give it to `MUAppHostController(theme:)`. Nil when the bundle declares none.
+    public static func bundle(_ schemes: [String: [String: String]]) -> MUTheme? {
+        guard let light = schemes["light"], !light.isEmpty else { return nil }
+        let dark = schemes["dark"] ?? light
+        func color(_ name: String) -> UIColor? {
+            guard let l = MU.color(light[name] ?? dark[name]), let d = MU.color(dark[name] ?? light[name]) else { return nil }
+            return UIColor { $0.userInterfaceStyle == .dark ? d : l }
+        }
+        let out = MUTheme()
+        var tones: [String: UIColor] = [:]
+        for name in Set(light.keys).union(dark.keys) { tones[name] = color(name) }
+        for (name, from) in [("bg", "background"), ("primary", "ink"), ("secondary", "dim"), ("tertiary", "dim")] where tones[name] == nil { tones[name] = tones[from] }
+        out.tones = tones
+        out.tint = tones["tint"]
+        if let ink = tones["ink"], let background = tones["background"] { out.fills["ink"] = (ink, background) }
+        for name in ["green", "red", "orange", "amber", "blue", "violet", "slate"] { if let c = tones[name] { out.fills[name] = (c, .white) } }
+        if let tint = tones["tint"] { out.fills[""] = (tint, .white) }
+        if let raised = tones["raised"], let line = tones["line"] {
+            out.surfaces = ["default": raised, "elevated": raised, "inset": raised.withAlphaComponent(0.6), "line": line]
+            out.surfaceBorders = ["default": line, "elevated": line, "inset": line]
+        }
+        return out
+    }
+
     private func dropCaches() {
         colorCache.removeAll()
         gradientCache.removeAll()

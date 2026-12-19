@@ -1,6 +1,6 @@
 // What a built bundle says about itself, and the pins index.
 //
-// A bundle that declares `requires` and/or `data` carries them in its second line,
+// A bundle that declares `requires`, `data` and/or `theme` carries them in its second line,
 // `/*match-meta:<json>*/`, right under `/*match-built:<unix s>*/`, so a client and the
 // server can read them without running the bundle. A bundle that declares neither has
 // no second line and is byte-identical to what it was before the header existed.
@@ -23,8 +23,17 @@ const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
  * Problems with a bundle's `requires` and `data`, as messages; empty when both are fine.
  * Absent (`undefined`/`null`) members are fine.
  */
-export function metaErrors({ requires, data } = {}) {
+export function metaErrors({ requires, data, theme } = {}) {
   const errors = [];
+  if (theme != null) {
+    if (!isObject(theme) || !isObject(theme.light)) errors.push('theme needs a light scheme: { light: { ink: "#111111", … }, dark: { … } }');
+    for (const scheme of ['light', 'dark']) {
+      if (theme[scheme] == null) continue;
+      for (const [name, color] of Object.entries(theme[scheme])) {
+        if (typeof color !== 'string' || !/^#([0-9a-f]{6}|[0-9a-f]{8})$/i.test(color)) errors.push(`theme.${scheme}.${name} must be #RRGGBB or #RRGGBBAA`);
+      }
+    }
+  }
   if (requires != null) {
     if (!isObject(requires)) {
       errors.push('requires must be an object');
@@ -92,12 +101,13 @@ export function normalizeRequires(requires) {
   return Object.keys(out).length ? out : undefined;
 }
 
-/** `{requires?, data?}` of a bundle export, without empty members; `null` when it declares neither. */
+/** `{requires?, data?, theme?}` of a bundle export, without empty members; `null` when it declares neither. */
 export function bundleMeta(bundle) {
   const meta = {};
   const requires = normalizeRequires(bundle?.requires);
   if (requires) meta.requires = requires;
   if (isObject(bundle?.data) && Object.keys(bundle.data).length) meta.data = bundle.data;
+  if (isObject(bundle?.theme)) meta.theme = bundle.theme;
   return Object.keys(meta).length ? meta : null;
 }
 

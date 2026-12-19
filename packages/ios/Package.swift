@@ -10,6 +10,7 @@ let package = Package(
     products: [
         .library(name: "MatchUIKit", targets: ["MatchUIKit"]),
         .library(name: "MatchUIKitSwiftUI", targets: ["MatchUIKitSwiftUI"]),
+        .library(name: "MatchStore", targets: ["MatchStore"]),
     ],
     targets: [
         .testTarget(name: "MatchUIKitTests", dependencies: ["MatchUIKit"], path: "Tests",
@@ -34,6 +35,13 @@ let package = Package(
             name: "MatchUIKitSwiftUI",
             dependencies: ["MatchUIKit"],
             path: "MatchUIKitSwiftUI",
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
+        // In-app purchases (StoreKit 2): only for an app that sells something.
+        .target(
+            name: "MatchStore",
+            dependencies: ["MatchUIKit"],
+            path: "MatchStore",
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
     ]

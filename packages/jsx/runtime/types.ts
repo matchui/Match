@@ -429,11 +429,24 @@ export interface MatchSessionAPI {
   stateJson(): string;
 }
 
+/** The app's colours by the engine's tone names, each a CSS hex. Any other name becomes a tone too. */
+export type MatchTones = Partial<Record<
+  'background' | 'raised' | 'line' | 'ink' | 'soft' | 'dim' | 'tint' | 'sheet' | 'green' | 'red' | 'orange' | 'amber' | 'blue' | 'violet' | 'slate',
+  string
+>> & Record<string, string>;
+
+/** One look for every screen and both phones: `createMatchBundle({ theme: { light: {…}, dark: {…} } })`. */
+export interface MatchBundleTheme {
+  light: MatchTones;
+  dark?: MatchTones;
+}
+
 export interface MatchBundleExport {
   id: string;
   version: string;
   minSchema: number;
   requires?: MatchRequires;
   data?: Record<string, MatchDataQuery>;
+  theme?: MatchBundleTheme;
   createSession(): MatchSessionAPI;
 }

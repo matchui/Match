@@ -61,6 +61,14 @@ TabView {
 
 On Android, `MVAppHost` (`packages/android/.../match/views/MVAppHost.kt`) is the app frame with the app's own routes: one back stack per tab, the app's tab bar, and pages that are either a Match screen fed by an `MVPageSource` (the app's core and facts; title bar, pinned head and foot, sheet and dialog drawn by the views engine) or any native view.
 
+`MVBundleView` (`match/views/MVBundleView.kt`) runs one bundle: its session, timers, environment, app-wide verbs with their answers, and the colours the bundle declares. `MatchQuickJs` runs the JavaScript; it is a source folder of its own (`packages/android/src/quickjs/kotlin`) because it needs `app.cash.zipline:zipline-android:1.20.1`. An app with its own core implements `MatchSession` instead.
+
+```kotlin
+val view = MVBundleView(this, "home", MatchQuickJs.open(this, "home")!!) { name, fields -> handle(name, fields) }
+view.give(factsJson)
+setContentView(view)
+```
+
 Match has two iOS hosts. `MatchUIKit` (`packages/ios/MatchUIKit`, entry `MUAppHostController`) renders everything with UIKit and links no SwiftUI. `MatchUI` (`MatchAppHost`) is the older SwiftUI host and stays until every app has moved.
 
 ### Before writing native code: the order to try things

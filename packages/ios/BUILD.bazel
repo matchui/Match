@@ -18,6 +18,14 @@ swift_library(
     module_name = "MatchUIKit",
 )
 
+# In-app purchases (StoreKit 2) behind the store.* verbs.
+swift_library(
+    name = "MatchStore",
+    srcs = glob(["MatchStore/*.swift"]),
+    module_name = "MatchStore",
+    deps = [":MatchUIKit"],
+)
+
 # MatchUIKit inside a SwiftUI shell (MUFragment, MUHostedSlotView, MatchEnvReader).
 swift_library(
     name = "MatchUIKitSwiftUI",

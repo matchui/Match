@@ -90,6 +90,9 @@ function loadBundle(id) {
   return bundle
 }
 
+/** The colours a screen's bundle declares (`createMatchBundle({ theme })`), or null. */
+export const bundleTheme = (id) => loadBundle(id).theme ?? null
+
 /** One JSX fixture to vector text. */
 export function renderJsxFixture(id, fixtureText, only = [], env) {
   let rootObj

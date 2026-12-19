@@ -203,8 +203,8 @@ private class Renderer(private val dir: File) {
     }
 
     /** The app's look, sent as data and put together as an app's own bridge does; else the engine's. */
-    private fun theme(look: Look?, dark: Boolean): MVTheme {
-        val theme = MVTheme.material(dark)
+    private fun theme(look: Look?, colors: Map<String, String>, dark: Boolean): MVTheme {
+        val theme = MVTheme.bundle(colors, dark)
         val art = HashMap<String, Path?>()
         if (look != null) {
             val c = (if (dark) look.dark else look.light).mapValues { Color.parseColor(it.value) }
@@ -279,6 +279,9 @@ private class Renderer(private val dir: File) {
             val art = t["art"]?.let { MatchWireDecoder.decodeScreen("{\"v\":1,\"body\":[],\"vecs\":$it}").vecs } ?: emptyMap()
             Look(strings(t["light"]), strings(t["dark"]), t["text"]!!.jsonObject, strings(t["icons"]).mapNotNull { (name, sf) -> if (sf.startsWith("asset:")) art[sf.removePrefix("asset:")]?.let { name to it } else null }.toMap())
         }
+        // the colours the app's bundles declare (createMatchBundle({ theme })), when it brings no theme of its own
+        val own = r["colors"] as? JsonObject
+        fun colors(dark: Boolean) = strings(own?.get(if (dark) "dark" else "light") ?: own?.get("light"))
         val width = r["width"]?.jsonPrimitive?.doubleOrNull?.toInt() ?: 390
         val minHeight = maxOf(120, r["minHeight"]?.jsonPrimitive?.doubleOrNull?.toInt() ?: 0)
         words(strings(r["strings"]), r["locale"]?.jsonPrimitive?.contentOrNull ?: "en")
@@ -295,7 +298,7 @@ private class Renderer(private val dir: File) {
         }
         for (item in items.sortedBy { it.dark }) {
             wear(item.dark, flag("big"), flag("rtl"), width)
-            val view = ScreenView(sdk.context, item.screen, themes.getOrPut(item.dark to item.screen.tint) { theme(look, item.dark).also { t -> item.screen.tint?.let { MV.color(t, it) }?.let(t::wearTint) } }, item.dark)
+            val view = ScreenView(sdk.context, item.screen, themes.getOrPut(item.dark to item.screen.tint) { theme(look, colors(item.dark), item.dark).also { t -> item.screen.tint?.let { MV.color(t, it) }?.let(t::wearTint) } }, item.dark)
             view.layoutDirection = if (flag("rtl")) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
             view.layOut(px(width), px(minHeight))
             Audit.take(view).takeIf { it.isNotEmpty() }?.let { issues[item.file] = it }

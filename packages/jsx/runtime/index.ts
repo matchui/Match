@@ -714,6 +714,77 @@ function parseHostInfo(json: string): MatchHostInfo | null {
   return { v: typeof r.v === 'number' ? r.v : 0, caps, ui, subject, data };
 }
 
+// --- Purchases ---------------------------------------------------------------
+//
+// In-app purchases and subscriptions, the same on the App Store and Google Play. An app that installs MatchStore
+// (docs/PURCHASES.md) performs the `store.*` verbs; gate a paywall on `canBuy()`. Prices come from the store, in the
+// person's currency: never write one into a screen.
+
+export interface StoreProduct {
+  id: string;
+  kind: 'subscription' | 'one-time';
+  title: string;
+  description: string;
+  /** As the store writes it ("$3.99", "฿139.00"). */
+  price: string;
+  /** The same as a number, to compare plans; with `currency` (ISO 4217). */
+  amount: number;
+  currency: string;
+  /** How long one period lasts (ISO 8601: P1W, P1M, P1Y); null for a one-time product. */
+  period: string | null;
+  /** The free trial this person can still take (P7D), or null. */
+  trial: string | null;
+}
+
+export interface StoreEntitlement {
+  id: string;
+  kind: 'subscription' | 'one-time';
+  active: boolean;
+  /** When access ends unless it renews, ms since 1970; null for no end, or when only the phone was asked. */
+  expires: number | null;
+  /** Whether a subscription renews by itself; null when not known. */
+  renews: boolean | null;
+  /** Who says so: the app's purchase server, or the phone's store alone. */
+  verified: 'server' | 'device';
+}
+
+export interface StorePurchase {
+  /** pending: waiting for a parent or a payment; it arrives later by itself. */
+  status: 'purchased' | 'pending' | 'cancelled';
+  entitlements: StoreEntitlement[];
+}
+
+/** Whether this app sells anything. */
+export function canBuy(): boolean {
+  return canHost('store.buy');
+}
+
+/** The products, in the order asked for; one the store does not know is left out. */
+export function storeProducts(ids: string[]): Promise<StoreProduct[]> {
+  return request('store.products', { ids: ids.join(',') });
+}
+
+/** Opens the store's own purchase sheet. A subscriber who buys another subscription changes plan; `alongside` keeps both.
+ *  Rejects with the store's words when it fails; a person who closes the sheet is `cancelled`, not an error. */
+export function storeBuy(id: string, opts: { alongside?: boolean } = {}): Promise<StorePurchase> {
+  return request('store.buy', { id, alongside: opts.alongside });
+}
+
+/** What this person has. */
+export function storeEntitlements(): Promise<StoreEntitlement[]> {
+  return request('store.entitlements');
+}
+
+/** Asks the store again for everything this person bought (the Restore button Apple wants on every paywall). */
+export function storeRestore(): Promise<StoreEntitlement[]> {
+  return request('store.restore');
+}
+
+/** Opens the store's page where a subscription is changed or cancelled. */
+export function storeManage(id?: string): void {
+  hostCall('store.manage', { id });
+}
+
 // --- Match Data ---------------------------------------------------------------
 //
 // A bundle names the stored data it shows (`data: {saved: {from: 'trails', where: {isSaved: true}}}`).
@@ -2046,6 +2117,8 @@ export interface MatchScreenDefinition<Facts = Record<string, any>, Config = Rec
   requires?: MatchRequires;
   /** The stored data this screen shows, by name; read with `useData(name)` / `useDoc(name)`. */
   data?: Record<string, MatchDataQuery>;
+  /** The app's colours, for what the screen leaves to the engine (words without a colour, buttons, sheets, bars). */
+  theme?: MatchBundleTheme;
   parseConfig?: (key: string, json: string, prev: Config) => Config | null;
   defaultConfig?: () => Config;
   /** Optional imperative handler for named host actions before/instead of JSX tap handlers. */
@@ -2170,6 +2243,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
     minSchema: def.minSchema ?? 1,
     ...(def.requires ? { requires: def.requires } : {}),
     ...(def.data ? { data: def.data } : {}),
+    ...(def.theme ? { theme: def.theme } : {}),
     createSession(): MatchSessionAPI {
       let facts: Facts = {} as Facts;
       let lastFactsJson: string | null = null;
