@@ -11,10 +11,15 @@ object MVIcons {
     private val made = HashMap<String, Path?>()
 
     fun path(name: String): Path? = made.getOrPut(name) {
-        (drawings[name] ?: drawings[symbols[name]])?.let { spec ->
+        val own = drawings[name] ?: drawings[symbols[name]]
+        // "play.fill" with no drawing of its own: the outline's, filled in where that is one closed shape
+        val base = name.removeSuffix(".fill")
+        val filled = own == null && base in solid
+        (own ?: drawings[base] ?: drawings[symbols[base]])?.let { spec ->
             val out = Path()
             for (part in spec.split('|')) {
                 val shape = PathParser.createPathFromPathData(part.substring(1)) ?: continue
+                if (filled) out.addPath(shape)
                 if (part[0] == 'f') out.addPath(shape)
                 else out.addPath(Path().also { stroke.getFillPath(shape, it) })
             }
@@ -29,6 +34,8 @@ object MVIcons {
         strokeJoin = Paint.Join.ROUND
     }
 
+    private val solid = setOf("play", "pause", "flame", "bell", "heart", "bookmark", "person", "forward.end", "backward.end", "bolt")
+
     /** "s": a line, "f": a filled shape. */
     private val drawings: Map<String, String> = mapOf(
         "alarm-clock" to "sM4 13A8 8 0 1 0 20 13A8 8 0 1 0 4 13Z|sM12 9v4l2 2M5 3 2 6M22 6l-3-3M6.38 18.7 4 21M17.64 18.67 20 21",
@@ -36,19 +43,27 @@ object MVIcons {
         "arrow-left" to "sm12 19-7-7 7-7M19 12H5",
         "arrow-up" to "sM12 19V5M5 12l7-7 7 7",
         "arrow-up-down" to "sm21 16-4 4-4-4|sM17 20V4|sm3 8 4-4 4 4|sM7 4v16",
+        "arrow.down.circle" to "sM2 12A10 10 0 1 0 22 12A10 10 0 1 0 2 12Z|sM12 7.5v9M8 12.5l4 4 4-4",
+        "arrow.right.circle" to "sM2 12A10 10 0 1 0 22 12A10 10 0 1 0 2 12Z|sM7.5 12h9M12.5 8l4 4-4 4",
+        "backward.end" to "sM19 4L9 12l10 8zM5 5v14",
         "barrier" to "sM3 7h18a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-18a1 1 0 0 1 -1 -1v-4a1 1 0 0 1 1 -1Z|sM6 13v8M18 13v8M8 7l-3 6M14 7l-3 6M20 7l-3 6M4 21h4M16 21h4",
         "battery" to "sM4 7h12a2 2 0 0 1 2 2v6a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-6a2 2 0 0 1 2 -2Z|sM22 11v2M6 11v2M10 11v2M14 11v2",
         "bell" to "sM6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0",
         "bolt" to "sM13 2 3 14h9l-1 8 10-12h-9l1-8z",
+        "book" to "sM12 7v14M12 7c-2-2-5-3-9-3v14c4 0 7 1 9 3 2-2 5-3 9-3V4c-4 0-7 1-9 3z",
+        "bookmark" to "sM6 3h12v18l-6-4.5L6 21z",
         "bug" to "sM8.5 6.5a3.5 3.5 0 0 1 7 0|sM12 8h0a5 5 0 0 1 5 5v3a5 5 0 0 1 -5 5h0a5 5 0 0 1 -5 -5v-3a5 5 0 0 1 5 -5Z|sM12 9v12M7 12H3M21 12h-4M7 17l-3 2M17 17l3 2M7 9 4 7M17 9l3-2",
         "bug-off" to "sM8.5 6.5a3.5 3.5 0 0 1 7 0|sM12 8h0a5 5 0 0 1 5 5v3a5 5 0 0 1 -5 5h0a5 5 0 0 1 -5 -5v-3a5 5 0 0 1 5 -5Z|sM7 12H3M21 12h-4M7 17l-3 2M17 17l3 2M7 9 4 7M17 9l3-2M2 2l20 20",
         "calendar" to "sM5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2Z|sM16 2v4M8 2v4M3 10h18",
         "camera" to "sM14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z|sM9 13A3 3 0 1 0 15 13A3 3 0 1 0 9 13Z",
         "card-view" to "sM9.5 3h5a2.5 2.5 0 0 1 2.5 2.5v13a2.5 2.5 0 0 1 -2.5 2.5h-5a2.5 2.5 0 0 1 -2.5 -2.5v-13a2.5 2.5 0 0 1 2.5 -2.5Z|sM3 6v12M21 6v12",
         "check" to "sM20 6 9 17l-5-5",
+        "checkmark.seal" to "sM12 2l2.6 2 3.2-.3 1 3.1 2.7 1.8L20.400 12l1.100 3.400-2.700 1.800-1 3.100-3.200-.3L12 22l-2.600-2-3.200.3-1-3.100-2.700-1.800L3.600 12 2.500 8.600l2.700-1.800 1-3.100 3.200.3z|sM8.500 12l2.500 2.500 4.500-5",
         "chevron-down" to "sm6 9 6 6 6-6",
         "chevron-right" to "sm9 18 6-6-6-6",
         "chevron-up" to "sm18 15-6-6-6 6",
+        "chevron.left" to "sM15 18l-6-6 6-6",
+        "circle" to "sM2 12A10 10 0 1 0 22 12A10 10 0 1 0 2 12Z",
         "circle-check" to "sM2 12A10 10 0 1 0 22 12A10 10 0 1 0 2 12Z|sm9 12 2 2 4-4",
         "clock" to "sM2 12A10 10 0 1 0 22 12A10 10 0 1 0 2 12Z|sM12 6v6l4 2",
         "compass" to "sM2 12A10 10 0 1 0 22 12A10 10 0 1 0 2 12Z|sM16.24 7.76L14.12 14.12L7.76 16.24L9.88 9.88L16.24 7.76Z",
@@ -73,9 +88,12 @@ object MVIcons {
         "flashlight" to "sM18 6c0 2-2 2-2 4v10a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2V10c0-2-2-2-2-4V2h12zM6 6h12M12 12v2",
         "flower" to "sM10 4.5A2 2 0 1 0 14 4.5A2 2 0 1 0 10 4.5Z|sM6.8 7A2 2 0 1 0 10.8 7A2 2 0 1 0 6.8 7Z|sM13.2 7A2 2 0 1 0 17.2 7A2 2 0 1 0 13.2 7Z|sM8 10.5A2 2 0 1 0 12 10.5A2 2 0 1 0 8 10.5Z|sM12 10.5A2 2 0 1 0 16 10.5A2 2 0 1 0 12 10.5Z|sM12 12.5V22M12 18c1-3 3-4 5-4 0 3-2 4-5 4",
         "fork" to "sM9 18A3 3 0 1 0 15 18A3 3 0 1 0 9 18Z|sM3 6A3 3 0 1 0 9 6A3 3 0 1 0 3 6Z|sM15 6A3 3 0 1 0 21 6A3 3 0 1 0 15 6Z|sM18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9M12 12v3",
+        "forward.end" to "sM5 4l10 8-10 8zM19 5v14",
         "gesture" to "sM18 11V6a2 2 0 0 0-4 0v5M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8|sM18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15",
         "gift" to "sM4 8h16a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-16a1 1 0 0 1 -1 -1v-2a1 1 0 0 1 1 -1Z|sM12 8v13M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5",
         "globe" to "sM2 12A10 10 0 1 0 22 12A10 10 0 1 0 2 12Z|sM12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20M2 12h20",
+        "gobackward.15" to "sM3 12a9 9 0 1 0 3-6.700L3 8M3 3v5h5M9 9.500l1.500-1v7M16 8.500h-3l-.3 3c2.500-.8 3.800.3 3.800 2 0 2.200-2.500 2.600-4 1.400",
+        "goforward.30" to "sM21 12a9 9 0 1 1-3-6.700L21 8M21 3v5h-5M8 9c1-1 3.300-.6 3.300 1 0 1-1 1.600-1.800 1.600 1 0 2 .6 2 1.800 0 2-2.700 2.400-3.700 1.200M15 8.500c2.200 0 2.200 7 0 7s-2.200-7 0-7z",
         "grass" to "sM3 21h18M5 21c0-5-1-9-3-12M10 21c0-7 0-12 2-17M14 21c1-6 3-11 6-14M18 21c0-3 1-5 3-7",
         "grid" to "sM5.5 3h3.5a1.5 1.5 0 0 1 1.5 1.5v4.5a1.5 1.5 0 0 1 -1.5 1.5h-3.5a1.5 1.5 0 0 1 -1.5 -1.5v-4.5a1.5 1.5 0 0 1 1.5 -1.5Z|sM15 3h3.5a1.5 1.5 0 0 1 1.5 1.5v4.5a1.5 1.5 0 0 1 -1.5 1.5h-3.5a1.5 1.5 0 0 1 -1.5 -1.5v-4.5a1.5 1.5 0 0 1 1.5 -1.5Z|sM5.5 13.5h3.5a1.5 1.5 0 0 1 1.5 1.5v4.5a1.5 1.5 0 0 1 -1.5 1.5h-3.5a1.5 1.5 0 0 1 -1.5 -1.5v-4.5a1.5 1.5 0 0 1 1.5 -1.5Z|sM15 13.5h3.5a1.5 1.5 0 0 1 1.5 1.5v4.5a1.5 1.5 0 0 1 -1.5 1.5h-3.5a1.5 1.5 0 0 1 -1.5 -1.5v-4.5a1.5 1.5 0 0 1 1.5 -1.5Z",
         "hard-drive" to "sM22 12H2M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11zM6 16h.01M10 16h.01",
@@ -88,6 +106,7 @@ object MVIcons {
         "image" to "sM5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2Z|sM7 9A2 2 0 1 0 11 9A2 2 0 1 0 7 9Z|sm21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21",
         "info" to "sM2 12A10 10 0 1 0 22 12A10 10 0 1 0 2 12Z|sM12 16v-4M12 8h.01",
         "instagram" to "sM8 3h8a5 5 0 0 1 5 5v8a5 5 0 0 1 -5 5h-8a5 5 0 0 1 -5 -5v-8a5 5 0 0 1 5 -5Z|sM8 12A4 4 0 1 0 16 12A4 4 0 1 0 8 12Z|sM16.5 7A0.5 0.5 0 1 0 17.5 7A0.5 0.5 0 1 0 16.5 7Z",
+        "largecircle.fill.circle" to "sM2 12A10 10 0 1 0 22 12A10 10 0 1 0 2 12Z|fM7 12A5 5 0 1 0 17 12A5 5 0 1 0 7 12Z",
         "layers" to "sM12 2L2 7L12 12L22 7L12 2Z|sM2 17L12 22L22 17|sM2 12L12 17L22 12",
         "link" to "sM10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71|sM14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71",
         "litter" to "sM10 2h4v3h-4zM9 5h6l2 3v12a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V8z|sM7 12h10M7 16h10",
@@ -121,6 +140,7 @@ object MVIcons {
         "plus" to "sM12 5v14M5 12h14",
         "poison-leaf" to "sM4 20C4 9 9 4 20 4c0 11-5 16-16 16z|sM12 8v4M12 15.5h.01M4 20l-2 2",
         "qr-code" to "sM4 3h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1v-4a1 1 0 0 1 1 -1Z|sM16 3h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1v-4a1 1 0 0 1 1 -1Z|sM4 15h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1v-4a1 1 0 0 1 1 -1Z|sM15 15h2v2h-2zM19 15h2v2h-2zM15 19h2v2h-2zM19 19h2v2h-2z",
+        "rectangle.stack" to "sM5 10h14a2 2 0 0 1 2 2v7a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-7a2 2 0 0 1 2 -2Z|sM5 6.500h14M7 3h10",
         "repeat" to "sm17 2 4 4-4 4|sM3 11v-1a4 4 0 0 1 4-4h14|sm7 22-4-4 4-4|sM21 13v1a4 4 0 0 1-4 4H3",
         "rotate-ccw" to "sM3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8|sM3 3v5h5",
         "rotate-cw" to "sM21 12a9 9 0 1 1-9-9 9.75 9.75 0 0 1 6.74 2.74L21 8|sM21 3v5h-5",
@@ -139,13 +159,17 @@ object MVIcons {
         "snowflake" to "sM2 12h20M12 2v20m-7-7 2-3-2-3m14 6-2-3 2-3M9 5l3 2 3-2M9 19l3-2 3 2",
         "sos" to "sM2 12A10 10 0 1 0 22 12A10 10 0 1 0 2 12Z|sM12 8v4M12 16h.01",
         "sparkles" to "sm12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z",
+        "speedometer" to "sM4 18a9.500 9.500 0 1 1 16 0M12 14l4-5",
         "star" to "fM12 2L15.09 8.26L22 9.27L17 14.14L18.18 21.02L12 17.77L5.82 21.02L7 14.14L2 9.27L8.91 8.26L12 2Z",
         "star-outline" to "sM12 2L15.09 8.26L22 9.27L17 14.14L18.18 21.02L12 17.77L5.82 21.02L7 14.14L2 9.27L8.91 8.26L12 2Z",
+        "stop.circle" to "sM2 12A10 10 0 1 0 22 12A10 10 0 1 0 2 12Z|fM10 9h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1v-4a1 1 0 0 1 1 -1Z",
         "stopwatch" to "sM4 13A8 8 0 1 0 20 13A8 8 0 1 0 4 13Z|sM10 2h4M12 9v4l2.5 1.5",
         "sun" to "sM8 12A4 4 0 1 0 16 12A4 4 0 1 0 8 12Z|sM12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41",
         "swipe" to "sM5 12h14M15 8l4 4-4 4M9 8l-4 4 4 4",
         "swipe-vertical" to "sM12 5v14M8 9l4-4 4 4M8 15l4 4 4-4",
         "tap" to "sM9 12A3 3 0 1 0 15 12A3 3 0 1 0 9 12Z|sM4 12A8 8 0 1 0 20 12A8 8 0 1 0 4 12Z",
+        "text.alignleft" to "sM4 6h16M4 12h10M4 18h13",
+        "tortoise" to "sM3 16a7 7 0 0 1 14 0zM17 14c0-2 1-3.500 2.500-3.500S22 11.500 22 13s-1.500 3-5 3M6 16v3M14 16v3M10 9v7",
         "trash" to "sM3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2",
         "trending-up" to "sM22 7L13.5 15.5L8.5 10.5L2 17|sM16 7L22 7L22 13",
         "turn-left" to "sM9 14 4 9l5-5M20 20v-7a4 4 0 0 0-4-4H4",
@@ -157,19 +181,24 @@ object MVIcons {
         "volume" to "sM11 5L6 9L2 9L2 15L6 15L11 19L11 5Z|sM15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14",
         "wallet" to "sM19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1|sM3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4",
         "warning-triangle" to "sm21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z|sM12 9v4M12 17h.01",
+        "waveform" to "sM3 10v4M7.500 6v12M12 3v18M16.500 7v10M21 10v4",
         "wifi" to "sM5 13a10 10 0 0 1 14 0M8.5 16.5a5 5 0 0 1 7 0M2 8.82a15 15 0 0 1 20 0M12 20h.01",
         "x" to "sM18 6 6 18M6 6l12 12",
+        "xmark.circle" to "sM2 12A10 10 0 1 0 22 12A10 10 0 1 0 2 12Z|sM15 9l-6 6M9 9l6 6",
     )
 
     private val symbols: Map<String, String> = mapOf(
+        "arrow.counterclockwise" to "rotate-ccw",
         "arrow.down" to "arrow-down",
         "arrow.down.to.line" to "download",
         "arrow.left" to "arrow-left",
         "arrow.triangle.2.circlepath" to "repeat",
         "arrow.up" to "arrow-up",
         "arrow.up.arrow.down" to "arrow-up-down",
+        "character.book.closed" to "book",
         "chart.line.uptrend.xyaxis" to "trending-up",
         "checkmark" to "check",
+        "checkmark.circle" to "circle-check",
         "chevron.down" to "chevron-down",
         "chevron.right" to "chevron-right",
         "chevron.up" to "chevron-up",
@@ -177,18 +206,25 @@ object MVIcons {
         "creditcard" to "credit-card",
         "doc.on.doc" to "copy",
         "envelope.fill" to "mail",
+        "exclamationmark.arrow.circlepath" to "rotate-cw",
+        "folder" to "layers",
+        "gear" to "sliders-horizontal",
         "house.fill" to "home",
         "info.circle" to "info",
         "lock.fill" to "lock",
+        "lock.open" to "lock",
         "magnifyingglass" to "search",
         "mappin.and.ellipse" to "map-pin",
+        "moon.zzz" to "moon",
         "paperplane" to "send",
+        "pencil" to "edit",
         "person.2" to "users",
         "person.crop.circle.fill" to "person",
         "qrcode" to "qr-code",
         "questionmark.circle" to "help-circle",
         "safari.fill" to "compass",
         "slider.vertical.3" to "sliders-vertical",
+        "speaker.wave.2" to "volume",
         "square.and.arrow.up" to "share",
         "star.fill" to "star",
         "wallet.bifold.fill" to "wallet",

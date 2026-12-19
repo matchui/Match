@@ -38,7 +38,7 @@ function sourceFiles(dir) {
 
 /** Rebuild every bundle when any input is newer than a requested bundle. build.mjs is all-screens-only and fast. */
 export function ensureBundles(ids = jsxScreenIds()) {
-  const inputs = [catalogPath, ...sourceFiles(runtimeDir)]
+  const inputs = [...(fs.existsSync(catalogPath) ? [catalogPath] : []), ...sourceFiles(runtimeDir)]
   for (const id of ids) inputs.push(...sourceFiles(path.join(screensDir, id)))
   const newest = Math.max(...inputs.map((f) => fs.statSync(f).mtimeMs))
   const stale = ids.some((id) => {

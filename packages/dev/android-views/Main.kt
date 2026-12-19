@@ -80,7 +80,9 @@ private class SlotView(context: Context, name: String, boxed: Boolean, ink: Int)
 private class ScreenView(context: Context, screen: MatchScreen, theme: MVTheme, dark: Boolean) : FrameLayout(context) {
     private val covered = screen.sheet != null || screen.dialog != null
     private val page = column(px(16), px(16))
-    private val card = column(px(16), px(20))
+    private val sheet = screen.sheet.takeIf { screen.dialog == null }
+    private val cover = sheet?.cover == true
+    private val card = column(if (sheet?.bleed == true) 0 else px(16), if (sheet?.bleed == true) 0 else px(20))
 
     private fun column(h: Int, v: Int) = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(h, v, h, v); clipChildren = false; clipToPadding = false }
     private fun LinearLayout.row(v: View) = addView(v, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { if (childCount > 0) topMargin = px(14) })
@@ -116,7 +118,7 @@ private class ScreenView(context: Context, screen: MatchScreen, theme: MVTheme, 
         addView(page, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         if (covered) {
             addView(View(context).apply { setBackgroundColor(Color.argb(115, 0, 0, 0)) }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-            card.background = android.graphics.drawable.GradientDrawable().apply { setColor(MV.color(theme, "raised") ?: Color.WHITE); cornerRadius = px(24).toFloat() }
+            card.background = android.graphics.drawable.GradientDrawable().apply { setColor(sheet?.bg?.let { MV.color(theme, it) } ?: MV.color(theme, "raised") ?: Color.WHITE); cornerRadius = if (cover) 0f else px(sheet?.cornerRadius?.toInt() ?: 24).toFloat() }
             screen.dialog?.let { d ->
                 card.row(label(MVFormat.text(d.title), 17f, true, true))
                 d.body?.let { card.row(label(MVFormat.text(it), 13f, false, true)) }
@@ -126,14 +128,16 @@ private class ScreenView(context: Context, screen: MatchScreen, theme: MVTheme, 
                 card.row(fragment(s.body))
                 if (s.foot.isNotEmpty()) card.row(fragment(s.foot, 10f))
             }
-            addView(card, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply { setMargins(px(8), 0, px(8), px(8)) })
+            addView(card, LayoutParams(LayoutParams.MATCH_PARENT, if (cover) LayoutParams.MATCH_PARENT else LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply { if (!cover) setMargins(px(8), 0, px(8), px(8)) })
         }
     }
+
+    private fun tall(v: View, w: Int): Int { v.measure(w, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)); return v.measuredHeight }
 
     fun layOut(width: Int, minHeight: Int) {
         val w = MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY)
         measure(w, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
-        val h = maxOf(page.measuredHeight, if (covered) card.measuredHeight + px(60) else 0, minHeight).coerceAtMost(px(8000))
+        val h = maxOf(page.measuredHeight, if (cover) tall(card, w) else if (covered) card.measuredHeight + px(60) else 0, minHeight).coerceAtMost(px(8000))
         measure(w, MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY))
         layout(0, 0, width, h)
     }
@@ -278,7 +282,7 @@ private class Renderer(private val dir: File) {
         val width = r["width"]?.jsonPrimitive?.doubleOrNull?.toInt() ?: 390
         val minHeight = maxOf(120, r["minHeight"]?.jsonPrimitive?.doubleOrNull?.toInt() ?: 0)
         words(strings(r["strings"]), r["locale"]?.jsonPrimitive?.contentOrNull ?: "en")
-        val themes = HashMap<Boolean, MVTheme>()
+        val themes = HashMap<Pair<Boolean, String?>, MVTheme>()
         val issues = LinkedHashMap<String, List<String>>()
         val pending = ArrayList<java.util.concurrent.Future<*>>()
         val out = File(dir, "out")
@@ -291,7 +295,7 @@ private class Renderer(private val dir: File) {
         }
         for (item in items.sortedBy { it.dark }) {
             wear(item.dark, flag("big"), flag("rtl"), width)
-            val view = ScreenView(sdk.context, item.screen, themes.getOrPut(item.dark) { theme(look, item.dark) }, item.dark)
+            val view = ScreenView(sdk.context, item.screen, themes.getOrPut(item.dark to item.screen.tint) { theme(look, item.dark).also { t -> item.screen.tint?.let { MV.color(t, it) }?.let(t::wearTint) } }, item.dark)
             view.layoutDirection = if (flag("rtl")) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
             view.layOut(px(width), px(minHeight))
             Audit.take(view).takeIf { it.isNotEmpty() }?.let { issues[item.file] = it }

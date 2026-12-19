@@ -217,7 +217,8 @@ const HARNESS_HTML = `<!doctype html>
 `
 
 function startStaticServer() {
-  const catalogBuf = fs.readFileSync(path.join(root, 'Shared/i18n/catalog.json'))
+  const catalogFile = path.join(root, 'Shared/i18n/catalog.json')
+  const catalogBuf = fs.existsSync(catalogFile) ? fs.readFileSync(catalogFile) : Buffer.from('{"strings":{}}')
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1')
     if (url.pathname.startsWith('/__sf/')) {

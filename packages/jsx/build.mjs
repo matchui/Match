@@ -122,7 +122,9 @@ const CATALOG_PATH = cfg.i18n.catalog;
 const BASELINE_PATH = cfg.i18n.baseline;
 const SCHEMA_PATH = cfg.schema;
 
+/** No catalog: an app whose words are in its own sources, so no keys to check and none to pack. */
 function loadCatalog() {
+  if (!fs.existsSync(CATALOG_PATH)) return {};
   return JSON.parse(fs.readFileSync(CATALOG_PATH, 'utf8')).strings;
 }
 
@@ -138,6 +140,7 @@ function nativeKeys(catalog) {
 
 function loadBaseline(catalog) {
   if (!fs.existsSync(BASELINE_PATH)) {
+    if (!fs.existsSync(CATALOG_PATH)) return new Set();
     throw new Error('missing Shared/i18n/match-baseline.json — run: node match-jsx/build.mjs --rebaseline');
   }
   return new Set(JSON.parse(fs.readFileSync(BASELINE_PATH, 'utf8')).keys);

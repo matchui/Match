@@ -67,6 +67,7 @@ class MVMatchPage(context: Context, theme: MVTheme, private val source: MVPageSo
     }
 
     override fun setInsets(top: Int, bottom: Int) = page.setInsets(top, bottom)
+    fun scrollTo(id: String, animated: Boolean = true) = page.scrollTo(id, animated)
     override fun shown() { if (!started) { started = true; source.start { page.set(it) } } }
     override fun destroyed() { page.dismissPresented(); if (started) source.stop() }
     override fun back(): Boolean {
@@ -209,6 +210,16 @@ class MVPage(context: Context, val theme: MVTheme) : ViewGroup(context) {
             barTitle = tv
         }
         if (tv != null && tv.alpha != f) tv.alpha = f
+    }
+
+    /** Brings the node [id] to the middle of the page (the line being read aloud). */
+    fun scrollTo(id: String, animated: Boolean = true) {
+        val v = findNode(body, id) ?: return
+        var y = 0f
+        var at: View = v
+        while (at !== body) { y += at.y; at = at.parent as? View ?: return }
+        val to = (y + v.height / 2f - scroll.height / 2f).toInt().coerceIn(0, (body.height - scroll.height).coerceAtLeast(0))
+        if (animated) scroll.smoothScrollTo(0, to) else scroll.scrollTo(0, to)
     }
 
     private fun findNode(v: View, id: String): MVNodeView? {
@@ -382,6 +393,15 @@ class MVAppHost(context: Context) : ViewGroup(context) {
         root.view.visibility = GONE
         addView(root.view, 0)
         if (selected.isEmpty()) select(key)
+    }
+
+    fun hasTab(key: String): Boolean = stacks.containsKey(key)
+
+    /** Ends every page (its sheet, its source); the host is not used again. */
+    fun destroyPages() {
+        settle()
+        for ((_, stack) in stacks) stack.forEach { it.destroyed() }
+        stacks.clear()
     }
 
     fun select(key: String) {

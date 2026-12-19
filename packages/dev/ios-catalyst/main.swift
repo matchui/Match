@@ -145,9 +145,11 @@ final class CatalystScreenView: UIView {
     private let shade = UIView()
     private let card = CatalystColumn()
     private let covered: Bool
+    private let cover: Bool
 
     init(screen: MatchScreen, dark: Bool, theme: MUTheme, background: UIColor?) {
         covered = screen.sheet != nil || screen.dialog != nil
+        cover = screen.dialog == nil && screen.sheet?.cover == true
         super.init(frame: .zero)
         backgroundColor = background ?? (dark ? UIColor(red: 0.04, green: 0.05, blue: 0.05, alpha: 1) : UIColor(red: 0.96, green: 0.96, blue: 0.97, alpha: 1))
         MU.tint = MU.color(screen.tint) ?? theme.tint ?? .systemBlue
@@ -194,6 +196,9 @@ final class CatalystScreenView: UIView {
                     return l
                 }
         } else if let sheet = screen.sheet {
+            if let bg = MU.color(sheet.bg) { card.backgroundColor = bg }
+            if sheet.bleed == true { card.insets = .zero }
+            if cover { card.layer.cornerRadius = 0 }
             card.rows = (sheet.title.map { [label(MUFormat.string($0), size: 17, weight: .semibold, center: true)] } ?? [])
                 + [fragment(sheet.body)] + (sheet.foot.isEmpty ? [] : [fragment(sheet.foot, spacing: 10)])
         }
@@ -202,7 +207,7 @@ final class CatalystScreenView: UIView {
     required init?(coder: NSCoder) { fatalError("CatalystScreenView is created in code") }
 
     func height(forWidth width: CGFloat) -> CGFloat {
-        max(page.height(forWidth: width), covered ? card.height(forWidth: width - 16) + 60 : 0)
+        max(page.height(forWidth: width), cover ? card.height(forWidth: width) : covered ? card.height(forWidth: width - 16) + 60 : 0)
     }
 
     override func layoutSubviews() {
@@ -211,6 +216,7 @@ final class CatalystScreenView: UIView {
         page.frame = bounds
         guard covered else { return }
         shade.frame = bounds
+        if cover { card.frame = bounds; return }
         let h = card.height(forWidth: bounds.width - 16)
         card.frame = CGRect(x: 8, y: bounds.height - h - 8, width: bounds.width - 16, height: h)
     }

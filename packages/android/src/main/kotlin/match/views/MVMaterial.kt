@@ -23,3 +23,11 @@ fun MVTheme.Companion.material(dark: Boolean): MVTheme = MVTheme().apply {
     textStyles = emptyMap()
     icon = MVIcons::path
 }
+
+/** The screen's own tint (`<Screen tint>`) over a look: switches, sliders, prominent buttons and the open tab take it. */
+fun MVTheme.wearTint(color: Int) {
+    tint = color
+    tones = tones + ("accent" to color)
+    fills = fills + ("" to (color to android.graphics.Color.WHITE))
+    colorCache.clear(); gradientCache.clear()
+}
