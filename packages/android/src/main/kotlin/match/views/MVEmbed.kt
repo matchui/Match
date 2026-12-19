@@ -322,6 +322,8 @@ class MVFragmentView(context: Context, val theme: MVTheme = MVTheme.standard) : 
         get() = column.lazy
         set(v) { column.lazy = v }
     var onHeightChange: (() -> Unit)? = null
+    /** The rows share the height this view is given (a `fit` screen), instead of running past its end. */
+    var fills = false
 
     private var lastWindowBottom = 0f
 
@@ -434,7 +436,7 @@ class MVFragmentView(context: Context, val theme: MVTheme = MVTheme.standard) : 
         val w = r - l - paddingLeft - paddingRight
         if (w <= 0) return
         column.originX = paddingLeft.toFloat(); column.originY = paddingTop.toFloat()
-        column.layout(w.toFloat())
+        if (fills) column.layout(w.toFloat(), (b - t - paddingTop - paddingBottom).coerceAtLeast(0).toFloat()) else column.layout(w.toFloat())
         // Fresh positions after every pass, so a laid-out screen is right before any scroll.
         if (ctx.fxNodes.isNotEmpty()) ctx.applyScrollFx(this)
     }

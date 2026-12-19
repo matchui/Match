@@ -99,7 +99,7 @@ class MVPage(context: Context, val theme: MVTheme) : ViewGroup(context) {
     private val backdrop = View(context)
     private val scroll = ScrollView(context).apply { isVerticalScrollBarEnabled = false; clipToPadding = false; overScrollMode = OVER_SCROLL_IF_CONTENT_SCROLLS }
     private val body = MVFragmentView(context, theme)
-    private val fit = MVFragmentView(context, theme)
+    private val fit = MVFragmentView(context, theme).apply { fills = true }
     private val head = MVFragmentView(context, theme).apply { spacing = 10f }
     private val foot = MVFragmentView(context, theme).apply { spacing = 8f }
     private val bar = MVFragmentView(context, theme)

@@ -643,6 +643,26 @@ class MVColumn(val ctx: MVContext, val container: ViewGroup) {
         return run(width, place = true)
     }
 
+    /** Lays out into a given height (a `fit` screen): what wants the room (a list, a spacer) shares what the rest
+     *  leaves, as MUColumn does. With nothing of the kind it is the plain column. */
+    fun layout(width: Float, height: Float): Float {
+        val views = items.indices.map(::materialize)
+        val greedy = views.count { it.isSpacer || it.greedyH }
+        if (greedy == 0) return layout(width)
+        dirty = false
+        val sizes = views.map { if (it.isSpacer || it.greedyH) null else it.measureNode(MVProposal(width, null)) }
+        val fixed = sizes.sumOf { (it?.second ?: 0f).toDouble() }.toFloat()
+        val share = max(0f, height - fixed - spacing * (views.size - 1)) / greedy
+        var y = 0f
+        for ((i, v) in views.withIndex()) {
+            val s = sizes[i] ?: if (v.isSpacer) 0f to share else v.measureNode(MVProposal(width, share)).first to share
+            v.place(originX + (width - s.first) * alignX, originY + y, s.first, s.second)
+            items[i].height = s.second
+            y += s.second + spacing
+        }
+        return max(height, y - spacing)
+    }
+
     fun measureHeight(width: Float): Float = run(width, place = false)
 
     /** Top and height, px, of the row with this id once laid out. */
