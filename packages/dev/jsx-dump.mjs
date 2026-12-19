@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { loadMatchConfig } from '../config/index.mjs'
+import { isMain, loadMatchConfig } from '../config/index.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const cfg = loadMatchConfig()
@@ -245,7 +245,7 @@ function cli() {
   process.stdout.write(`{${parts.join(',')}}`)
 }
 
-if (import.meta.url === 'file://' + process.argv[1]) {
+if (isMain(import.meta.url)) {
   try {
     cli()
   } catch (e) {

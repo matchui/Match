@@ -1,6 +1,5 @@
-// Builds and drives the standalone Mac Catalyst SwiftUI renderer for Match UI.
-// Compiles match/packages/ios/MatchUI/{MatchWire.swift,MatchRenderer.swift} + main.swift
-// in ~1.5s, caches the binary by source hash, and keeps a hidden LSUIElement daemon alive.
+// Builds and drives the standalone Mac Catalyst renderer for Match UI.
+// Compiles MatchUIKit (the engine iOS apps ship) with main.swift, caches the binary by source hash, and keeps a hidden LSUIElement daemon alive.
 
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -10,7 +9,7 @@ import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
-const matchIosDir = path.resolve(here, '../../ios/MatchUI')
+const iosDir = path.resolve(here, '../../ios')
 const cacheRoot = path.join(os.tmpdir(), 'match-catalyst-cache')
 const workDir = path.join(cacheRoot, 'work')
 const outDir = path.join(workDir, 'out')
@@ -61,10 +60,8 @@ function plist() {
 
 export function catalystSources() {
   return [
-    path.join(matchIosDir, 'MatchWire.swift'),
-    path.join(matchIosDir, 'MatchIconMap.swift'),
-    path.join(matchIosDir, 'MatchVector.swift'),
-    path.join(matchIosDir, 'MatchRenderer.swift'),
+    ...['MatchWire', 'MatchIconMap', 'MatchRuntime', 'MatchBundleStore', 'MatchPatchStore'].map((f) => path.join(iosDir, 'MatchUI', f + '.swift')),
+    ...fs.readdirSync(path.join(iosDir, 'MatchUIKit')).filter((f) => f.endsWith('.swift')).sort().map((f) => path.join(iosDir, 'MatchUIKit', f)),
     path.join(here, 'main.swift'),
   ]
 }
@@ -74,7 +71,7 @@ export function buildCatalyst() {
   fs.mkdirSync(cacheRoot, { recursive: true })
   fs.mkdirSync(workDir, { recursive: true })
   const srcs = catalystSources()
-  const key = hashFiles(srcs, 'catalyst-v1')
+  const key = hashFiles(srcs, 'catalyst-uikit-v1')
   const stamp = path.join(cacheRoot, 'build.key')
   const exe = path.join(appBundle, 'Contents/MacOS/MatchCatalystHost')
   if (fs.existsSync(exe) && fs.existsSync(stamp) && fs.readFileSync(stamp, 'utf8') === key) {
@@ -93,7 +90,8 @@ export function buildCatalyst() {
     '-sdk', sdk,
     '-F', sdk + '/System/iOSSupport/System/Library/Frameworks',
     '-I', sdk + '/System/iOSSupport/usr/lib/swift',
-    '-D', 'DEBUG',
+    // MATCH_CANVAS: Catalyst's own text metrics do not scale; the engine's measured curves stand in
+    '-D', 'DEBUG', '-D', 'MATCH_CANVAS',
     '-module-name', 'MatchCatalystHost',
     '-o', nextExe,
     ...srcs,
@@ -158,11 +156,11 @@ let seqCounter = Math.floor(Date.now() % 1000000)
 let queue = Promise.resolve()
 
 /**
- * Render one or more Match wire screens through real Mac Catalyst SwiftUI.
+ * Render one or more Match wire screens through MatchUIKit in a Mac Catalyst app.
  * @param {Array<{name: string, screen: object}>} items
- * @param {{ width?: number, dark?: boolean, minHeight?: number }} opts
+ * @param {{ width?: number, dark?: boolean, minHeight?: number, big?: boolean, locale?: string, strings?: Record<string, string> }} opts
  */
-export function renderSwiftUI(items, opts = {}) {
+export function renderIOS(items, opts = {}) {
   const task = queue.then(async () => {
     const hostInfo = await ensureCatalyst()
     fs.mkdirSync(outDir, { recursive: true })
@@ -173,6 +171,9 @@ export function renderSwiftUI(items, opts = {}) {
       width: opts.width ?? 390,
       dark: opts.dark ?? true,
       ...(opts.minHeight ? { minHeight: opts.minHeight } : {}),
+      ...(opts.big ? { big: true } : {}),
+      ...(opts.locale ? { locale: opts.locale } : {}),
+      ...(opts.strings ? { strings: opts.strings } : {}),
     }
     const reqPath = path.join(workDir, 'req.json')
     const tmpPath = reqPath + '.tmp'
@@ -205,6 +206,9 @@ export function renderSwiftUI(items, opts = {}) {
   queue = task.catch(() => {})
   return task
 }
+
+/** The name from when this host drew with SwiftUI (Match Canvas calls it). */
+export const renderSwiftUI = renderIOS
 
 export function catalystOutDir() {
   return outDir

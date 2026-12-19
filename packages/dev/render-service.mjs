@@ -1,28 +1,32 @@
 #!/usr/bin/env node
 // High-efficiency simulator-free Match Render Service (macOS).
-// Exposes Match's resident Mac Catalyst daemon (~50ms/screen, zero iOS Simulator)
+// Exposes Match's resident Mac Catalyst daemon (MatchUIKit, the engine apps ship; zero iOS Simulator)
 // and resident SF Symbol rasterizer (~2ms/icon) over HTTP so Linux/cloud agents
 // and CI pipelines get real native iOS renders and real SF Symbols without a local Mac.
 //
 // Usage:
-//   node match/bin/match.mjs render-service [--port 4599] [--host 0.0.0.0] [--token <secret>]
+//   node match/bin/match.mjs render-service [--port 4599] [--host 127.0.0.1] [--token <secret>]
+//   Listening beyond this machine needs a token.
 //
 // Endpoints:
 //   GET  /health                          Service capabilities & uptime
 //   GET  /__sf/<name>.png?pt=18&weight=…  Real SF Symbol PNG (cached)
 //   POST /render/ios                      Render wire JSON or bundle+cases -> native iOS PNGs + UX audit
+//                                         (cases as in Tests/match-fixtures; also width, height, dark, big, locale,
+//                                         strings: {catalog key: words}). Bundles run in QuickJS, in their own process.
 //   POST /audit                           Run generic Match UX & exitability audit (wire or bundle+cases)
 
 import fs from 'node:fs';
 import http from 'node:http';
-import vm from 'node:vm';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { renderSwiftUI, ensureCatalyst } from './ios-catalyst/runner.mjs';
+import crypto from 'node:crypto';
+import { isMain } from '../config/index.mjs';
+import { ensureEvaluator, evalBundle } from './bundle-eval.mjs';
+import { renderIOS, ensureCatalyst } from './ios-catalyst/runner.mjs';
 import { handleSFSymbolRequest, isSFSymbolPath } from './sf-symbols/sf-symbols.mjs';
 import { auditScreenUX } from './ux-audit.mjs';
 
 const startedAt = Date.now();
+const MAX_ITEMS = 100;
 
 function argVal(flag, fallback) {
   const i = process.argv.indexOf(flag);
@@ -53,36 +57,16 @@ function readJsonBody(req, maxBytes = 12 * 1024 * 1024) {
   });
 }
 
-function evalBundleCases(bundleJs, cases, envBase) {
-  const ctx = vm.createContext({ globalThis: {}, console });
-  ctx.globalThis = ctx;
-  vm.runInContext(bundleJs, ctx);
-  const bundle = ctx.__MATCH_BUNDLE__ || ctx.__matchBundle;
-  if (!bundle || typeof bundle.createSession !== 'function') {
-    throw new Error('Bundle did not export __MATCH_BUNDLE__.createSession');
-  }
-  return cases.map((c, idx) => {
-    const name = String(c.name || `case_${idx}`);
-    const env = {
-      w: envBase.width ?? 390,
-      h: envBase.height ?? 844,
-      scheme: envBase.dark ? 'dark' : 'light',
-      locale: c.locale || envBase.locale || 'en',
-      dynamicType: c.big ? 'accessibility2' : 'large',
-      sizeClass: 'compact',
-    };
-    const s = bundle.createSession(JSON.stringify({ env }));
-    s.update(JSON.stringify(c.facts || {}));
-    if (Array.isArray(c.taps)) {
-      for (const tap of c.taps) {
-        if (typeof tap === 'string') s.tap(tap, '');
-        else if (tap && tap.action) s.tap(tap.action, tap.arg || '');
-      }
-    }
-    const screen = JSON.parse(s.screenJson());
-    return { name, screen };
-  });
-}
+const sameToken = (given, token) => {
+  const a = Buffer.from(given), b = Buffer.from(token);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+};
+
+const bounded = (value, fallback, min, max, name) => {
+  const n = Number(value ?? fallback);
+  if (!Number.isFinite(n) || n < min || n > max) throw Object.assign(new Error(`${name} is ${min} to ${max}`), { status: 400 });
+  return n;
+};
 
 function json(res, status, obj) {
   res.writeHead(status, {
@@ -96,11 +80,15 @@ function json(res, status, obj) {
 
 export function startRenderService({
   port = Number(process.env.MATCH_RENDER_PORT || 4599),
-  host = process.env.MATCH_RENDER_HOST || '0.0.0.0',
+  host = process.env.MATCH_RENDER_HOST || '127.0.0.1',
   token = process.env.MATCH_RENDER_TOKEN || '',
   warmup = true,
 } = {}) {
   const isMac = process.platform === 'darwin';
+  if (!token && !['127.0.0.1', '::1', 'localhost'].includes(host)) {
+    throw new Error(`render-service on ${host} needs a token: --token <secret> or MATCH_RENDER_TOKEN`);
+  }
+  if (warmup) ensureEvaluator().catch((err) => console.warn('[render-service] bundles cannot run here:', err.message));
 
   if (isMac && warmup) {
     ensureCatalyst().then(
@@ -135,8 +123,9 @@ export function startRenderService({
 
     if (token) {
       const auth = req.headers.authorization || '';
-      const qTok = url.searchParams.get('token') || '';
-      if (auth !== `Bearer ${token}` && qTok !== token) {
+      // an <img> cannot send a header: the symbols alone take the token in the address
+      const qTok = isSFSymbolPath(url.pathname) ? url.searchParams.get('token') || '' : '';
+      if (!sameToken(auth, `Bearer ${token}`) && !sameToken(qTok, token)) {
         json(res, 401, { ok: false, error: 'Unauthorized' });
         return;
       }
@@ -150,9 +139,11 @@ export function startRenderService({
       const t0 = Date.now();
       try {
         const body = await readJsonBody(req);
-        const width = Number(body.width || 390);
-        const height = Number(body.height || 844);
+        const width = bounded(body.width, 390, 160, 1400, 'width');
+        const height = bounded(body.height, 844, 120, 4000, 'height');
         const dark = body.dark === true;
+        const big = body.big === true;
+        const locale = typeof body.locale === 'string' ? body.locale : 'en';
 
         let items = [];
         if (Array.isArray(body.items) && body.items.length) {
@@ -161,11 +152,19 @@ export function startRenderService({
           items = [{ name: body.name || 'screen', screen: body.screen }];
         } else if (typeof body.bundleJs === 'string') {
           const cases = Array.isArray(body.cases) && body.cases.length ? body.cases : [{ name: 'default', facts: body.facts || {} }];
-          items = evalBundleCases(body.bundleJs, cases, { width, height, dark, locale: body.locale });
+          if (cases.length > MAX_ITEMS) throw Object.assign(new Error(`at most ${MAX_ITEMS} cases`), { status: 400 });
+          try {
+            items = await evalBundle(body.bundleJs, cases, { width, height, dark, big, locale });
+          } catch (err) {
+            json(res, 422, { ok: false, error: String(err.message || err) });
+            return;
+          }
         } else {
           json(res, 400, { ok: false, error: 'Provide `items`, `screen`, or `bundleJs` + `cases`' });
           return;
         }
+
+        if (items.length > MAX_ITEMS) throw Object.assign(new Error(`at most ${MAX_ITEMS} items`), { status: 400 });
 
         const audited = items.map((it) => {
           const ux = auditScreenUX(it.screen);
@@ -183,9 +182,12 @@ export function startRenderService({
           return;
         }
 
-        const rendered = await renderSwiftUI(items, {
+        const rendered = await renderIOS(items.map(({ name, screen }) => ({ name: String(name ?? 'screen'), screen })), {
           width,
           dark,
+          big,
+          locale,
+          ...(body.strings && typeof body.strings === 'object' ? { strings: body.strings } : {}),
           minHeight: body.minHeight || height,
         });
 
@@ -214,7 +216,7 @@ export function startRenderService({
           items: outItems,
         });
       } catch (err) {
-        json(res, 500, { ok: false, error: String(err.message || err) });
+        json(res, err.status || 500, { ok: false, error: String(err.message || err) });
       }
       return;
     }
@@ -233,11 +235,10 @@ export function startRenderService({
   return server;
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
-if (isMain) {
+if (isMain(import.meta.url)) {
   startRenderService({
     port: Number(argVal('--port', process.env.MATCH_RENDER_PORT || '4599')),
-    host: argVal('--host', process.env.MATCH_RENDER_HOST || '0.0.0.0'),
+    host: argVal('--host', process.env.MATCH_RENDER_HOST || '127.0.0.1'),
     token: argVal('--token', process.env.MATCH_RENDER_TOKEN || ''),
   });
 }

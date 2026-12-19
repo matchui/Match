@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Automated Web vs Real Mac Catalyst SwiftUI parity gate.
+// Automated Web vs MatchUIKit (Mac Catalyst) parity gate.
 // Usage: node match/packages/dev/parity-check.mjs [screen1 screen2 ...] [--width 390] [--dark]
 
 import fs from 'node:fs'
@@ -7,7 +7,7 @@ import path from 'node:path'
 import vm from 'node:vm'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
-import { renderSwiftUI } from './ios-catalyst/runner.mjs'
+import { renderIOS } from './ios-catalyst/runner.mjs'
 import { comparePngs } from './parity-diff.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -65,14 +65,14 @@ if (webRes.status !== 0) {
   process.exit(1)
 }
 
-// 2. Render all requested screens on Real Mac Catalyst SwiftUI
-console.log(`[2/3] Rendering ${screens.length} screens on Real Mac Catalyst SwiftUI (w=${width})...`)
+// 2. Render all requested screens on MatchUIKit (Mac Catalyst)
+console.log(`[2/3] Rendering ${screens.length} screens on MatchUIKit (Mac Catalyst) (w=${width})...`)
 const items = screens.map((id) => ({ name: id, screen: evalScreen(id) }))
-const iosRes = await renderSwiftUI(items, { width, dark })
-console.log(`      Catalyst SwiftUI rendered ${iosRes.files.length} screens in ${iosRes.ms}ms${iosRes.built ? ' (rebuilt)' : ''}`)
+const iosRes = await renderIOS(items, { width, dark })
+console.log(`      MatchUIKit rendered ${iosRes.files.length} screens in ${iosRes.ms}ms${iosRes.built ? ' (rebuilt)' : ''}`)
 
-// 3. Compare Web PNG vs Real SwiftUI PNG
-console.log(`[3/3] Comparing Web vs Real SwiftUI parity:\n`)
+// 3. Compare Web PNG vs MatchUIKit PNG
+console.log(`[3/3] Comparing Web vs MatchUIKit parity:\n`)
 let failures = 0
 for (let i = 0; i < screens.length; i++) {
   const id = screens[i]

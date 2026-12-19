@@ -118,6 +118,19 @@ redrawn on save, so most layout work never needs a native build or even the phon
   - Wire `AppDevFeedback.onPatch` to `MatchPatchStore.apply` and `onPatchRevert` to `clear`.
   - Pass `onBundleUpdated` to `MatchPatchStore.clearIfSuperseded` so a patch goes away once OTA ships it.
 
+## 5. Native pictures from another machine
+
+`match render-service` on a Mac draws screens with MatchUIKit (in a hidden Mac Catalyst app, no simulator) for
+machines that cannot: `POST /render/ios` with `items` (wire JSON), or `bundleJs` and `cases` as
+`Tests/match-fixtures` holds them. Also `width`, `height`, `dark`, `big`, `locale` and `strings` (catalog key to
+words; without them a key shows as the key). Slots show their name.
+
+- It listens on 127.0.0.1. For other machines pass `--host` and a `--token`, which is then required.
+- A bundle runs in QuickJS (`crates/match-js`, built with cargo on first use) in a process of its own.
+- A case that does not replay (a tap nothing handles, config a screen refuses) answers 422 with the reason.
+- Pictures named by a screen are fetched by the Mac that draws it: keep the service off networks whose addresses
+  its callers should not reach.
+
 ## Vendoring
 
 Apps that copy these files instead of linking the package must keep the copies byte-identical to Match.

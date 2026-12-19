@@ -13,6 +13,14 @@ import { fileURLToPath } from 'node:url';
 
 export const MATCH_REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
+/**
+ * Whether a module is the script node was started with. Through a symlinked `match/` (docs/ADOPTION.md, Option A)
+ * argv holds the link's path and import.meta.url the real one, so the two are compared resolved.
+ */
+export function isMain(importMetaUrl) {
+  try { return !!process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(importMetaUrl)); } catch { return false; }
+}
+
 export function findConfigFile(startDir = process.cwd()) {
   if (process.env.MATCH_APP_ROOT) {
     const explicit = path.resolve(process.env.MATCH_APP_ROOT, 'match.config.json');

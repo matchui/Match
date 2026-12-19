@@ -1,9 +1,8 @@
-import SwiftUI
 import UIKit
 
-// Standalone, app-agnostic Mac Catalyst SwiftUI renderer for Match UI's 12 primitives.
-// Compiles directly against match/packages/ios/MatchUI/{MatchWire.swift,MatchRenderer.swift}
-// so Mac previews and parity tests run the exact same SwiftUI code that ships on iOS.
+// Standalone, app-agnostic Mac Catalyst renderer for Match screens. Compiled together with MatchUIKit, the engine iOS
+// apps ship (packages/ios/MatchUIKit), so Mac previews and parity tests are drawn by the same code as the phone.
+// Slots show their name: the host has none of an app's own views.
 
 struct CatalystRequest: Decodable {
     struct Item: Decodable {
@@ -15,108 +14,157 @@ struct CatalystRequest: Decodable {
     let dark: Bool?
     let width: Double?
     let minHeight: Double?
+    /// Large text (accessibility2), as the web renderer's `--big`.
+    let big: Bool?
+    let locale: String?
+    /// Catalog key → words in `locale`.
+    let strings: [String: String]?
 }
 
-struct CatalystSlotPlaceholder: View {
-    let slot: MatchSlot
-    var body: some View {
-        Text("slot: \(slot.name)")
-            .font(.system(size: 12, design: .monospaced))
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .overlay(
-                RoundedRectangle(cornerRadius: 12)
-                    .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4]))
-                    .foregroundStyle(.secondary.opacity(0.6))
-            )
+@MainActor private func label(_ text: String, size: CGFloat, weight: UIFont.Weight, center: Bool = false) -> UILabel {
+    let l = UILabel()
+    l.text = text
+    l.font = .systemFont(ofSize: size, weight: weight)
+    l.numberOfLines = 0
+    l.textAlignment = center ? .center : .natural
+    return l
+}
+
+/// A slot draws its name in a dashed box.
+final class CatalystSlotView: UIView {
+    private let name = UILabel()
+    private let dash = CAShapeLayer()
+
+    init(slot: MatchSlot) {
+        super.init(frame: .zero)
+        name.text = "slot: \(slot.name)"
+        name.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        name.textColor = .secondaryLabel
+        name.textAlignment = .center
+        name.lineBreakMode = .byTruncatingTail
+        dash.fillColor = nil
+        dash.lineDashPattern = [4, 4]
+        layer.addSublayer(dash)
+        addSubview(name)
+    }
+    required init?(coder: NSCoder) { fatalError("CatalystSlotView is created in code") }
+    override var intrinsicContentSize: CGSize { CGSize(width: UIView.noIntrinsicMetric, height: 44) }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        name.frame = bounds
+        dash.frame = bounds
+        dash.strokeColor = UIColor.secondaryLabel.resolvedColor(with: traitCollection).cgColor
+        dash.path = UIBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), cornerRadius: 12).cgPath
     }
 }
 
-struct CatalystScreenView: View {
-    let screen: MatchScreen
-    let dark: Bool
-    let minHeight: CGFloat?
+/// Views one under another at the full width, each as tall as it needs.
+final class CatalystColumn: UIView {
+    var rows: [UIView] = [] { didSet { oldValue.forEach { $0.removeFromSuperview() }; rows.forEach(addSubview) } }
+    var insets = UIEdgeInsets.zero
+    var spacing: CGFloat = 14
 
-    var body: some View {
-        let ctx = MatchRenderContext(
-            onTap: { _, _ in },
-            slot: { s in AnyView(CatalystSlotPlaceholder(slot: s)) },
-            vectors: screen.vecs ?? [:]
-        )
-        let bodyNodes = screen.body
-        let footNodes = screen.foot
+    private func height(of row: UIView, _ width: CGFloat) -> CGFloat {
+        switch row {
+        case let f as MUFragmentView: return f.height(forWidth: width)
+        case let c as CatalystColumn: return c.height(forWidth: width)
+        default: return ceil(row.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
+        }
+    }
 
-        VStack(alignment: .leading, spacing: 14) {
-            // The host's bar (<Screen title onBack>), drawn as the app draws it: a screen
-            // checked here without it would look like a page with no title and no way back.
-            if screen.title != nil || screen.backAction != nil {
-                HStack(spacing: 10) {
-                    if screen.backAction != nil {
-                        Image(systemName: "chevron.backward")
-                            .font(.system(size: 17, weight: .semibold))
-                            .frame(width: 44, height: 44)
-                            .background(Circle().fill(Color.secondary.opacity(0.16)))
-                    }
-                    if let t = screen.title {
-                        Text(t.renderedString).font(.system(size: 20, weight: .bold)).lineLimit(2)
-                    }
-                    Spacer(minLength: 0)
-                }
-            }
-            ForEach(Array(bodyNodes.enumerated()), id: \.offset) { _, node in
-                MatchNodeView(node: node, ctx: ctx)
-            }
-            if !footNodes.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(Array(footNodes.enumerated()), id: \.offset) { _, node in
-                        MatchNodeView(node: node, ctx: ctx)
-                    }
-                }
-                .padding(.top, 8)
-            }
+    @discardableResult func height(forWidth width: CGFloat) -> CGFloat {
+        let inner = max(0, width - insets.left - insets.right)
+        var y = insets.top
+        for (i, row) in rows.enumerated() {
+            if i > 0 { y += spacing }
+            let h = height(of: row, inner)
+            row.frame = CGRect(x: insets.left, y: y, width: inner, height: h)
+            y += h
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .topLeading)
-        .background {
-            if let bg = screen.bg {
-                MatchBackdrop(spec: bg)
-            } else {
-                dark ? Color(red: 0.04, green: 0.05, blue: 0.05) : Color(red: 0.96, green: 0.96, blue: 0.97)
-            }
+        return y + insets.bottom
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        height(forWidth: bounds.width)
+    }
+}
+
+/// A whole screen: the host's bar, lead, peek, body and foot, then its sheet and its dialog over the bottom.
+final class CatalystScreenView: UIView {
+    private let backdrop = MUBackdropView()
+    private let page = CatalystColumn()
+    private let shade = UIView()
+    private let card = CatalystColumn()
+    private let covered: Bool
+
+    init(screen: MatchScreen, dark: Bool) {
+        covered = screen.sheet != nil || screen.dialog != nil
+        super.init(frame: .zero)
+        backgroundColor = dark ? UIColor(red: 0.04, green: 0.05, blue: 0.05, alpha: 1) : UIColor(red: 0.96, green: 0.96, blue: 0.97, alpha: 1)
+        MU.tint = MU.color(screen.tint) ?? .systemBlue
+        let vectors = screen.vecs ?? [:]
+        func fragment(_ nodes: [MatchNode], spacing: CGFloat = 14) -> MUFragmentView {
+            let f = MUFragmentView()
+            f.spacing = spacing
+            f.slot = { CatalystSlotView(slot: $0) }
+            f.set(nodes, vectors: vectors)
+            return f
         }
-        .overlay(alignment: .bottom) {
-            if let sheet = screen.sheet {
-                ZStack(alignment: .bottom) {
-                    Color.black.opacity(0.45)
-                    VStack(alignment: .leading, spacing: 14) {
-                        if let title = sheet.title {
-                            Text(title.renderedString)
-                                .font(.system(size: 17, weight: .semibold))
-                                .frame(maxWidth: .infinity, alignment: .center)
-                                .padding(.top, 4)
-                        }
-                        ForEach(Array(sheet.body.enumerated()), id: \.offset) { _, node in
-                            MatchNodeView(node: node, ctx: ctx)
-                        }
-                        if !sheet.foot.isEmpty {
-                            VStack(alignment: .leading, spacing: 10) {
-                                ForEach(Array(sheet.foot.enumerated()), id: \.offset) { _, node in
-                                    MatchNodeView(node: node, ctx: ctx)
-                                }
-                            }
-                            .padding(.top, 4)
-                        }
-                    }
-                    .padding(16)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(dark ? Color(red: 0.10, green: 0.11, blue: 0.11) : Color.white)
-                    .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 8)
+        if let bg = screen.bg {
+            backdrop.set(MU.backdrop(bg))
+            addSubview(backdrop)
+        }
+        var rows: [UIView] = []
+        // The host's bar (<Screen title onBack>), drawn as the app draws it: a screen checked here
+        // without it would look like a page with no title and no way back.
+        if screen.title != nil || screen.backAction != nil {
+            let words = (screen.backAction != nil ? "‹  " : "") + (screen.title.map { MUFormat.string($0) } ?? "")
+            rows.append(label(words, size: 20, weight: .bold))
+        }
+        let nodes = screen.head + (screen.lead.map { [$0] } ?? []) + screen.peek + screen.body
+        if !nodes.isEmpty { rows.append(fragment(nodes)) }
+        if !screen.foot.isEmpty { rows.append(fragment(screen.foot, spacing: 10)) }
+        page.rows = rows
+        page.insets = UIEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+        addSubview(page)
+
+        guard covered else { return }
+        shade.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+        addSubview(shade)
+        card.backgroundColor = .secondarySystemGroupedBackground
+        card.layer.cornerRadius = 24
+        card.layer.cornerCurve = .continuous
+        card.clipsToBounds = true
+        card.insets = UIEdgeInsets(top: 20, left: 16, bottom: 20, right: 16)
+        if let dialog = screen.dialog {
+            card.rows = [label(MUFormat.string(dialog.title), size: 17, weight: .semibold, center: true)]
+                + (dialog.body.map { [label(MUFormat.string($0), size: 13, weight: .regular, center: true)] } ?? [])
+                + dialog.actions.map { action in
+                    let l = label(action.label.map { MUFormat.string($0) } ?? "", size: 17, weight: action.style == "cancel" ? .semibold : .regular, center: true)
+                    l.textColor = action.tone == "red" ? .systemRed : .systemBlue
+                    return l
                 }
-            }
+        } else if let sheet = screen.sheet {
+            card.rows = (sheet.title.map { [label(MUFormat.string($0), size: 17, weight: .semibold, center: true)] } ?? [])
+                + [fragment(sheet.body)] + (sheet.foot.isEmpty ? [] : [fragment(sheet.foot, spacing: 10)])
         }
+        addSubview(card)
+    }
+    required init?(coder: NSCoder) { fatalError("CatalystScreenView is created in code") }
+
+    func height(forWidth width: CGFloat) -> CGFloat {
+        max(page.height(forWidth: width), covered ? card.height(forWidth: width - 16) + 60 : 0)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        backdrop.frame = bounds
+        page.frame = bounds
+        guard covered else { return }
+        shade.frame = bounds
+        let h = card.height(forWidth: bounds.width - 16)
+        card.frame = CGRect(x: 8, y: bounds.height - h - 8, width: bounds.width - 16, height: h)
     }
 }
 
@@ -159,44 +207,75 @@ struct CatalystScreenView: View {
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         let width = CGFloat(r.width ?? 390)
         let minH = r.minHeight.map { CGFloat($0) }
-        let isDark = r.dark ?? true
-        let style: UIUserInterfaceStyle = isDark ? .dark : .light
-        window.overrideUserInterfaceStyle = style
+        window.traitOverrides.preferredContentSizeCategory = r.big == true ? .accessibilityLarge : .large
+        setTextSize(big: r.big == true)
+        install(strings: r.strings ?? [:], locale: r.locale ?? "en")
 
         var files: [String] = []
         for item in r.items {
-            let view = CatalystScreenView(screen: item.screen, dark: isDark, minHeight: minH)
-                .frame(width: width, alignment: .topLeading)
-                .environment(\.colorScheme, isDark ? .dark : .light)
-                .id(UUID())
-            let host = UIHostingController(rootView: view)
+            // A screen that fixes its scheme is drawn in it, as the app and the web renderer do.
+            let isDark = item.screen.scheme == "dark" || (item.screen.scheme != "light" && (r.dark ?? true))
+            let style: UIUserInterfaceStyle = isDark ? .dark : .light
+            window.overrideUserInterfaceStyle = style
+            let host = CatalystScreenView(screen: item.screen, dark: isDark)
             host.overrideUserInterfaceStyle = style
-            host.view.backgroundColor = .clear
-            host.safeAreaRegions = []
-            let fitted = host.sizeThatFits(in: CGSize(width: width, height: 20000))
-            let measuredH = fitted.height >= 19000 ? (minH ?? 844) : min(ceil(fitted.height), 4000)
-            let targetH = max(measuredH, minH ?? 0, 120)
-            host.view.frame = CGRect(origin: .zero, size: CGSize(width: width, height: targetH))
-            window.rootViewController?.view.addSubview(host.view)
-            host.view.setNeedsLayout()
-            host.view.layoutIfNeeded()
+            window.rootViewController?.view.addSubview(host)
+            // In the window first: fonts, colours and text size come from its traits.
+            let targetH = min(max(host.height(forWidth: width), minH ?? 0, 120), 4000)
+            host.frame = CGRect(x: 0, y: 0, width: width, height: targetH)
+            host.setNeedsLayout()
+            host.layoutIfNeeded()
             try? await Task.sleep(for: .milliseconds(45))
 
             let fmt = UIGraphicsImageRendererFormat()
             fmt.scale = 2
             fmt.opaque = true
-            let bounds = host.view.bounds
+            let bounds = host.bounds
             let img = UIGraphicsImageRenderer(size: bounds.size, format: fmt).image { _ in
-                host.view.drawHierarchy(in: bounds, afterScreenUpdates: true)
+                host.drawHierarchy(in: bounds, afterScreenUpdates: true)
             }
-            host.view.removeFromSuperview()
+            host.removeFromSuperview()
 
             let safe = item.name.map { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" ? $0 : "_" }
-            let name = "\(r.seq)-\(String(safe)).png"
+            let name = "\(r.seq)-\(files.count)-\(String(safe)).png"
             try? img.pngData()?.write(to: out.appendingPathComponent(name))
             files.append(name)
         }
         writeDone(seq: r.seq, files: files, ms: Int(Date().timeIntervalSince(t0) * 1000), error: nil)
+    }
+
+    /// Large text. Catalyst answers its preferred fonts unscaled, so the standard theme is given a style for each of the
+    /// engine's text tokens (as apps with scaling text do): those go through the engine's measured curves.
+    private func setTextSize(big: Bool) {
+        let theme = MUTheme.standard
+        theme.scalesText = big
+        theme.textStyles = [:]
+        MU.invalidateMetrics()
+        guard big else { return }
+        let usual = UITraitCollection(preferredContentSizeCategory: .large)
+        for name in ["display", "hero", "title", "lead", "sub", "label", "caption", "detail", "value", "mono", "button", "eyebrow", "badge", "body"] {
+            let token = MU.token(name)
+            let size = UIFont.preferredFont(forTextStyle: token.textStyle, compatibleWith: usual).pointSize
+            theme.textStyles[name] = MUTextStyle(size: size, weight: token.weight, mono: token.mono)
+        }
+    }
+
+    /// The words: the request's catalog strings in its language; a key without one shows as the key.
+    private func install(strings: [String: String], locale: String) {
+        let numbers = NumberFormatter()
+        numbers.locale = Locale(identifier: locale)
+        numbers.numberStyle = .decimal
+        MUFormat.install(MULocale(
+            tr: { strings[$0] ?? $0 },
+            hasKey: { strings[$0] != nil },
+            number: { value, digits in
+                numbers.minimumFractionDigits = digits
+                numbers.maximumFractionDigits = digits
+                return numbers.string(from: value as NSNumber) ?? String(value)
+            },
+            localeCode: { locale },
+            unitKey: { _ in nil }
+        ))
     }
 
     func writeDone(seq: Int, files: [String], ms: Int, error: String?) {

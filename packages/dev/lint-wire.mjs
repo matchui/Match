@@ -12,6 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import { isMain } from '../config/index.mjs';
 
 const BAD_TEXT = /(\[object [A-Za-z]+\]|\bNaN\b|\bundefined\b|\bInfinity\b)/;
 
@@ -135,7 +136,7 @@ export function lintWire({ bundlesDir, fixturesDir, screens }) {
   return { screens: list.length, totalCases, issues };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
   let bundlesDir = '';
   let fixturesDir = '';

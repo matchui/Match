@@ -25,7 +25,7 @@ import path from 'node:path'
 import os from 'node:os'
 import crypto from 'node:crypto'
 import { spawn, spawnSync } from 'node:child_process'
-import { loadMatchConfig } from '../config/index.mjs'
+import { isMain, loadMatchConfig } from '../config/index.mjs'
 import { jsxScreenIds, renderJsxScreen, renderJsxBatch, checkJsxScreen } from './jsx-dump.mjs'
 
 const here = path.dirname(new URL(import.meta.url).pathname)
@@ -977,7 +977,7 @@ async function main() {
   }
 }
 
-if (import.meta.url === 'file://' + process.argv[1]) main().then(() => {
+if (isMain(import.meta.url)) main().then(() => {
   // Exit once stdout has drained (a piped dump is larger than one pipe buffer); verify's
   // headless browser can otherwise keep the process alive.
   process.stdout.write('', () => process.exit(process.exitCode ?? 0))

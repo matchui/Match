@@ -27,7 +27,7 @@ function build(name) {
   fs.mkdirSync(path.dirname(exe), { recursive: true })
   fs.mkdirSync(path.join(appDir, 'Contents/Resources'), { recursive: true })
   const srcs = name === 'uikit'
-    ? [...['MatchWire.swift', 'MatchIconMap.swift', 'MatchRuntime.swift', 'MatchBundleStore.swift'].map((f) => path.join(ios, 'MatchUI', f)), ...swiftFiles(path.join(ios, 'MatchUIKit'))]
+    ? [...['MatchWire.swift', 'MatchIconMap.swift', 'MatchRuntime.swift', 'MatchBundleStore.swift', 'MatchPatchStore.swift'].map((f) => path.join(ios, 'MatchUI', f)), ...swiftFiles(path.join(ios, 'MatchUIKit'))]
     : swiftFiles(path.join(ios, 'MatchUI'))
   srcs.push(path.join(here, 'main.swift'))
   const stampFile = path.join(work, name + '.stamp')

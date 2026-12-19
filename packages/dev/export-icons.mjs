@@ -8,8 +8,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { loadMatchConfig } from '../config/index.mjs';
+import { isMain, loadMatchConfig } from '../config/index.mjs';
 import { handleSFSymbolRequest } from './sf-symbols/sf-symbols.mjs';
 
 function walkTsx(dir, out = []) {
@@ -101,5 +100,4 @@ async function main() {
   process.exit(0);
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
-if (isMain) main();
+if (isMain(import.meta.url)) main();
