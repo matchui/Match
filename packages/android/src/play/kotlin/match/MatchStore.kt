@@ -60,6 +60,20 @@ data class MatchEntitlement(
     }
 }
 
+/** Something for sale, as the store describes it to this person. */
+data class MatchProduct(
+    val id: String, val subscription: Boolean, val title: String, val description: String,
+    /** As the store writes it, and the same as a number to compare plans. */
+    val price: String, val amount: Double, val currency: String,
+    /** ISO 8601 (P1M, P1Y); null for a one-time product. */
+    val period: String? = null,
+    /** The free trial this person can still take (P1W), or null. */
+    val trial: String? = null,
+) {
+    fun json(): JSONObject = JSONObject().put("id", id).put("kind", if (subscription) "subscription" else "one-time").put("title", title).put("description", description)
+        .put("price", price).put("amount", amount).put("currency", currency).put("period", period ?: JSONObject.NULL).put("trial", trial ?: JSONObject.NULL)
+}
+
 class MatchStoreException(message: String) : Exception(message)
 
 object MatchStore {
@@ -121,7 +135,7 @@ object MatchStore {
     private fun prefs() = app.getSharedPreferences("match.store", Context.MODE_PRIVATE)
 
     private fun verbs() {
-        MatchVerbs.registerRequest("store.products") { call -> JSONArray(products(call.str("ids").split(',').map { it.trim() }.filter { it.isNotEmpty() })) }
+        MatchVerbs.registerRequest("store.products") { call -> JSONArray(products(call.str("ids").split(',').map { it.trim() }.filter { it.isNotEmpty() }).map { it.json() }) }
         MatchVerbs.registerRequest("store.buy") { call ->
             val status = buy(activityOf(call.context) ?: throw MatchStoreException("no screen to buy from"), call.str("id"), call.str("alongside") == "true")
             JSONObject().put("status", status).put("entitlements", list())
@@ -171,20 +185,18 @@ object MatchStore {
         }
     }
 
-    private suspend fun products(ids: List<String>): List<JSONObject> {
+    /** The products in the order asked for; one Google Play does not know is left out. */
+    suspend fun products(ids: List<String>): List<MatchProduct> {
         load(ids)
         return ids.mapNotNull(details::get).map { d ->
-            val o = JSONObject().put("id", d.productId).put("title", d.name).put("description", d.description)
-            val offer = offer(d)
-            if (offer != null) {
-                val phases = offer.pricingPhases.pricingPhaseList
+            val phases = offer(d)?.pricingPhases?.pricingPhaseList
+            if (phases != null) {
                 val full = phases.last()
-                o.put("kind", "subscription").put("price", full.formattedPrice).put("amount", full.priceAmountMicros / 1e6).put("currency", full.priceCurrencyCode)
-                    .put("period", full.billingPeriod).put("trial", phases.firstOrNull { it.priceAmountMicros == 0L }?.billingPeriod ?: JSONObject.NULL)
+                MatchProduct(d.productId, true, d.name, d.description, full.formattedPrice, full.priceAmountMicros / 1e6, full.priceCurrencyCode, full.billingPeriod,
+                    phases.firstOrNull { it.priceAmountMicros == 0L }?.billingPeriod)
             } else {
                 val p = d.oneTimePurchaseOfferDetails
-                o.put("kind", "one-time").put("price", p?.formattedPrice.orEmpty()).put("amount", (p?.priceAmountMicros ?: 0) / 1e6).put("currency", p?.priceCurrencyCode.orEmpty())
-                    .put("period", JSONObject.NULL).put("trial", JSONObject.NULL)
+                MatchProduct(d.productId, false, d.name, d.description, p?.formattedPrice.orEmpty(), (p?.priceAmountMicros ?: 0) / 1e6, p?.priceCurrencyCode.orEmpty())
             }
         }
     }

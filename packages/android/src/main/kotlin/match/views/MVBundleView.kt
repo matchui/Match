@@ -18,7 +18,7 @@ import org.json.JSONObject
  * app-wide verbs with their answers (`hostCall`, `request`) and its own commands.
  *
  *     val view = MVBundleView(context, "home", MatchQuickJs.open(context, "home")!!) { name, fields -> … }
- *     view.give(factsJson)   // again whenever they change
+ *     view.give(factsJson)   // shows it; again whenever they change ("{}" for a screen without any)
  *     view.close()           // when it goes
  *
  * Colours come from the bundle (`createMatchBundle({ theme })`) unless the app gives a [look].
@@ -39,13 +39,15 @@ class MVBundleView(
     private var last = ""
     private var wait = 0.0
     private var closed = false
+    /** Facts were given: a screen may not draw without them. */
+    private var shown = false
     private val timer = Runnable { if (!closed) { session.advance(wait); settle() } }
 
     val host = MVScreenHost(context, look ?: { MVTheme.bundle(colors, it) }, ::tap).also(::addView)
 
     /** The language the screen is told (`useEnv().locale`). */
     var locale: String = "en"
-        set(v) { if (field != v) { field = v; env(); settle() } }
+        set(v) { if (field != v) { field = v; env(); if (shown) settle() } }
 
     init {
         session.config("host", MatchVerbs.hostConfigJson(subject))
@@ -58,6 +60,7 @@ class MVBundleView(
         if (closed || factsJson == facts) return
         facts = factsJson
         session.update(factsJson)
+        shown = true
         settle()
     }
 
@@ -94,7 +97,7 @@ class MVBundleView(
 
     override fun onConfigurationChanged(c: Configuration?) {
         super.onConfigurationChanged(c)
-        if (!closed) { env(); last = ""; settle() }
+        if (!closed) { env(); last = ""; if (shown) settle() }
     }
 
     fun close() {
