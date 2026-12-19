@@ -132,9 +132,9 @@ class MatchWidgetCanvasRenderer(private val context: Context) {
         }
         val gap = dp(st.gap ?: 0.0)
         when (st.dir) {
-            "h" -> drawHorizontalChildren(canvas, kids, rect, gap, st.valign ?: "center", st.justify ?: "start", isDark)
+            "h" -> drawHorizontalChildren(canvas, kids, rect, gap, st.align ?: "center", "start", isDark)
             "z" -> for (child in kids) drawNode(canvas, child, rect, isDark)
-            else -> drawVerticalChildren(canvas, kids, rect, gap, st.align ?: "leading", st.justify ?: "start", isDark)
+            else -> drawVerticalChildren(canvas, kids, rect, gap, st.align ?: "leading", "start", isDark)
         }
     }
 
@@ -275,7 +275,7 @@ class MatchWidgetCanvasRenderer(private val context: Context) {
 
     private fun drawChart(canvas: Canvas, ch: MatchChart, nodeTone: String?, rect: RectF, isDark: Boolean) {
         val accent = resolveColor(ch.color, nodeTone, isDark)
-        val track = parseColor(ch.trackColor) ?: if (isDark) 0x24FFFFFF else 0x16000000
+        val track = parseColor(ch.bg) ?: if (isDark) 0x24FFFFFF else 0x16000000
         when (ch.kind) {
             "ring" -> {
                 val sw = dp(ch.strokeWidth ?: 6.0)
@@ -299,7 +299,7 @@ class MatchWidgetCanvasRenderer(private val context: Context) {
                 val maxV = max(pts.max(), 0.0001)
                 val gap = dp(3f)
                 val barW = max(dp(2f), (rect.width() - gap * (pts.size - 1)) / pts.size)
-                val r = dp(ch.radius ?: 3.0)
+                val r = dp(3.0)
                 val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent }
                 pts.forEachIndexed { i, v ->
                     val frac = (v / maxV).coerceIn(0.08, 1.0).toFloat()
@@ -381,7 +381,7 @@ class MatchWidgetCanvasRenderer(private val context: Context) {
                 } else dp(32f) to dp(28f)
             }
             is MatchNodeKind.Chart -> {
-                val h = dp(k.v.height ?: node.h ?: if (k.v.kind == "bar") 6.0 else 44.0)
+                val h = dp(k.v.h ?: node.h ?: if (k.v.kind == "bar") 6.0 else 44.0)
                 val w = if (k.v.kind == "ring") h else maxW - padX
                 w to h
             }
