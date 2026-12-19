@@ -6,6 +6,8 @@ import android.view.View
 import android.widget.FrameLayout
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import match.MatchNode
+import match.MatchNodeModifiers
 import match.MatchPage
 import match.MatchScreen
 
@@ -65,7 +67,7 @@ class MVScreenHost(
         }
         val root = roots.getOrPut(tab) { Source() }
         // covered by a page, a screen keeps its sheet and dialog: they are windows over everything
-        root.give(s.copy(pages = null, tabs = null))
+        root.give(s.copy(pages = null, tabs = null, foot = if (s.tabs != null && s.footFloat == true) s.foot.map(::raised) else s.foot))
         if (!host.hasTab(tab)) host.addTab(tab, MVMatchPage(context, theme, root) {})
         host.select(tab)
         pages.forEachIndexed { i, p ->
@@ -83,6 +85,13 @@ class MVScreenHost(
             }
             shown.set(s)
         }
+    }
+
+    /** What floats over the tab bar sits on glass of the system's on an iPhone; here it gets a surface unless it brings one. */
+    private fun raised(n: MatchNode): MatchNode {
+        val m = n.modifiers ?: MatchNodeModifiers()
+        if (m.bg != null || m.surface != null) return n
+        return MatchNode(n.kind, n.id, n.tone, m.copy(surface = "elevated", border = m.border ?: "line", radius = m.radius ?: 22.0, padY = maxOf(m.padY ?: 0.0, 8.0)))
     }
 
     /** The system back: a page's or the screen's own way back. The sheet and the dialog are windows and take theirs. */

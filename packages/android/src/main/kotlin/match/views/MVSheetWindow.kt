@@ -49,6 +49,8 @@ fun Dialog.setSheetContent(
     w.navigationBarColor = Color.TRANSPARENT
     if (android.os.Build.VERSION.SDK_INT >= 29) w.isNavigationBarContrastEnforced = false
     WindowCompat.getInsetsController(w, w.decorView).isAppearanceLightNavigationBars = Color.luminance(surface) > 0.5f
+    // a full cover runs under the status bar: its own colour decides the clock's
+    if (cover) WindowCompat.getInsetsController(w, w.decorView).isAppearanceLightStatusBars = Color.luminance(surface) > 0.5f
     ViewCompat.setOnApplyWindowInsetsListener(backdrop) { _, insets ->
         val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
         val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom

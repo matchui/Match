@@ -175,7 +175,9 @@ class MVPage(context: Context, val theme: MVTheme) : ViewGroup(context) {
         nodes.addAll(s.toolbar?.lead.orEmpty().map { barButton(it, over) })
         if (backAction != null) nodes += MatchNode(
             MatchNodeKind.Button(MatchButton(action = backAction, icon = "arrow-left", style = if (over) "icon" else "plain", w = 44.0, h = 44.0)),
-            modifiers = match.MatchNodeModifiers(a11yLabel = MatchText(key = "common.back_button").renderedString),
+            modifiers = match.MatchNodeModifiers(a11yLabel = MatchText(key = "common.back_button").renderedString
+                // an app without that string: a screen reader must not read the key out
+                .let { if (it != "common.back_button") it else if (java.util.Locale.getDefault().language == "zh") "返回" else "Back" }),
         )
         val title = s.title ?: fallbackTitle
         if (title != null) nodes += MatchNode(MatchNodeKind.Text(title.copy(style = title.style ?: "title", maxLines = 2, align = "leading")), id = BAR_TITLE)
