@@ -190,7 +190,9 @@ android {
 
 R8 must keep the names of native methods, as Android's default `proguard-android-optimize.txt` does.
 
-`packages/android/src/quickjs/kotlin` is the same `match.MatchQuickJs` on zipline's older QuickJS (`app.cash.zipline:zipline-android:1.20.1`), which apps used before. An app compiles in one of the two folders; to move, swap the folder, add the native build above and drop the zipline dependency. What changes with quickjs-ng: `await` continues (it never does in zipline's; the callbacks of `request` still belong in `.then`), callbacks queued while the bundle starts run before its first config, and JavaScript nests slightly less deep in the same 512 KB of stack (536 plain calls against 562 on arm64). A session holds about a third more native memory (455 KB against 340 KB in the emulator), mostly because quickjs-ng keeps the source text of functions. `packages/dev/android-quickjs/run.mjs` compares the two engines on an app's bundles and fixtures, on this computer or on a device.
+`await` continues after each call, but the callbacks of `request` still belong in `.then`. `packages/dev/android-quickjs/run.mjs` tests the engine on an app's bundles and fixtures, on this computer or on a device, and times it.
+
+Moving from the zipline engine Match had before (`src/quickjs`): name the folder above instead, add the native build, and drop `app.cash.zipline:zipline-android`. The class and its API are the same.
 
 ```kotlin
 val view = MVBundleView(this, "home", MatchQuickJs.open(this, "home")!!) { name, fields -> handle(name, fields) }

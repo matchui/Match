@@ -6,7 +6,7 @@
 //
 // Strings cross as UTF-16, what both sides hold: JNI's own "UTF" functions speak a modified UTF-8 that breaks emoji.
 //
-// No memory limit and no time limit, and 512 KB of JavaScript stack, as with zipline's QuickJS.
+// No memory limit and no time limit, and 512 KB of JavaScript stack.
 
 #include <jni.h>
 #include <math.h>
@@ -139,7 +139,7 @@ JNI(jint, nativeStart)(JNIEnv *env, jclass cls, jlong handle, jbyteArray code, j
     if (!source) goto done;
     (*env)->GetByteArrayRegion(env, code, 0, n, (jbyte *)source);
     source[n] = 0;
-    // strict: zipline compiles every script so, and a bundle must not behave otherwise here
+    // strict, as bundles have always run on Android
     r = JS_Eval(ctx, source, (size_t)n, file, JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_STRICT);
     if (JS_IsException(r)) goto done;
     run_jobs(e);

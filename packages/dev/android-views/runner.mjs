@@ -32,10 +32,10 @@ const version = (bin) => Number(/version "(\d+)/.exec(spawnSync(bin, ['-version'
 
 const platform = () => process.platform === 'darwin' ? (process.arch === 'arm64' ? 'mac-arm' : 'mac') : process.platform === 'linux' && process.arch === 'x64' ? 'linux' : null
 
-export function jars(file = path.join(here, 'jars.txt')) {
+export function jars() {
   const out = { run: [], build: [], data: [] }
   let list
-  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+  for (const line of fs.readFileSync(path.join(here, 'jars.txt'), 'utf8').split('\n')) {
     if (line.startsWith('[')) { list = out[line.slice(1, -1)]; continue }
     const m = /^(google|central) ([\w.-]+):([\w.-]+):([\w.-]+)(?::([\w-]+))?(?:@(\w+))? ([0-9a-f]{64})$/.exec(line)
     if (!m) continue

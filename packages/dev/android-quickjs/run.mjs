@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// Checks and times the two MatchQuickJs of packages/android: src/quickjs (zipline) and src/quickjs-ng.
-//   node run.mjs sizes                          builds the four ABIs; stripped sizes beside zipline's, 16 KB alignment
-//   node run.mjs test  [--project <dir>]        the contract tests, then every fixture case on both engines, compared
+// Checks and times MatchQuickJs (packages/android/src/quickjs-ng).
+//   node run.mjs sizes                          builds the four ABIs; stripped sizes, 16 KB alignment
+//   node run.mjs test  [--project <dir>]        the contract tests, then every fixture case; with --device its answers
+//                                               are compared with this computer's
 //   node run.mjs bench [--project <dir>] [--rounds 5] [--samples 10] [--only a,b] [--json out.json]
 // On this computer's JVM, or with --device <adb serial> on Android: no app is installed, app_process runs it from
 // /data/local/tmp. Times from a JVM or an emulator say nothing about a phone.
@@ -25,8 +26,6 @@ const opt = (k, d) => { const i = argv.indexOf('--' + k); return i >= 0 ? argv[i
 const device = opt('device')
 const work = path.join(process.env.MATCH_ANDROID_DIR || path.join(os.homedir(), '.cache/match-android'), 'quickjs')
 const ABIS = ['arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64']
-const ENGINES = ['zipline', 'ng']
-const folder = { zipline: 'quickjs', ng: 'quickjs-ng' }
 const JOBS = '4'
 fs.mkdirSync(work, { recursive: true })
 
@@ -66,58 +65,42 @@ function library(abi, type) {
   return stripped
 }
 
-/** Zipline's Android library unpacked. */
-async function zipline() {
-  const aar = await fetched(jars(path.join(here, 'jars.txt')).data[0])
-  const at = path.join(work, path.basename(aar, '.aar'))
-  if (!fs.existsSync(at)) { fs.mkdirSync(at + '.new', { recursive: true }); run('unzip', ['-qo', aar, '-d', at + '.new']); fs.renameSync(at + '.new', at) }
-  return at
-}
-
 async function sizes() {
-  const theirs = await zipline()
-  const rows = []
-  for (const abi of ABIS) {
-    const row = { abi }
-    for (const [name, file] of [['quickjs-ng', library(abi, 'RelWithDebInfo')], ['zipline', path.join(theirs, 'jni', abi, 'libquickjs.so')]]) {
-      const load = run(llvm('llvm-readelf'), ['-lW', file]).split('\n').filter((l) => /^\s*LOAD/.test(l)).map((l) => Number(l.trim().split(/\s+/).at(-1)))
-      row[name + ' bytes'] = fs.statSync(file).size
-      row[name + ' deflated'] = Number(run('sh', ['-c', 'gzip -9 -c "$1" | wc -c', 'sh', file]))
-      row[name + ' align'] = '0x' + Math.min(...load).toString(16)
-      if (name === 'quickjs-ng' && Math.min(...load) < 0x4000) throw new Error(abi + ' is not aligned to 16 KB pages')
-    }
-    rows.push(row)
-  }
+  const rows = ABIS.map((abi) => {
+    const file = library(abi, 'RelWithDebInfo')
+    const align = Math.min(...run(llvm('llvm-readelf'), ['-lW', file]).split('\n').filter((l) => /^\s*LOAD/.test(l)).map((l) => Number(l.trim().split(/\s+/).at(-1))))
+    if (align < 0x4000) throw new Error(abi + ' is not aligned to 16 KB pages')
+    return { abi, bytes: fs.statSync(file).size, gzipped: Number(run('sh', ['-c', 'gzip -9 -c "$1" | wc -c', 'sh', file])), align: '0x' + align.toString(16) }
+  })
   console.table(rows)
 }
 
-/** Main.kt with one engine's MatchQuickJs: the class path for a JVM, or a folder ready for a device. */
-async function program(engine, abi, type) {
+/** Main.kt with MatchQuickJs: the class path for a JVM, or a folder ready for a device. */
+async function program(abi, type) {
   const views = jars()
   const tools = await Promise.all(views.build.map(fetched))
   const libs = await Promise.all(views.run.filter((j) => /^(kotlin-stdlib|annotations-13|trove4j|kotlinx-coroutines-core)/.test(j.file)).map(fetched))
   const stdlib = libs.find((f) => f.includes('kotlin-stdlib'))
-  const theirs = engine !== 'zipline' ? null : abi ? path.join(await zipline(), 'classes.jar') : await fetched(jars(path.join(here, 'jars.txt')).run[0])
   const sdkJar = abi && path.join(sdk(), 'platforms', newest(path.join(sdk(), 'platforms')), 'android.jar')
-  const sources = [path.join(here, 'Main.kt'), path.join(android, 'main/kotlin/match/MatchSession.kt'), path.join(android, folder[engine], 'kotlin/match/MatchQuickJs.kt'),
-    ...(abi ? [] : ['Log', 'Context', 'JSONObject'].map((f) => path.join(here, 'jvm', f + '.kt')))]
+  const sources = [path.join(here, 'Main.kt'), path.join(android, 'main/kotlin/match/MatchSession.kt'), path.join(android, 'quickjs-ng/kotlin/match/MatchQuickJs.kt'),
+    ...(abi ? [] : ['Log', 'Context'].map((f) => path.join(here, 'jvm', f + '.kt')))]
   const key = crypto.createHash('sha256').update(sources.map((f) => fs.readFileSync(f, 'utf8')).join('\0')).digest('hex').slice(0, 12)
-  const at = path.join(work, [engine, abi ?? 'jvm', key].join('-'))
+  const at = path.join(work, [abi ?? 'jvm', key].join('-'))
   const jar = path.join(at, 'main.jar')
   if (!fs.existsSync(jar)) {
     fs.mkdirSync(at, { recursive: true })
     const r = run(java(), ['-Xmx1g', '-cp', [...tools, ...libs].join(path.delimiter), 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler', '-no-stdlib', '-no-reflect', '-nowarn',
-      '-Xskip-metadata-version-check', '-jvm-target', '17', '-cp', [stdlib, theirs, sdkJar].filter(Boolean).join(path.delimiter), '-d', jar + '.new.jar', ...sources])
+      '-Xskip-metadata-version-check', '-jvm-target', '17', '-cp', [stdlib, sdkJar].filter(Boolean).join(path.delimiter), '-d', jar + '.new.jar', ...sources])
     if (r) console.error(r)
     fs.renameSync(jar + '.new.jar', jar)
   }
-  if (!abi) return { cp: [jar, stdlib, theirs].filter(Boolean), libs: engine === 'ng' ? path.dirname(library(null, type)) : null }
+  if (!abi) return { cp: [jar, stdlib], libs: path.dirname(library(null, type)) }
   const dex = path.join(at, 'main-dex.jar')
   if (!fs.existsSync(dex)) {
     const tools = path.join(sdk(), 'build-tools')
-    run(java(), ['-Xmx1g', '-cp', path.join(tools, newest(tools), 'lib/d8.jar'), 'com.android.tools.r8.D8', '--release', '--min-api', '26', '--lib', sdkJar, '--output', dex, ...[jar, stdlib, theirs].filter(Boolean)])
+    run(java(), ['-Xmx1g', '-cp', path.join(tools, newest(tools), 'lib/d8.jar'), 'com.android.tools.r8.D8', '--release', '--min-api', '26', '--lib', sdkJar, '--output', dex, jar, stdlib])
   }
-  return { dex, so: engine === 'ng' ? library(abi, 'RelWithDebInfo') : path.join(await zipline(), 'jni', abi, 'libquickjs.so') }
+  return { dex, so: library(abi, 'RelWithDebInfo') }
 }
 
 /** The project's bundles and fixture cases as Main.kt reads them. */
@@ -164,59 +147,61 @@ function inputs() {
   return { at, ids, cases }
 }
 
-/** Puts everything where it runs; answers a function that runs Main there. */
-async function host(type, input) {
+/** Puts everything where it runs, on [device] or here; answers a function that runs Main there. */
+async function host(type, input, device) {
   if (!device) {
-    const programs = {}
-    for (const e of ENGINES) programs[e] = await program(e, null, type)
+    const p = await program(null, type)
     return {
       where: `JVM on ${os.type()} ${os.arch()}, not Android`,
-      main: (e, args) => run(java(), [...(programs[e].libs ? ['-Djava.library.path=' + programs[e].libs] : []), '-cp', programs[e].cp.join(path.delimiter), 'MainKt', args[0], e, input.at, ...args.slice(1)]),
+      main: (args) => run(java(), ['-Djava.library.path=' + p.libs, '-cp', p.cp.join(path.delimiter), 'MainKt', args[0], input.at, ...args.slice(1)]),
       read: (f) => fs.readFileSync(f, 'utf8'),
-      out: (name) => path.join(input.at, name),
+      out: path.join(input.at, 'answers.txt'),
       done: () => {},
     }
   }
   const adb = (...args) => run('adb', ['-s', device, ...args])
   const prop = (k) => adb('shell', 'getprop', k).trim()
   const abi = opt('abi', prop('ro.product.cpu.abi'))
+  const p = await program(abi, type)
   const at = '/data/local/tmp/match-quickjs'
   adb('shell', 'rm', '-rf', at)
   adb('shell', 'mkdir', '-p', at)
   adb('push', input.at, at + '/inputs')
-  for (const e of ENGINES) {
-    const p = await program(e, abi, type)
-    adb('shell', 'mkdir', '-p', at + '/' + e)
-    adb('push', p.dex, `${at}/${e}/main.jar`)
-    adb('push', p.so, `${at}/${e}/`)
-    adb('shell', 'chmod', '444', `${at}/${e}/main.jar`) // Android 14 loads no dex it could write
-  }
+  adb('push', p.dex, at + '/main.jar')
+  adb('push', p.so, at + '/')
+  adb('shell', 'chmod', '444', at + '/main.jar') // Android 14 loads no dex it could write
   return {
     where: `${prop('ro.product.model')}, Android ${prop('ro.build.version.release')}, ${abi}` + (prop('ro.kernel.qemu') === '1' || prop('ro.boot.qemu') === '1' ? ' (EMULATOR, not a phone)' : ''),
-    main: (e, args) => adb('shell', `CLASSPATH=${at}/${e}/main.jar app_process -Djava.library.path=${at}/${e} /system/bin MainKt ${args[0]} ${e} ${at}/inputs ${args.slice(1).join(' ')}`),
+    main: (args) => adb('shell', `CLASSPATH=${at}/main.jar app_process -Djava.library.path=${at} /system/bin MainKt ${args[0]} ${at}/inputs ${args.slice(1).join(' ')}`),
     read: (f) => adb('shell', 'cat', f),
-    out: (name) => at + '/' + name,
+    out: at + '/answers.txt',
     done: () => adb('shell', 'rm', '-rf', at),
   }
 }
 
 async function test() {
   const input = inputs()
-  const h = await host('Debug', input)
-  console.log(h.where)
-  try {
-    for (const e of ENGINES) console.log(e.padEnd(8) + 'contract: ' + h.main(e, ['contract']).trim())
-    if (!input.ids.length) return console.log('no --project: no bundles were replayed')
-    const said = ENGINES.map((e) => { h.main(e, ['replay', h.out(e + '.txt')]); return h.read(h.out(e + '.txt')).split('\n') })
-    const differ = said[0].flatMap((l, i) => (l === said[1][i] ? [] : [[l, said[1][i]]]))
-    const errors = said[1].filter((l) => l.includes('\tthrows: ')).length
-    console.log(`${input.ids.length} bundles, ${input.cases} cases: ${said[0].length - 1} answers, ${differ.length} differ, ${errors} are errors`)
-    for (const [a, b] of differ.slice(0, 5)) {
-      const i = [...a].findIndex((c, i) => c !== b?.[i])
-      console.log(`  ${a.split('\t')[0]}\n    zipline    …${a.slice(Math.max(0, i - 60), i + 100)}\n    quickjs-ng …${b?.slice(Math.max(0, i - 60), i + 100)}`)
-    }
-    if (differ.length || said[0].length !== said[1].length) process.exitCode = 1
-  } finally { h.done() }
+  const said = []
+  for (const on of device ? [null, device] : [null]) {
+    const h = await host('Debug', input, on)
+    try {
+      console.log(h.where + '\ncontract: ' + h.main(['contract']).trim())
+      if (!input.ids.length) continue
+      h.main(['replay', h.out])
+      said.push(h.read(h.out).trimEnd().split('\n'))
+    } finally { h.done() }
+  }
+  if (!input.ids.length) return console.log('no --project: no bundles were replayed')
+  const [here, there = here] = said
+  const errors = there.filter((l) => l.includes('\tthrows: '))
+  const differ = here.flatMap((l, i) => (l === there[i] ? [] : [[l, there[i] ?? '']]))
+  console.log(`${input.ids.length} bundles, ${input.cases} cases: ${there.length} answers, ${errors.length} are errors` + (device ? `, ${differ.length} differ from this computer's` : ''))
+  for (const l of errors.slice(0, 5)) console.log('  ' + l.slice(0, 300))
+  for (const [a, b] of differ.slice(0, 5)) {
+    const i = Math.max(0, [...a].findIndex((c, i) => c !== b[i]) - 60)
+    console.log(`  ${a.split('\t')[0]}\n    here  …${a.slice(i, i + 160)}\n    there …${b.slice(i, i + 160)}`)
+  }
+  if (errors.length || differ.length || here.length !== there.length) process.exitCode = 1
 }
 
 const median = (l) => { const s = [...l].sort((a, b) => a - b); return s.length % 2 ? s[s.length >> 1] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2 }
@@ -224,16 +209,14 @@ const median = (l) => { const s = [...l].sort((a, b) => a - b); return s.length 
 async function bench() {
   const input = inputs()
   if (!input.ids.length) throw new Error('bench needs --project <dir> with bundles and fixtures')
-  const h = await host('Release', input)
+  const h = await host('Release', input, device)
   const rounds = Number(opt('rounds', 5)), samples = Number(opt('samples', 10))
   const got = {}
   try {
     for (let r = 0; r < rounds; r++) {
-      for (const e of r % 2 ? [...ENGINES].reverse() : ENGINES) {
-        for (const line of h.main(e, ['bench', samples]).split('\n')) {
-          const [what, id, list] = line.split('\t')
-          if (list) (((got[what] ??= {})[id] ??= {})[e] ??= []).push(...list.trim().split(' ').map(Number))
-        }
+      for (const line of h.main(['bench', samples]).split('\n')) {
+        const [what, id, list] = line.split('\t')
+        if (list) ((got[what] ??= {})[id] ??= []).push(...list.trim().split(' ').map(Number))
       }
       console.error(`round ${r + 1} of ${rounds}`)
     }
@@ -242,10 +225,9 @@ async function bench() {
   const names = { start: 'start and first screen', facts: 'new facts and redraw', tap: 'tap and redraw', memory: 'native memory a session' }
   const rows = {}
   for (const [what, byApp] of Object.entries(got)) {
-    const m = Object.values(byApp).map((a) => ENGINES.map((e) => median(a[e])))
-    const ratios = m.map(([z, n]) => n / z)
-    const shown = (i) => (what === 'memory' ? (median(m.map((x) => x[i])) / 1024).toFixed(0) + ' KB' : (median(m.map((x) => x[i])) / 1e6).toFixed(3) + ' ms')
-    rows[names[what]] = { apps: m.length, zipline: shown(0), 'quickjs-ng': shown(1), ratio: Math.exp(ratios.reduce((a, r) => a + Math.log(r), 0) / ratios.length).toFixed(2), range: Math.min(...ratios).toFixed(2) + '-' + Math.max(...ratios).toFixed(2) }
+    const m = Object.values(byApp).map(median)
+    const shown = (n) => (what === 'memory' ? (n / 1024).toFixed(0) + ' KB' : (n / 1e6).toFixed(3) + ' ms')
+    rows[names[what]] = { apps: m.length, median: shown(median(m)), least: shown(Math.min(...m)), most: shown(Math.max(...m)) }
   }
   console.table(rows)
   if (opt('json')) fs.writeFileSync(opt('json'), JSON.stringify({ where: h.where, rounds, samples, ns: got }))

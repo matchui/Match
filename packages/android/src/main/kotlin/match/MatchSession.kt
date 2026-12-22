@@ -1,6 +1,6 @@
 package match
 
-/** One bundle's session, whatever JavaScript engine runs it (match.MatchQuickJs in packages/android/src/quickjs, or the
+/** One bundle's session, whatever JavaScript engine runs it (match.MatchQuickJs in packages/android/src/quickjs-ng, or the
  *  app's own core). Main thread only. */
 interface MatchSession : AutoCloseable {
     fun screenJson(part: String = ""): String

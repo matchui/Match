@@ -2,8 +2,8 @@ package match
 
 import android.content.Context
 
-// Runs bundles in quickjs-ng, built from this repository: the same class as in src/quickjs (zipline's QuickJS), so an app
-// has one of the two source folders. This one needs no library, but the app builds ../cpp/CMakeLists.txt (docs/ADOPTION.md).
+// Runs bundles in quickjs-ng. A source folder of its own because the app builds the engine with it: ../cpp/CMakeLists.txt
+// (docs/ADOPTION.md). An app with its own core (a Rust one) leaves it out.
 
 class MatchQuickJs private constructor(private var handle: Long) : MatchSession {
     companion object {

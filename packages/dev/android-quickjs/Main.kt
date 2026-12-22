@@ -4,10 +4,10 @@ import java.io.DataInputStream
 import java.io.File
 import kotlin.system.exitProcess
 
-// What run.mjs runs, on a JVM or on Android (app_process), against whichever of the two MatchQuickJs it was compiled with:
-//   contract <engine> <dir>          what MatchSession promises, asked of contract.js
-//   replay   <engine> <dir> <out>    every fixture case of every bundle: what each call answers, written to <out>
-//   bench    <engine> <dir> <n>      nanoseconds per operation, n samples of each app
+// What run.mjs runs, on a JVM or on Android (app_process), against match.MatchQuickJs:
+//   contract <dir>          what MatchSession promises, asked of contract.js
+//   replay   <dir> <out>    every fixture case of every bundle: what each call answers, written to <out>
+//   bench    <dir> <n>      nanoseconds per operation, n samples of each app
 
 private class Case(val name: String, val part: String, val facts: String, val config: List<Pair<String, String>>, val steps: List<Triple<String, String, String>>)
 private class App(val id: String, val code: String, val cases: List<Case>)
@@ -106,7 +106,7 @@ private fun bench(dir: File, samples: Int) {
     }
 }
 
-private class Contract(private val ng: Boolean, private val code: String) {
+private class Contract(private val code: String) {
     var failed = 0
     var passed = 0
     private fun same(what: String, want: Any?, got: Any?) {
@@ -133,12 +133,10 @@ private class Contract(private val ng: Boolean, private val code: String) {
             }
             same("part", "part 🥾x", screenJson("🥾x"))
             same("long text", 200000 * 4, screenJson("big").length)
-            if (ng) {
-                same("half a pair out", "\ud83e", screenJson("surrogate"))
-                update("{\"text\":\"a\\u0000b\"}")
-                same("a zero", "a\u0000b", screenJson("echo"))
-                tap("arg", "\udc00!"); same("half a pair in", true, log().endsWith("\udc00!"))
-            }
+            same("half a pair out", "\ud83e", screenJson("surrogate"))
+            update("{\"text\":\"a\\u0000b\"}")
+            same("a zero", "a\u0000b", screenJson("echo"))
+            tap("arg", "\udc00!"); same("half a pair in", true, log().endsWith("\udc00!"))
         }
         with("answers") {
             same("theme", """{"light":{"tint":"#0a0"},"name":"ธีม 🎨"}""", themeJson)
@@ -173,17 +171,17 @@ private class Contract(private val ng: Boolean, private val code: String) {
             tap("true", ""); same("its callback ran", "ran", log())
         }
         with("promises") { same("an endless queue gives up", true, tap("endless", "")); same("and goes on", true, tap("true", "")) }
-        if (ng) with("await") {
+        with("await") {
             tap("await", ""); same("await", "start,got 🥾,caught no,of1,of2", log()); same("its command", """[{"c":"awaited"}]""", commandsJson())
         }
         with("errors") {
             val e = thrown { screenJson("throw") }
             same("message", "screen 🥾 broke", e?.message)
             same("frames", listOf("namedFunction", "screenJson"), e?.stackTrace?.filter { it.className == "JavaScript" }?.map { it.methodName }?.take(2))
-            if (ng) same("file and line", "contract.js:" + (code.lines().indexOfFirst { "broke" in it } + 1), e!!.stackTrace[0].let { it.fileName + ":" + it.lineNumber })
+            same("file and line", "contract.js:" + (code.lines().indexOfFirst { "broke" in it } + 1), e!!.stackTrace[0].let { it.fileName + ":" + it.lineNumber })
             same("words", "just words 🥾", thrown { screenJson("throwString") }?.message)
-            if (ng) same("null", "null", thrown { screenJson("throwNull") }?.message) // takes the process down in zipline 1.20.1
-            if (ng) same("an error that throws", "JavaScript error", thrown { screenJson("throwEvil") }?.message)
+            same("null", "null", thrown { screenJson("throwNull") }?.message)
+            same("an error that throws", "JavaScript error", thrown { screenJson("throwEvil") }?.message)
             same("not a string", true, thrown { screenJson("number") } != null)
             same("tap", "tap x", thrown { tap("throw", "x") }?.message)
             same("config", "config 1", thrown { config("throw", "1") }?.message)
@@ -212,9 +210,8 @@ private class Contract(private val ng: Boolean, private val code: String) {
         val s = open(); s.close(); s.close()
         same("closed", true, thrown { s.screenJson() } != null)
 
-        // booted deep in one thread's stack, used on another, and the other way round; zipline's measures its stack from
-        // the thread it booted on
-        if (ng) threads()
+        // booted deep in one thread's stack, used on another, and the other way round
+        threads()
         repeat(300) { open().use { b -> b.tap("then", ""); b.screenJson("emoji"); thrown { b.screenJson("throw") } } }
         val depth = open().use { it.screenJson("depth") + " calls deep, " + it.screenJson("depthMap") + " through map()" }
         println("$passed passed, $failed failed; $depth")
@@ -234,11 +231,11 @@ private class Contract(private val ng: Boolean, private val code: String) {
 }
 
 fun main(args: Array<String>) {
-    val (what, engine, dir) = args
+    val (what, dir) = args
     when (what) {
-        "contract" -> Contract(engine == "ng", File(dir, "contract.js").readText()).let { it.run(); if (it.failed > 0) exitProcess(1) }
-        "replay" -> replay(File(dir), File(args[3]))
-        "bench" -> bench(File(dir), args[3].toInt())
+        "contract" -> Contract(File(dir, "contract.js").readText()).let { it.run(); if (it.failed > 0) exitProcess(1) }
+        "replay" -> replay(File(dir), File(args[2]))
+        "bench" -> bench(File(dir), args[2].toInt())
     }
     System.out.flush()
     exitProcess(0) // app_process keeps binder threads
