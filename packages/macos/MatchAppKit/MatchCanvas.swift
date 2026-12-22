@@ -19,7 +19,7 @@ import CoreText
                        blue: CGFloat(n & 255) / 255, alpha: 1)
     }
 
-    init(_ node: MatchNode, width: CGFloat) {
+    init(_ node: MatchNode, width: CGFloat, truncateMiddle: Bool = false) {
         fill = Self.color(node.bg)
         radius = CGFloat(node.radius ?? 0)
         let x = CGFloat(node.padX ?? node.pad ?? 0)
@@ -31,7 +31,7 @@ import CoreText
         let horizontal: Bool, nodes: [MatchNode], gap: CGFloat, align: String?
         switch node.kind {
         case .text(let t):
-            let font = NSFont.systemFont(ofSize: CGFloat(t.size ?? 14), weight: t.weight == "semibold" ? .semibold : .regular)
+            let font = NSFont.systemFont(ofSize: CGFloat(t.size ?? 14), weight: t.weight == "semibold" ? .semibold : t.weight == "medium" ? .medium : .regular)
             let value = t.literal ?? ""
             label = value
             let string = NSAttributedString(string: value, attributes: [
@@ -48,7 +48,7 @@ import CoreText
             line = text
             if intrinsic > available {
                 let token = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: string.attributes(at: 0, effectiveRange: nil)))
-                line = CTLineCreateTruncatedLine(text, available, .end, token)
+                line = CTLineCreateTruncatedLine(text, available, truncateMiddle ? .middle : .end, token)
             }
             return
         case .row(let r):
@@ -135,6 +135,9 @@ import CoreText
 @MainActor public final class MatchCanvas: NSView {
     public override var isFlipped: Bool { true }
     private var column: [MatchBox] = []
+    private var source: [MatchNode] = []
+    private var measuredWidth: CGFloat = -1
+    func columnBox(at index: Int) -> MatchBox { column[index] }
     private var rows: [Int: MatchBox] = [:]
     private var range = 0..<0
     private var count = 0
@@ -147,20 +150,52 @@ import CoreText
     public func set(_ nodes: [MatchNode], width: CGFloat, count: Int = 0, rowHeight: CGFloat = 1,
                     provide: ((Range<Int>) -> [MatchNode])? = nil) {
         precondition(width > 0 && count >= 0 && rowHeight > 0 && (count == 0 || provide != nil))
+        updateColumn(nodes, width: width)
         self.count = count
         self.rowHeight = rowHeight
         self.provide = provide
-        rows.removeAll()
-        range = 0..<0
-        top = 0
-        column = nodes.map { node in
-            let box = MatchBox(node, width: width)
-            box.frame.origin.y = top
-            top += box.frame.height
-            return box
-        }
+        if provide != nil { needsDisplay = true }
         setFrameSize(NSSize(width: width, height: top + CGFloat(count) * rowHeight))
-        needsDisplay = true
+    }
+
+    /// Update only the content when the enclosing layout owns the frame.
+    /// A new provider may return different data even for the same range.
+    public func updateColumn(_ nodes: [MatchNode], width: CGFloat) {
+        precondition(width > 0 && width.isFinite)
+        let sameWidth = measuredWidth == width
+        guard !sameWidth || nodes != source || provide != nil else { return }
+        if provide != nil {
+            provide = nil
+            count = 0
+            rows.removeAll()
+            range = 0..<0
+            needsDisplay = true
+        }
+        var y: CGFloat = 0
+        var next: [MatchBox] = []
+        next.reserveCapacity(nodes.count)
+        for (index, node) in nodes.enumerated() {
+            let old = index < column.count ? column[index] : nil
+            let reuse = sameWidth && old != nil && source[index] == node
+            let box: MatchBox
+            if reuse, let old {
+                box = old
+            } else {
+                box = MatchBox(node, width: width)
+            }
+            if !reuse || box.frame.minY != y {
+                if let old { setNeedsDisplay(old.frame) }
+                box.frame.origin.y = y
+                setNeedsDisplay(box.frame)
+            }
+            next.append(box)
+            y += box.frame.height
+        }
+        for old in column.dropFirst(nodes.count) { setNeedsDisplay(old.frame) }
+        source = nodes
+        column = next
+        measuredWidth = width
+        top = y
     }
 
     func prepare(_ viewport: CGRect) {
