@@ -250,7 +250,9 @@ struct MUPageSpec: Equatable {
             barBack = s.backAction
             var lead = barItems(s.toolbar?.lead)
             if s.backAction != nil {
-                let item = UIBarButtonItem(image: UIImage(systemName: "chevron.backward"), primaryAction: UIAction { [weak self] _ in
+                // The action carries the title and the image: an item takes its look from its primary action (iOS 27
+                // draws nothing for an empty one), and iPhone Duo's side bar wants both.
+                let item = UIBarButtonItem(primaryAction: UIAction(title: MUHost.backButtonLabel(), image: UIImage(systemName: "chevron.backward")) { [weak self] _ in
                     if let self, let back = self.spec.backAction { self.ctx.onTap(back, "") }
                 })
                 item.accessibilityLabel = MUHost.backButtonLabel()
@@ -304,22 +306,33 @@ struct MUPageSpec: Equatable {
         layoutContent()
     }
 
+    /// The safe area at the left and right, as last laid out.
+    private var sides: [CGFloat] = [0, 0]
+
     private func layoutContent() {
         let b = view.bounds
         let safe = view.safeAreaInsets
+        if sides != [safe.left, safe.right] {
+            sides = [safe.left, safe.right]
+            ctx.onSafeArea?()
+        }
         backdrop.frame = b
         backView?.place(b)
+        // The content stays clear of the bars and cameras at the sides (iPhone Duo, a phone on its side);
+        // the background and `back` fill the screen under them.
+        let x = safe.left, w = max(0, b.width - safe.left - safe.right)
 
-        let footH = footCol.isEmpty ? 0 : footCol.layout(width: b.width)
-        footBox.frame = CGRect(x: 0, y: b.height - safe.bottom - keyboardInset - footH, width: b.width, height: footH)
+        let footH = footCol.isEmpty ? 0 : footCol.layout(width: w)
+        footBox.frame = CGRect(x: x, y: b.height - safe.bottom - keyboardInset - footH, width: w, height: footH)
         footBox.isHidden = footCol.isEmpty
-        let headH = headCol.isEmpty ? 0 : headCol.layout(width: b.width)
-        headBox.frame = CGRect(x: 0, y: safe.top, width: b.width, height: headH)
+        let headH = headCol.isEmpty ? 0 : headCol.layout(width: w)
+        headBox.frame = CGRect(x: x, y: safe.top, width: w, height: headH)
         headBox.isHidden = headCol.isEmpty
 
         switch spec.mode {
         case .scroll:
-            if scroll.frame != b { scroll.frame = b }
+            let frame = CGRect(x: x, y: 0, width: w, height: b.height)
+            if scroll.frame != frame { scroll.frame = frame }
             // A floating bar (`barOver`) gives the content the full height: it starts under the bar.
             let floating = (spec.barOver ?? 0) > 0
             let adjust: UIScrollView.ContentInsetAdjustmentBehavior = floating ? .never : .always
@@ -327,8 +340,8 @@ struct MUPageSpec: Equatable {
             if scroll.contentInset.top != headH { scroll.contentInset.top = headH }
             let bottomInset = floating ? safe.bottom + keyboardInset : keyboardInset
             if scroll.contentInset.bottom != bottomInset { scroll.contentInset.bottom = bottomInset }
-            let h = scrollCol.layout(width: b.width, visible: scroll.bounds)
-            let size = CGSize(width: b.width, height: h)
+            let h = scrollCol.layout(width: w, visible: scroll.bounds)
+            let size = CGSize(width: w, height: h)
             if scroll.contentSize != size { scroll.contentSize = size }
             if !ctx.fxNodes.isEmpty {
                 if ctx.fxScrollY == nil {
@@ -341,10 +354,10 @@ struct MUPageSpec: Equatable {
             // the content ends above the foot and the keyboard: a list of its own inside must not run under them
             fitBox.frame = b.inset(by: safe).inset(by: UIEdgeInsets(top: 0, left: 0, bottom: min(keyboardInset, max(0, b.height - safe.top - safe.bottom)), right: 0))
             if footH > 0 { fitCol.insets.bottom = max(96, footH + 8) }
-            fitCol.layout(width: b.width, height: fitBox.bounds.height)
+            fitCol.layout(width: w, height: fitBox.bounds.height)
         case .pinned:
-            fitBox.frame = CGRect(x: 0, y: safe.top, width: b.width, height: max(0, b.height - safe.top - safe.bottom - footH - 8))
-            fitCol.layout(width: b.width, height: fitBox.bounds.height)
+            fitBox.frame = CGRect(x: x, y: safe.top, width: w, height: max(0, b.height - safe.top - safe.bottom - footH - 8))
+            fitCol.layout(width: w, height: fitBox.bounds.height)
         case .form, .list:
             break
         }
@@ -380,7 +393,8 @@ struct MUPageSpec: Equatable {
                 var img = MU.image(MU.sfSymbol(b.icon))
                 // An explicit colour is baked into the symbol: the bar drops item tints while a search bar is attached.
                 if let c = b.tone == "red" ? UIColor.systemRed : MU.color(b.color) { img = img?.withTintColor(c, renderingMode: .alwaysOriginal) }
-                let action = UIAction(title: b.label?.renderedString ?? "", image: img) { _ in
+                // An icon's spoken name is its title too: iPhone Duo's overflow menu shows titles.
+                let action = UIAction(title: b.label?.renderedString ?? (img == nil ? "" : n.a11yLabel ?? ""), image: img) { _ in
                     if let href = b.href, let url = URL(string: href) { UIApplication.shared.open(url) } else if let tap { ctx.onTap(tap.action, tap.arg) }
                 }
                 let item: UIBarButtonItem
@@ -525,8 +539,10 @@ struct MUPageSpec: Equatable {
 
     public override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        let b = view.bounds
-        backdrop.frame = b
+        backdrop.frame = view.bounds
+        // clear of the bars and cameras at the sides, like the screen under it
+        let safe = view.safeAreaInsets
+        let b = view.bounds.inset(by: UIEdgeInsets(top: 0, left: safe.left, bottom: 0, right: safe.right))
         scroll.frame = b
         let pad: CGFloat = sheet.bleed == true ? 0 : 18
         var y = pad
@@ -614,6 +630,7 @@ struct MUPageSpec: Equatable {
         ctx.presenter = self
         ctx.onTap = { [weak self] a, b in self?.model.tap(a, b) }
         ctx.invalidate = { [weak self] in self?.invalidateAll() }
+        ctx.onSafeArea = { [weak self] in DispatchQueue.main.async { self?.reportEnv() } }
         model.onChange = { [weak self] in self?.modelChanged() }
     }
 
@@ -662,17 +679,35 @@ struct MUPageSpec: Equatable {
         reportEnv()
     }
 
+    /// The shown page's safe area at the sides (its bars are there on iPhone Duo), in this view's terms.
+    private func sideInsets() -> (left: CGFloat, right: CGFloat) {
+        let own = view.safeAreaInsets
+        guard let shown = allScreens().first(where: { $0.viewIfLoaded?.window != nil })?.view.safeAreaInsets else { return (own.left, own.right) }
+        return (max(own.left, shown.left), max(own.right, shown.right))
+    }
+
+    /// Where a partly folded iPhone Duo's crease crosses this view; nil when flat, closed, or on any other device.
+    private func foldFrame() -> CGRect? {
+        #if compiler(>=6.4.2)
+        if #available(iOS 27.1, *) { return view.reservedRegions(kind: .division).first(where: \.isActive)?.frame }
+        #endif
+        return nil
+    }
+
     private func reportEnv() {
         let size = view.bounds.size
         guard size.width > 0 else { return }
+        let sides = sideInsets(), fold = foldFrame()
         let dark = traitCollection.userInterfaceStyle != .light
-        let key = "\(size)|\(view.safeAreaInsets)|\(dark)|\(traitCollection.preferredContentSizeCategory.rawValue)"
+        let regular = traitCollection.horizontalSizeClass == .regular
+        let safe = UIEdgeInsets(top: view.safeAreaInsets.top, left: sides.left, bottom: view.safeAreaInsets.bottom, right: sides.right)
+        let key = "\(size)|\(safe)|\(String(describing: fold))|\(regular)|\(dark)|\(traitCollection.preferredContentSizeCategory.rawValue)"
         guard key != envKey else { return }
         envKey = key
-        model.setEnv(size: size, safeArea: view.safeAreaInsets, dark: dark,
+        model.setEnv(size: size, safeArea: safe, fold: fold, dark: dark,
                      dynamicType: MatchEnv.dynamicTypeName(traitCollection.preferredContentSizeCategory),
                      reduceMotion: UIAccessibility.isReduceMotionEnabled,
-                     regular: traitCollection.horizontalSizeClass == .regular)
+                     regular: regular)
     }
 
     private func allScreens() -> [MUScreenController] {

@@ -2311,6 +2311,9 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
           h: 844,
           top: 59,
           bottom: 34,
+          left: 0,
+          right: 0,
+          fold: null,
           scheme: 'dark',
           dynamicType: 'large',
           reduceMotion: false,
@@ -2593,6 +2596,12 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
                 h,
                 top,
                 bottom,
+                // a host too old to send these has nothing at the sides
+                left: Number(v.left) || 0,
+                right: Number(v.right) || 0,
+                fold: v.fold && Number(v.fold.w) >= 0 && Number(v.fold.h) >= 0
+                  ? { x: Number(v.fold.x) || 0, y: Number(v.fold.y) || 0, w: Number(v.fold.w), h: Number(v.fold.h) }
+                  : null,
                 ...(v.scheme === 'light' || v.scheme === 'dark' ? { scheme: v.scheme } : {}),
                 ...(typeof v.dynamicType === 'string' ? { dynamicType: v.dynamicType } : {}),
                 ...(typeof v.reduceMotion === 'boolean' ? { reduceMotion: v.reduceMotion } : {}),

@@ -102,6 +102,13 @@ export interface MatchEnv {
   h: number;
   top: number;
   bottom: number;
+  /** What the bars and cameras take at the sides: 0 on an upright phone, the side bar on iPhone Duo. The host keeps
+   *  the content clear of them: `w - left - right` is the width it gets. */
+  left: number;
+  right: number;
+  /** Where the crease of a partly folded iPhone Duo crosses the screen; null when flat, closed, or no foldable.
+   *  Taller than wide: it divides left from right. Nothing to read or tap belongs on it. */
+  fold: { x: number; y: number; w: number; h: number } | null;
   scheme: 'light' | 'dark';
   dynamicType: string;
   reduceMotion: boolean;

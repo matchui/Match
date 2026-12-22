@@ -224,8 +224,10 @@ open class MUPageController: UIViewController {
     private func layoutContent() {
         let bounds = view.bounds
         guard bounds.width > 0 else { return }
-        let inner = min(pageOptions.maxContentWidth, max(0, bounds.width - 2 * horizontalPadding))
-        let pad = (bounds.width - inner) / 2, vpad = verticalPadding
+        // clear of the bars and cameras at the sides (iPhone Duo, a phone on its side)
+        let safe = view.safeAreaInsets, width = max(0, bounds.width - safe.left - safe.right)
+        let inner = min(pageOptions.maxContentWidth, max(0, width - 2 * horizontalPadding))
+        let pad = safe.left + (width - inner) / 2, vpad = verticalPadding
         var footTop = bounds.height
         if showsPinnedFoot {
             let h = footView.height(forWidth: inner)

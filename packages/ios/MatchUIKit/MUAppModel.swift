@@ -264,16 +264,19 @@ public final class MUAppModel {
     public func setEnv(
         size: CGSize,
         safeArea: UIEdgeInsets,
+        fold: CGRect? = nil,
         dark: Bool,
         dynamicType: String,
         reduceMotion: Bool,
         regular: Bool
     ) {
-        let obj: [String: Any] = [
+        var obj: [String: Any] = [
             "w": Double(size.width),
             "h": Double(size.height),
             "top": Double(safeArea.top),
             "bottom": Double(safeArea.bottom),
+            "left": Double(safeArea.left),
+            "right": Double(safeArea.right),
             "scheme": dark ? "dark" : "light",
             "dynamicType": dynamicType,
             "reduceMotion": reduceMotion,
@@ -281,6 +284,7 @@ public final class MUAppModel {
             "locale": Locale.current.identifier,
             "rtl": Locale.Language(identifier: Locale.current.identifier).characterDirection == .rightToLeft,
         ]
+        if let fold { obj["fold"] = ["x": Double(fold.minX), "y": Double(fold.minY), "w": Double(fold.width), "h": Double(fold.height)] }
         guard let data = try? JSONSerialization.data(withJSONObject: obj),
               let json = String(data: data, encoding: .utf8) else { return }
         currentEnvJson = json

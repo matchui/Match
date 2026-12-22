@@ -227,6 +227,8 @@ public final class MatchAppModel: ObservableObject {
             "h": Double(size.height),
             "top": Double(safeArea.top),
             "bottom": Double(safeArea.bottom),
+            "left": Double(safeArea.leading),
+            "right": Double(safeArea.trailing),
             "scheme": scheme == .light ? "light" : "dark",
             "dynamicType": String(describing: dynamicType),
             "reduceMotion": reduceMotion,

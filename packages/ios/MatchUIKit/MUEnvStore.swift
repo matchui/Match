@@ -23,7 +23,7 @@ public final class MatchEnv: @unchecked Sendable {
     public var json: String { lock.lock(); defer { lock.unlock() }; return value }
 
     private struct Wire: Encodable {
-        let w: Int, h: Int, top: Int, bottom: Int
+        let w: Int, h: Int, top: Int, bottom: Int, left: Int, right: Int
         let scheme: String, dynamicType: String, reduceMotion: Bool, sizeClass: String, locale: String, rtl: Bool
     }
 
@@ -72,6 +72,7 @@ public final class MatchEnv: @unchecked Sendable {
         }
         let wire = Wire(
             w: Int(m.size.width), h: Int(m.size.height), top: Int(m.insets.top), bottom: Int(m.insets.bottom),
+            left: Int(m.insets.left), right: Int(m.insets.right),
             scheme: dark ? "dark" : "light",
             dynamicType: Self.dynamicTypeName(contentSizeCategory),
             reduceMotion: UIAccessibility.isReduceMotionEnabled,

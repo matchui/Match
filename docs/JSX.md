@@ -119,6 +119,22 @@ function LiveCard() {
 
 ---
 
+## Wide screens, bars at the side, the fold
+
+`useEnv()` tells a screen where it is drawn. On iPhone Duo the system puts the bars at the side; the host keeps the
+content clear of them (`back` and the background still fill the screen).
+
+| Field | What it is |
+|---|---|
+| `sizeClass` | `"regular"` on an open iPhone Duo and on tablets: show a second pane, not a stretched one. |
+| `left`, `right` | What bars and cameras take at the sides, 0 on an upright phone. The content is `w - left - right` wide. |
+| `fold` | `{x, y, w, h}` of the crease while an iPhone Duo is half folded, else null (UIKit host, iOS 27.1). Keep words and buttons off it. |
+
+Hosts older than these fields leave them at 0 and null. Give a toolbar `Button` an `icon` and an `a11yLabel`: a text-only
+button stays in the horizontal bar, and the label is its title in the overflow menu.
+
+---
+
 ## Sizing, materials and scroll chrome
 
 All fields are optional.

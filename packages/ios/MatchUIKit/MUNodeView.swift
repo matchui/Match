@@ -29,6 +29,8 @@ struct MUEnv: Equatable {
     var requestedAnim: String?
     /// Called when a node needs a new layout pass outside a screen update (async image, text field growth).
     var invalidate: () -> Void = {}
+    /// Called when a page's safe area at the sides changed (its bars moved there or away).
+    var onSafeArea: (() -> Void)?
     /// The palette of this host. Node views make it current before they resolve a colour, font or icon,
     /// so hosts with different themes can live side by side.
     public var theme = MUTheme.standard
