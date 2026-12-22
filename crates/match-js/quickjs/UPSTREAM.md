@@ -6,3 +6,5 @@
 - Only the core engine sources are vendored (quickjs.c, dtoa.c, libregexp.c,
   libunicode.c and their headers). quickjs-libc, qjs/qjsc and the test files
   are not: the engine here only evaluates OTA Match JSX bundles.
+- Built by `crates/match-js/build.rs` for the dev tools, and by
+  `packages/android/src/quickjs-ng/cpp/CMakeLists.txt` for Android apps.

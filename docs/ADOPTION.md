@@ -178,6 +178,18 @@ Who owns which piece of UI, and the rules for alerts, popups and glass: [NATIVE_
 
 `MVBundleView` (`match/views/MVBundleView.kt`) runs one bundle: its session, timers, environment, app-wide verbs with their answers, and the colours the bundle declares. `MatchQuickJs` runs the JavaScript; it is a source folder of its own (`packages/android/src/quickjs/kotlin`) because it needs `app.cash.zipline:zipline-android:1.20.1`. An app with its own core implements `MatchSession` instead.
 
+`packages/android/src/quickjs-ng/kotlin` is the same `match.MatchQuickJs` on the quickjs-ng vendored in `crates/match-js/quickjs`. An app compiles in one of the two folders; nothing else in it changes. This one takes no library, but the app builds the engine from source, so it needs an NDK and CMake:
+
+```kotlin
+android {
+    defaultConfig { ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64") } }
+    externalNativeBuild { cmake { path = file("<match>/packages/android/src/quickjs-ng/cpp/CMakeLists.txt") } }
+    sourceSets["main"].kotlin.directories += listOf("<match>/packages/android/src/main/kotlin", "<match>/packages/android/src/quickjs-ng/kotlin")
+}
+```
+
+R8 must keep the names of native methods, as Android's default `proguard-android-optimize.txt` does. Zipline stays the default until quickjs-ng has been measured on phones. Differences a bundle can see: `await` continues (it never does in zipline's; the callbacks of `request` still belong in `.then`), callbacks queued while the bundle starts run before its first config, and JavaScript may nest about a tenth less deep in the same 512 KB of stack. `packages/dev/android-quickjs/run.mjs` compares the two engines on an app's bundles and fixtures, on this computer or on a device.
+
 ```kotlin
 val view = MVBundleView(this, "home", MatchQuickJs.open(this, "home")!!) { name, fields -> handle(name, fields) }
 view.give(factsJson)

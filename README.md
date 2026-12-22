@@ -4,7 +4,7 @@
 
 - **One wire contract (`MatchScreen` v1 JSON):** zero prose, zero hardcoded pixels — semantic nodes, tones, icons, catalog keys, and rounded `Num` tuples.
 - **Declarative JSX (`@matchui/jsx`):** author screens in TypeScript/JSX (`useState`, `useMemo`, `useRef`, closure `onTap`, typed catalog keys, typed config decoders) and compile to ~20–40 KB ES2019 bundles.
-- **OTA delivery (`@matchui/server`):** apps ship compiled-in bundles for instant offline cold start and refresh over the air with ETag / SHA-256 verification, per-app targeting and runtime fault quarantine. iOS runs bundles in JavaScriptCore; Android runs them in QuickJS (zipline).
+- **OTA delivery (`@matchui/server`):** apps ship compiled-in bundles for instant offline cold start and refresh over the air with ETag / SHA-256 verification, per-app targeting and runtime fault quarantine. iOS runs bundles in JavaScriptCore; Android runs them in QuickJS (zipline by default; quickjs-ng can be chosen instead).
 - **Shared persistent state (`crates/match-data`):** Match Data provides a single typed document store across iOS and Android so screens read and update stored records identically on both platforms.
 - **Compile-time schema codegen (`@matchui/codegen`):** generates exhaustive Swift and Kotlin types from your app's `match-ui-schema.json`.
 - **Fast dev loop (`@matchui/dev`):** headless web renderer, native iOS (Mac Catalyst) and Android (layoutlib) pictures and parity diffs without building the apps.

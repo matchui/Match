@@ -15,7 +15,7 @@ bundle ships inside the app and can be updated over the air.
         └── served over the air by @matchui/server   (DEV_SERVER.md, OTA_TARGETING.md)
         ▼
 iOS      MatchJSXRuntime (JavaScriptCore) → MatchUIKit
-Android  MatchQuickJs (zipline QuickJS)   → views engine (MVBundleView / MVAppHost)
+Android  MatchQuickJs (QuickJS)           → views engine (MVBundleView / MVAppHost)
 ```
 
 The app resolves a screen's source in this order: live reload (DEBUG), a patch, a validated OTA
