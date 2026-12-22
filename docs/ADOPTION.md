@@ -188,7 +188,7 @@ android {
 }
 ```
 
-R8 must keep the names of native methods, as Android's default `proguard-android-optimize.txt` does. Zipline stays the default until quickjs-ng has been measured on phones. Differences a bundle can see: `await` continues (it never does in zipline's; the callbacks of `request` still belong in `.then`), callbacks queued while the bundle starts run before its first config, and JavaScript may nest about a tenth less deep in the same 512 KB of stack. `packages/dev/android-quickjs/run.mjs` compares the two engines on an app's bundles and fixtures, on this computer or on a device.
+R8 must keep the names of native methods, as Android's default `proguard-android-optimize.txt` does. Zipline stays the default until quickjs-ng has been measured on phones. Differences: `await` continues (it never does in zipline's; the callbacks of `request` still belong in `.then`), callbacks queued while the bundle starts run before its first config, and JavaScript nests slightly less deep in the same 512 KB of stack (536 plain calls against 562 on arm64). A session holds about a third more native memory (455 KB against 340 KB in the emulator), mostly because quickjs-ng keeps the source text of functions. `packages/dev/android-quickjs/run.mjs` compares the two engines on an app's bundles and fixtures, on this computer or on a device.
 
 ```kotlin
 val view = MVBundleView(this, "home", MatchQuickJs.open(this, "home")!!) { name, fields -> handle(name, fields) }

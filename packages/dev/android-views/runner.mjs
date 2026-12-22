@@ -19,7 +19,7 @@ const CHUNK = 16
 const HOSTS = Math.max(1, Math.min(6, Math.floor(os.cpus().length / 2)))
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-function java() {
+export function java() {
   const homes = [process.env.MATCH_JAVA_HOME, process.env.JAVA_HOME, '/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home', '/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home', '/opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home', '/usr/lib/jvm/default-java']
   for (const home of homes) {
     const bin = home && path.join(home, 'bin/java')
@@ -32,10 +32,10 @@ const version = (bin) => Number(/version "(\d+)/.exec(spawnSync(bin, ['-version'
 
 const platform = () => process.platform === 'darwin' ? (process.arch === 'arm64' ? 'mac-arm' : 'mac') : process.platform === 'linux' && process.arch === 'x64' ? 'linux' : null
 
-function jars() {
+export function jars(file = path.join(here, 'jars.txt')) {
   const out = { run: [], build: [], data: [] }
   let list
-  for (const line of fs.readFileSync(path.join(here, 'jars.txt'), 'utf8').split('\n')) {
+  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
     if (line.startsWith('[')) { list = out[line.slice(1, -1)]; continue }
     const m = /^(google|central) ([\w.-]+):([\w.-]+):([\w.-]+)(?::([\w-]+))?(?:@(\w+))? ([0-9a-f]{64})$/.exec(line)
     if (!m) continue
@@ -47,7 +47,8 @@ function jars() {
   return out
 }
 
-async function fetched(jar) {
+export async function fetched(jar) {
+  fs.mkdirSync(libs, { recursive: true })
   const at = path.join(libs, jar.file)
   if (fs.existsSync(at)) return at
   const r = await fetch(jar.url)

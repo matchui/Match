@@ -1,0 +1,5 @@
+# Zipline's QuickJS, which the quickjs-ng engine is compared with: as android-views/jars.txt.
+[run]
+central app.cash.zipline:zipline-jvm:1.20.1 0a578806960f95ad8222659dc8b4ca5bad9e854c1dd655986fe3a8537dc82d5a
+[data]
+central app.cash.zipline:zipline-android:1.20.1@aar fe8ab20319c75d0676fc30a39228ded4006b8518a97b23f3f03df8e773a315c0
