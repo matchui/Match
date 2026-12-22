@@ -56,6 +56,21 @@ final class MatchWidgetKitTests: XCTestCase {
         }
     }
 
+    func testJSXAndLegacyWidgetKeys() throws {
+        for sample in [
+            #"{"body":[{"t":"image","i":"drop","sz":18,"color":"blue"},{"t":"chart","kind":"ring","bw":3}]}"#,
+            #"{"body":[{"t":"image","i":"drop","isz":18,"ic":"blue"},{"t":"chart","k":"ring","sw":3}]}"#
+        ] {
+            let document = try MatchWidgetDocument.decode(from: sample)
+            guard case .image(let image) = document.body[0].kind,
+                  case .chart(let chart) = document.body[1].kind else { return XCTFail("Wrong node types") }
+            XCTAssertEqual(image.iconSize, 18)
+            XCTAssertEqual(image.iconColor, "blue")
+            XCTAssertEqual(chart.kind, "ring")
+            XCTAssertEqual(chart.strokeWidth, 3)
+        }
+    }
+
     func testWidgetFamilyDefaultsAndColorParsing() {
         XCTAssertEqual(MatchWidgetFamily.small.defaultSize.w, 170)
         XCTAssertEqual(MatchWidgetFamily.medium.defaultSize.w, 364)
@@ -65,3 +80,16 @@ final class MatchWidgetKitTests: XCTestCase {
         XCTAssertNotNil(MatchWidgetColor.parse("#F59E0B", isDark: true))
     }
 }
+
+#if compiler(>=6.4) && canImport(WidgetKit) && !os(tvOS) && !os(watchOS)
+import WidgetKit
+
+extension MatchWidgetKitTests {
+    func testPortraitUsesExtraLargeLayout() throws {
+        guard #available(iOS 27.0, macOS 27.0, visionOS 26.0, *) else {
+            throw XCTSkip("Portrait widget family unavailable")
+        }
+        XCTAssertEqual(MatchWidgetFamily(widgetKitFamily: .systemExtraLargePortrait), .extraLarge)
+    }
+}
+#endif

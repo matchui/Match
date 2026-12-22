@@ -11,6 +11,7 @@ import type {
   ChoiceItemSpec,
   ChoiceItemWire,
   MatchCommandWire,
+  MatchBundleTheme,
   MatchDialogWire,
   MatchEnv,
   MatchHostInfo,
@@ -453,8 +454,8 @@ export function useMemo<T>(factory: () => T, deps: readonly unknown[]): T {
   const ctx = requireCtx('useMemo');
   const scope = ctx.currentScope;
   const idx = scope.hookIndex++;
-  const prev = scope.states[idx] as { deps: readonly unknown[]; value: T } | undefined;
-  if (prev && prev.deps.length === deps.length) {
+  const prev = scope.states[idx] as { hook: 'memo'; deps: readonly unknown[]; value: T } | undefined;
+  if (prev?.hook === 'memo' && prev.deps.length === deps.length) {
     let same = true;
     for (let i = 0; i < deps.length; i++) {
       if (!Object.is(prev.deps[i], deps[i])) {
@@ -465,7 +466,9 @@ export function useMemo<T>(factory: () => T, deps: readonly unknown[]): T {
     if (same) return prev.value;
   }
   const value = factory();
-  scope.states[idx] = { deps, value };
+  // A memo may be large, cyclic or a callback. Recompute on restore, including
+  // from legacy {deps,value} slots whose JSON may have lost the value.
+  scope.states[idx] = { hook: 'memo', deps, value };
   return value;
 }
 
@@ -616,6 +619,14 @@ export function useTimeout(ms: number | null, fn: () => void): void {
   useTimerHook(ms, fn, true);
 }
 
+/** Read elapsed session milliseconds at action time, including idle periods
+ * without a redraw. Captures the current session, even in nested renders. */
+export function useSessionClock(): () => number {
+  const ctx = requireCtx('useSessionClock');
+  return () => ctx.now;
+}
+
+/** Snapshot of session time at render. Use useSessionClock for callbacks. */
 export function useNow(): number {
   return requireCtx('useNow').now;
 }
@@ -917,6 +928,24 @@ function flattenChildren(children: Child, ctx: RenderContext, out: MatchNodeWire
   if (node) out.push(node);
 }
 
+
+const immutableArt = new WeakSet<MatchVector>();
+/** Mark shared artwork as static. The entire paint tree is frozen so a native
+ * host can safely keep its decoded copy while the rest of the screen moves. */
+export function staticVector(svg: MatchVector): MatchVector {
+  if (!immutableArt.has(svg)) {
+    const seen = new WeakSet<object>();
+    function freeze(value: unknown): void {
+      if (!value || typeof value !== 'object' || seen.has(value)) return;
+      seen.add(value);
+      for (const child of Object.values(value)) freeze(child);
+      Object.freeze(value);
+    }
+    freeze(svg);
+    immutableArt.add(svg);
+  }
+  return svg;
+}
 
 function validateVector(svg: any): MatchVector {
   if (!svg || typeof svg !== 'object' || typeof svg.id !== 'string' || !Array.isArray(svg.vb) || svg.vb.length !== 4 || !svg.vb.every((n: any) => Number.isFinite(n)) || !Array.isArray(svg.p)) {
@@ -2229,6 +2258,7 @@ function cleanupScope(ctx: RenderContext, scope: HookScope): void {
 
 function runEffectQueue(ctx: RenderContext): void {
   const queue = ctx.effectQueue.splice(0);
+  const outer = activeCtx;
   activeCtx = ctx;
   try {
     for (const slot of queue) {
@@ -2238,7 +2268,7 @@ function runEffectQueue(ctx: RenderContext): void {
       slot.shouldRun = false;
     }
   } finally {
-    activeCtx = null;
+    activeCtx = outer;
   }
 }
 
@@ -2294,6 +2324,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
         nextReqId: 0,
       };
       let lastPart = '';
+      let previousArt: { sources: Map<string, MatchVector>; table: MatchScreenWire['vecs'] } | undefined;
       let cachedScreenObj: MatchScreenWire | null = null;
       let cachedScreenJson: string | null = null;
       let locale = 'en';
@@ -2308,6 +2339,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
         ctx.vectorLog.length = 0;
         ctx.scopeLog.length = 0;
         ctx.dirty = false;
+        const outer = activeCtx;
         activeCtx = ctx;
         try {
           const root = getScope(ctx, '');
@@ -2427,13 +2459,24 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
           }
           const screen: MatchScreenWire = { v: 1, lead, peek, body, foot };
           if (ctx.vectors.size) {
-            const vecs: Record<string, Omit<MatchVector, 'id'>> = {};
+            let unchanged = previousArt?.sources.size === ctx.vectors.size;
+            let allStatic = true;
             for (const [id, vector] of ctx.vectors) {
-              const { id: _id, ...body } = vector;
-              vecs[id] = body;
+              if (!immutableArt.has(vector)) { allStatic = unchanged = false; break; }
+              if (previousArt?.sources.get(id) !== vector) unchanged = false;
             }
-            screen.vecs = vecs;
-          }
+            if (unchanged && previousArt) screen.vecs = previousArt.table;
+            else {
+              const table: NonNullable<MatchScreenWire['vecs']> = {};
+              for (const [id, vector] of ctx.vectors) {
+                const { id: _id, ...body } = vector;
+                table[id] = allStatic ? Object.freeze(body) : body;
+              }
+              if (allStatic) Object.defineProperty(table, '__matchStatic', { value: true });
+              previousArt = allStatic ? { sources: new Map(ctx.vectors), table: Object.freeze(table) } : undefined;
+              screen.vecs = table;
+            }
+          } else previousArt = undefined;
           if (dialog) screen.dialog = dialog;
           if (sheet) screen.sheet = sheet;
           if (bg) screen.bg = bg;
@@ -2468,7 +2511,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
           }
           return screen;
         } finally {
-          activeCtx = null;
+          activeCtx = outer;
         }
       }
 
@@ -2596,6 +2639,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
         tap(action: string, arg = ''): boolean {
           // Ensure tap handlers are populated for the current tree (zero JSON.stringify!)
           ensureRenderedObject(lastPart);
+          const outer = activeCtx;
           activeCtx = ctx;
           try {
             const handler = ctx.tapHandlers.get(argKey(action, arg)) ?? ctx.tapHandlers.get(action);
@@ -2614,7 +2658,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
             }
             return false;
           } finally {
-            activeCtx = null;
+            activeCtx = outer;
           }
         },
         advance(ms: number): boolean {
@@ -2639,11 +2683,12 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
               timer.next = ctx.now + Number(timer.ms || 0);
             }
             fired++;
+            const outer = activeCtx;
             activeCtx = ctx;
             try {
               timer.fn();
             } finally {
-              activeCtx = null;
+              activeCtx = outer;
             }
             changed = true;
             if (ctx.dirty) {
@@ -2696,6 +2741,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
           const name = parsed && typeof parsed === 'object' ? (parsed.type ?? parsed.e ?? parsed.name) : undefined;
           let handled = false;
           ensureRenderedObject(lastPart);
+          const outer = activeCtx;
           activeCtx = ctx;
           try {
             if (name === '@reply' && parsed && typeof parsed.id === 'string') {
@@ -2721,7 +2767,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
             }
             return handled;
           } finally {
-            activeCtx = null;
+            activeCtx = outer;
           }
         } catch {
           return false;
@@ -2828,7 +2874,7 @@ export function defineMatchWidget<Facts = Record<string, any>, Config = Record<s
     render: ({ facts, config, part, emit }) => {
       const env = useEnv();
       const family: WidgetFamily = env.widgetFamily ?? (isWidgetFamily(part) ? part : families[0] ?? 'small');
-      return def.render({ family, facts, config, env, emit });
+      return def.render({ family, facts, config, env, emit: ({ c, ...params }) => emit(c, params) });
     },
   });
 
@@ -2858,4 +2904,32 @@ export function defineMatchWidget<Facts = Record<string, any>, Config = Record<s
       return session.screenJson(family);
     },
   };
+}
+
+/** Replace solid SVG paints and gradient stops simultaneously. Each palette
+ * gets a stable vector ID so variants can share a screen with the original. */
+export function recolorVector(svg: MatchVector, colors: Record<string, string>): MatchVector {
+  const palette = new Map<string, string>();
+  for (const [key, value] of Object.entries(colors)) {
+    if (!/^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i.test(key) || !/^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i.test(value))
+      throw new Error('Use #RRGGBB or #RRGGBBAA in vector palettes');
+    if (key.toLowerCase() !== value.toLowerCase()) palette.set(key.toLowerCase(), value.toLowerCase());
+  }
+  if (!palette.size) return svg;
+  // The SVG compiler emits RGBA for gradient stops, including opaque ones.
+  const paint = (c: string) => {
+    const key = c.toLowerCase();
+    const exact = palette.get(key);
+    if (exact) return exact;
+    const rgb = key.length === 9 && palette.get(key.slice(0, 7));
+    return rgb ? rgb.length === 7 ? rgb + key.slice(7) : rgb : c;
+  };
+  const id = svg.id + '_' + [...palette.keys()].sort().map(k => k.slice(1) + '-' + palette.get(k)!.slice(1)).join('_');
+  const next: MatchVector = { ...svg, id, p: svg.p.map(path => {
+    const f = typeof path.f === 'string' ? paint(path.f) : path.f;
+    const s = typeof path.s === 'string' ? paint(path.s) : path.s;
+    return f === path.f && s === path.s ? path : { ...path, f, s };
+  }) };
+  if (svg.g) next.g = svg.g.map(g => ({ ...g, st: g.st.map(([x,c]): [number,string] => [x,paint(c)]) }));
+  return next;
 }

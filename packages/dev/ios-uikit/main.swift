@@ -11,10 +11,14 @@ struct HarnessCase: Decodable {
     let name: String
     let facts: String
     let taps: [[String]]?
+    let events: [String]?
+    let clock: Double?
     let drive: Bool?
     let scrollY: Double?
     let wait: Double?
+    let fast: Bool?
     let expect: [String]?
+    let expectFits: [String]?
 }
 
 struct HarnessSpec: Decodable {
@@ -34,6 +38,8 @@ struct HarnessSpec: Decodable {
     var log: [String] = []
 
     func start(_ w: UIWindow) {
+        // Catalyst may connect multiple scenes. Only the first owns the report.
+        guard window == nil else { return }
         window = w
         guard CommandLine.arguments.count > 1, let data = FileManager.default.contents(atPath: CommandLine.arguments[1]),
               let s = try? JSONDecoder().decode(HarnessSpec.self, from: data) else {
@@ -59,14 +65,35 @@ struct HarnessSpec: Decodable {
             log = []
             let t0 = CFAbsoluteTimeGetCurrent()
             let (root, tap) = makeHost(c)
-            window.rootViewController = root
+            // A desktop window manager can ignore the requested mobile aspect ratio.
+            let container = UIViewController()
+            window.rootViewController = container
+            container.addChild(root)
+            root.view.frame = CGRect(x: 0, y: 0, width: spec.width, height: spec.height)
+            container.view.addSubview(root.view)
+            root.didMove(toParent: container)
             window.layoutIfNeeded()
             CATransaction.flush()
             let first = (CFAbsoluteTimeGetCurrent() - t0) * 1000
-            await pause(c.wait ?? 0.7)
+            // Synchronous model actions in deterministic fixtures can settle together.
+            // Keep normal delays for native controls and presentation transitions.
+            let fast = c.fast == true && c.drive != true
+            if !fast { await pause(c.wait ?? 0.7) }
             for t in c.taps ?? [] where t.count >= 1 {
                 tap(t[0], t.count > 1 ? t[1] : "")
-                await pause(0.9)
+                if !fast { await pause(c.wait ?? 0.9) }
+            }
+            #if !MATCH_WITH_SWIFTUI
+            if let host = root as? MUAppHostController {
+                for json in c.events ?? [] { host.model.event(json: json) }
+                if let ms = c.clock { host.model.advanceFixtureClock(by: ms) }
+                if !fast && (c.events != nil || (c.clock ?? 0) > 0) { await pause(c.wait ?? 0.2) }
+            }
+            #endif
+            if fast {
+                window.layoutIfNeeded()
+                CATransaction.flush()
+                await pause(c.wait ?? 0.18)
             }
             if let y = c.scrollY, let sv = firstScroll(root.view) {
                 sv.setContentOffset(CGPoint(x: 0, y: y - sv.adjustedContentInset.top), animated: false)
@@ -81,6 +108,9 @@ struct HarnessSpec: Decodable {
             if let want = c.expect {
                 let have = labels(window)
                 entry["missing"] = want.filter { w in !have.contains(w) }
+            }
+            if let want = c.expectFits {
+                entry["unfitted"] = want.filter { !fits(window, $0) }
             }
             shot(c.name)
             if let f = spec.find { entry["found"] = find(window, f) }
@@ -97,7 +127,7 @@ struct HarnessSpec: Decodable {
             entry["actions"] = log
             entry["views"] = count(window)
             report.append(entry)
-            if let p = window.rootViewController?.presentedViewController { p.dismiss(animated: false); await pause(0.3) }
+            if let p = root.presentedViewController { p.dismiss(animated: false); await pause(0.3) }
         }
         let data = try! JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
         try! data.write(to: URL(fileURLWithPath: spec.out + "/report.json"))
@@ -120,13 +150,35 @@ struct HarnessSpec: Decodable {
             while let x = p, chain.count < 4 { chain.append("\(type(of: x)) \(x.frame)"); p = x.superview }
             out.append("frame=\(l.frame) lines=\(l.numberOfLines) font=\(l.font.pointSize) fits=\(l.sizeThatFits(CGSize(width: 1000, height: 1000))) in \(chain)")
         }
+        if let tv = v as? UITextView, !tv.isEditable, (tv.text ?? "").contains(needle) {
+            out.append("selectable frame=\(tv.frame) fits=\(tv.sizeThatFits(CGSize(width: 1000, height: 1000)))")
+        }
         for s in v.subviews { out += find(s, needle) }
         return out
+    }
+
+    // Exact UIKit wrapping check, independent of the renderer's layout estimates.
+    func fits(_ v: UIView, _ text: String) -> Bool {
+        guard !v.isHidden, v.alpha > 0 else { return false }
+        if let label = v as? UILabel, label.text == text, label.bounds.width > 0 {
+            let probe = UILabel()
+            probe.numberOfLines = 0
+            probe.font = label.font
+            probe.attributedText = label.attributedText
+            let size = probe.sizeThatFits(CGSize(width: label.bounds.width, height: .greatestFiniteMagnitude))
+            return size.height <= label.bounds.height + 0.5 && size.width <= label.bounds.width + 0.5
+        }
+        return v.subviews.contains { fits($0, text) }
     }
 
     func labels(_ v: UIView) -> [String] {
         var out: [String] = []
         if let l = v as? UILabel, let t = l.text, !t.isEmpty, !l.isHidden { out.append(t) }
+        // Match renders selectable text with a read-only UITextView.
+        // Editable input is deliberately excluded from expected label checks.
+        if let tv = v as? UITextView, !tv.isHidden, !tv.isEditable, let text = tv.text, !text.isEmpty {
+            out.append(text)
+        }
         for s in v.subviews { out += labels(s) }
         return out
     }
@@ -191,7 +243,8 @@ struct HarnessSpec: Decodable {
     #endif
 
     func shot(_ name: String) {
-        let r = UIGraphicsImageRenderer(bounds: window.bounds)
+        let bounds = CGRect(x: 0, y: 0, width: spec.width, height: spec.height)
+        let r = UIGraphicsImageRenderer(bounds: bounds)
         let img = r.image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
         try? img.pngData()?.write(to: URL(fileURLWithPath: spec.out + "/" + name + ".png"))
     }
@@ -211,6 +264,7 @@ struct HarnessSpec: Decodable {
             p.send = { json in self?.log.append("event(probe)"); self?.currentHost?.model.event(json: json) }
             return p
         })
+        if c.clock != nil { host.model.advanceFixtureClock() }
         currentHost = host
         let inner = host.ctx.onTap
         host.ctx.onTap = { [weak self] a, b in self?.log.append(a + "(" + b + ")"); inner(a, b) }

@@ -282,3 +282,111 @@ test('large rows, metrics and tabs reflow and restore without losing actions', a
   }
   assert.ok(texts(JSON.parse(session.screenJson())).includes('count 3'));
 });
+
+test('derived values and callbacks are rebuilt after restore without serializing memo payloads', async () => {
+  const mod = await bundleApp(`
+    import {createMatchBundle, useMemo, useCallback, useState} from 'match-jsx';
+    import {Screen, Text, Button} from 'match-jsx/components';
+    export default createMatchBundle({id:'memo', version:'1', render(){
+      const data = useMemo(() => new Map([['payload', 'x'.repeat(1000000)]]), []);
+      const size = useMemo(() => data.get('payload'), [data]);
+      const [n, set] = useState(0);
+      const inc = useCallback(() => set(x => x+1), []);
+      return <Screen><Text v={size.length+' / '+n}/><Button id="inc" onTap={inc}/></Screen>
+    }});
+  `);
+  const s = mod.default.createSession();
+  assert.ok(s.tap('@inc'));
+  const saved = s.stateJson();
+  assert.ok(saved.length < 200, 'saved '+saved.length+' characters');
+  for (const snapshot of [saved, JSON.stringify({v:'1',scopes:{'':[
+    {i:0,v:{deps:[],value:{}}},{i:2,v:1},{i:3,v:{deps:[]}}
+  ]}})]) {
+    const fresh = mod.default.createSession();
+    assert.ok(fresh.restore(snapshot));
+    assert.ok(fresh.tap('@inc'));
+    assert.deepEqual(texts(fresh.screenObject()), ['1000000 / 2']);
+  }
+});
+
+test('an embedded widget render returns command ownership to the outer session', async () => {
+  const mod = await bundleApp(`
+    import {createMatchBundle,defineMatchWidget,emitCommand,useEffect} from 'match-jsx';
+    import {Screen,Widget,Text} from 'match-jsx/components';
+    const widget = defineMatchWidget({id:'nested',version:'1',render:()=> <Widget><Text>Widget</Text></Widget>});
+    export default createMatchBundle({id:'host', version:'1',render(){
+      useEffect(()=>{widget.renderWidget('small','{}');emitCommand('widget.saved')},[]);
+      return <Screen><Text>Host</Text></Screen>
+    }});
+  `);
+  const host = mod.default.createSession();
+  host.screenJson();
+  assert.deepEqual(JSON.parse(host.commandsJson()), [{c:'widget.saved'}]);
+});
+
+test('recolorVector preserves the imported art and isolates simultaneous palette variants', async () => {
+  const { recolorVector } = await bundleApp("export {recolorVector} from 'match-jsx'");
+  const v = {id:'test',vb:[0,0,1,1],p:[{f:'#FFEEDD',s:'#113344'},{f:0,s:'c'}],g:[{st:[[0,'#ffeedd']]}]};
+  const a = recolorVector(v,{'#ffeedd':'#113344','#113344':'#ffeedd'});
+  const b = recolorVector(v,{'#113344':'#FFEEDD','#FFEEDD':'#113344'});
+  assert.equal(a.id,b.id);
+  assert.notEqual(a.id,v.id);
+  assert.equal(a.p[0].f,'#113344');
+  assert.equal(a.p[0].s,'#ffeedd');
+  assert.equal(a.p[1],v.p[1]);
+  assert.equal(a.g[0].st[0][1],'#113344');
+  assert.equal(v.g[0].st[0][1],'#ffeedd');
+  assert.equal(recolorVector(v,{}),v);
+  assert.throws(()=>recolorVector(v,{'#FFFFFF':'bad'}));
+});
+
+test('static artwork shares its wire table until identities change, mutable vectors stay fresh', async () => {
+  const {default:app} = await bundleApp(`
+    import {createMatchBundle,staticVector,useState} from 'match-jsx'
+    import {Screen,Image,Button} from 'match-jsx/components'
+    const vector = (color:string)=>({id:"ink",vb:[0,0,10,10],p:[{d:"M0 0L1 1",f:color}]})
+    const a=staticVector(vector('#ABCDEF')),b=staticVector(vector('#223344')),c=vector('#112233')
+    export default createMatchBundle({id:'art',version:'1',render(){
+      const [n,set]=useState(0)
+      if(n===4)c.p[0].f='#778899'
+      return <Screen><Button id="advance" onTap={()=>set(n+1)}/><Image svg={n<2?a:n===2?b:c} size={10}/></Screen>
+    }})`)
+  const s=app.createSession()
+  const next=()=>{s.tap('@advance');return s.screenObject().vecs}
+  const first=s.screenObject().vecs
+  assert.equal(next(),first)
+  assert.ok(Object.isFrozen(first.ink.p[0]))
+  const replacement=next()
+  assert.notEqual(first,replacement)
+  assert.equal(replacement.ink.p[0].f,'#223344')
+  const mutable=next()
+  const last=next()
+  assert.notEqual(last,mutable)
+  assert.equal(last.ink.p[0].f,'#778899')
+})
+
+test('RGB palettes apply to compiled RGBA gradient stops and respect explicit overrides', async () => {
+  const { recolorVector } = await bundleApp("export {recolorVector} from 'match-jsx'");
+  const v = {id:'sky',vb:[0,0,1,1],p:[{f:0}],g:[{st:[[0,'#77859FFF'],[0.5,'#77859F70'],[1,'#77859F90']]}]};
+  const x = recolorVector(v,{'#77859f':'#13152f','#77859f90':'#01020304'});
+  assert.equal(x.g[0].st.map(stop=>stop[1]).join(','),'#13152fff,#13152f70,#01020304');
+});
+
+test('session clock reads idle time at tap without forcing a redraw', async () => {
+  const mod = await bundleApp(`
+    import {createMatchBundle, useSessionClock, useState} from 'match-jsx';
+    import {Screen, Text, Button} from 'match-jsx/components';
+    export default createMatchBundle({id:'timer',version:'1',render(){
+      const now=useSessionClock();
+      const [seen,set]=useState(-1);
+      return <Screen><Button id="read" onTap={()=>set(now())}/><Text v={'at '+seen}/></Screen>
+    }});
+  `);
+  const a=mod.default.createSession(), b=mod.default.createSession();
+  a.screenObject(); b.screenObject();
+  assert.equal(a.advance(9000),false);
+  b.advance(4500);
+  a.tap('@read'); b.tap('@read');
+  assert.ok(texts(a.screenObject()).includes('at 9000'));
+  assert.ok(texts(b.screenObject()).includes('at 4500'));
+});

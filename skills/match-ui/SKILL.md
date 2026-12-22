@@ -61,7 +61,8 @@ What each stage does:
   - Before chasing a FAIL, render the committed screen the same way (copy the file aside, `git show HEAD:<file>` over it, `fast`, copy it back). A failure that is there too was not caused by your change.
   - Edit a screen file in its own style. Running a formatter over a file that never followed it turns a ten-line change into a whole-file diff.
 - **`verify` / `shot`** use resident native hosts, not a simulator:
-  - The iOS lane compiles the app's real MatchUIKit engine (`Packages/MatchUIKit`) and its SwiftUI bridge into a hidden Mac Catalyst app. It uses the iPad idiom, avatars draw their initials and slots draw their name.
+  - The iOS lane compiles Match's `MatchUIKit` and `MatchUIKitSwiftUI` (from `packages/ios`) into a hidden Mac Catalyst app. It uses the iPad idiom, avatars draw their initials and slots draw their name.
+  - **No lane shows real glass.** The iOS lane captures with `layer.render`/`drawHierarchy`, the Android views engine draws glass as a flat translucent fill, and web glass is CSS. Judge glass on a simulator screenshot (`xcrun simctl io booted screenshot`) or a device. Per-platform status: `match/docs/NATIVE_UX.md`, "Glass".
   - The iOS lane's declarations lifted from app files are listed in `extracted()` in `match-dev.mjs`. If it stops compiling after an app refactor, fix that list.
   - The Android lane of an app without `android/app/src/matchDevLane` draws the views engine alone, in its standard look (`MVTheme.material`, `MVIcons`): `packages/dev/android-views`, Java 17, no Gradle, no app build.
   - The Android lane of an app with one draws the real views engine in layoutlib (Paparazzi) through the app's own bridge: a resident `:app` unit test (`android/app/src/matchDevLane`) built only under `-DmatchDevLane`, on JDK 21 (`brew install openjdk@21`). Its first start compiles `:app`; it reports accidental clipping (`MVClipAudit`).
@@ -80,14 +81,11 @@ Once a DEBUG build is on the phone, screen changes need no more builds:
 - **Start the dev server.** Run the app's wrapper around `startDevServer` (`packages/dev/dev-server.mjs`; OnlyTrails: `node scripts/match-live-reload.mjs`) in the background and keep it running.
   - On every save it rebuilds, validates and pushes the change to the phone within about a second.
   - A bundle that fails validation is never pushed. The log says why, and the phone keeps the last good bundle.
-- **Connect the phone.**
-  - iOS: open the printed `<scheme>://dev-live-reload?url=…` deep link on the phone (`?off=1` turns it off).
-  - Android: `adb shell am start -a android.intent.action.VIEW -d "<scheme>://dev-live-reload?url=http://<mac-ip>:4590"`. On an emulator, run `adb reverse tcp:4590 tcp:4590` first and use `url=http://127.0.0.1:4590`.
-  - While live reload is on, shake reports go to the dev server on both platforms, with the screen on show attached.
+- **Connect the phone** with the deep link the server prints (iOS) or the `adb` command in `match/docs/DEV_SERVER.md` (Android). While live reload is on, shake reports go to the dev server with the screen on show attached.
 - **Invite feedback.** Tell the person once the phone is live: shake to send feedback on what they see. It reaches you, not a ticket queue.
 - **Monitor feedback.**
   - Shake reports from that phone land in `.match-dev/feedback/<id>/`: `annotation.md` (screen, part, facts, text), `screenshot.jpg` and `voice.m4a`.
-  - The server prints `[feedback] NEW <id> (<screen>:<part>): <text>`, then, for a voice note, `[feedback] TRANSCRIPT <id>: <what they said>` once `packages/dev/stt.mjs` has transcribed it on the Mac. Watch for both with a Monitor (`grep -E --line-buffered "\[feedback\]|rror"` on the server log). The transcript is usually the whole request: the typed text is often empty.
+  - The server prints `[feedback] NEW <id> (<screen>:<part>): <text>`, then, for a voice note, `[feedback] TRANSCRIPT <id>: <what they said>` once `packages/dev/stt.mjs` has transcribed it on the Mac. Watch for both, and for `[runtime-error]`, with a Monitor (`grep -E --line-buffered "\[feedback\]|\[runtime-error\]|rror"` on the server log). The transcript is usually the whole request: the typed text is often empty.
   - For each report: read `annotation.md` and the screenshot, fix the screen (it live-reloads onto the phone that sent it), then `POST /feedback/api/<id>/resolve`.
   - The board at `http://<mac-ip>:4590/feedback` shows the same reports live.
 - Setup, endpoints, OTA and the patch tier: `match/docs/DEV_SERVER.md`.
@@ -108,15 +106,15 @@ Once a DEBUG build is on the phone, screen changes need no more builds:
 ## Layout rules all three renderers share
 
 - **`<Row fit="stack">`** stacks its children vertically when their one-line widths plus the gaps exceed the row's width. A flexible child counts as at most a quarter of the width. Don't hand-tune a breakpoint.
-- **`fill`** inside a row takes a share of the *leftover* width (Compose `weight(1f)`, web `flex-grow`), never all of it.
+- **`fill`** inside a row takes a share of the *leftover* width (Android `weight`, web `flex-grow`), never all of it.
 - **`<Row fit="wrap">` never takes a `<Spacer/>`**: the native flow layout wraps at the spacer.
 - **A Box places its children by its own `align`.** A child's `align` only aligns that child's content, so a badge in a corner is `<Box align="top-end">` around it (nudge it with `offsetX`/`offsetY`). Likewise a column taller than its content centres it on iOS: fill the column (a transparent box for the rest) rather than relying on `align="top"`.
 - Don't repeat a sentence in an adjacent sibling, such as a caption that restates the row above it. The vector lint flags it as `dup-text`.
 - **Every page of a screen needs its own way back.** A host that draws a native title bar often hides the screen's first row (the title it replaces). On a subpage that row is the back button. Mark it so the host keeps it, or move it into the bar.
-- **Icons come from the app's own set where it has one.** A glyph table entry may name `asset:<Name>` (iOS image asset, drawn as a template) and a hand-drawn Compose vector on Android, instead of an SF Symbol / Material icon. People notice a stock symbol where the app has its own drawing.
+- **Icons come from the app's own set where it has one.** A glyph table entry may name `asset:<Name>` (iOS image asset, drawn as a template) and the app's own vector drawable on Android, instead of an SF Symbol / Material icon. People notice a stock symbol where the app has its own drawing.
 - **Glass only on what can be touched, and never glass inside glass.** A status row ("Available offline") is plain text and an icon. An icon box inside a glass card gets a soft fill, not glass. A rare destructive action (remove, delete) is a small quiet icon, not a labelled red button.
 - **A bar inside a glass sheet is a plain row, its buttons soft.** A GlassCard around glass buttons in a glass sheet is triple glass. Dots or chips over artwork get a small dark capsule (`bg="#00000073"`), solid white dots, never glass dots on a picture. To make a capsule hug its content on Android, wrap the `Box` in a transparent `Row` (a root node is stretched to the frame).
-- **A dark screen stays dark only inside itself.** On iOS a presented view's `.preferredColorScheme(.dark)` flips the whole window; use `.localDarkScheme()` (environment + trait override on the presented controller). Android uses the pinned dark tokens locally.
+- **A dark screen stays dark only inside itself.** On iOS a presented view's `.preferredColorScheme(.dark)` flips the whole window; override the trait on the presented controller only. Android uses the pinned dark tokens locally.
 - **`a11yLabel` takes a plain string only.** `a11yLabel={keyText(...)}` serialises a text object and the iOS decoder drops the WHOLE screen (a blank 64 px shot). For a tappable icon use an icon `Button` with `label=`; its `w`/`h` also cap the glyph on both platforms.
 - **Reveal-on-tap**: `useState` + `useTimeout(open ? ms : null, close)` + `<Screen animate>`; a new node fades in with its `transition` (e.g. `push-trailing`). Vary the ms (`3500 + n % 2`) to restart the timer on a repeat tap.
 - **A choice list in a sheet is one solid grouped card** (`Card surface="elevated" pad={0}`, dividers inset to the label): bare rows in a glass sheet show the page through. Draw a radio as a 22 pt ring `Box` (`border`, `borderWidth={2}`) with a dot when picked; the `circle-check` glyph is filled on iOS and outlined on Android. `borderWidth` (and every size) must be a whole number: iOS decodes Int, `1.5` drops the screen.
@@ -130,17 +128,14 @@ Once a DEBUG build is on the phone, screen changes need no more builds:
 
 ## Native UX (navigation, tabs, transitions, sheets)
 
-See `match/docs/NATIVE_UX.md` for the full rules and lint checks:
-- Use `MUPushTransition` (`MUPageController.swift`) for full-screen pushed UIKit pages so header and content move together with interactive leading-edge swipe-back (disable any inner SwiftUI `.swipeBack` when hosting a `NavigationStack` inside it).
-- Push tab facts synchronously in shell hosts so `MUAppHostController.tabBarController(_:shouldSelect:)` returns `true` for accepted tabs; keep `MUAppModel` and `MUScreenDriver` surgical on hot-patch notifications (reboot only when that screen's bundle source changed, preserving live `factsJson` + `env`).
-- On Android, push full-screen pages on `MVAppHost` (its `MVPushMotion` push/pop + predictive back) instead of opening a full-screen window or overlay; forward the activity's back-gesture progress to `MVAppHost.backStarted/backProgressed/backCancelled`.
+The rules and their lint checks are in `match/docs/NATIVE_UX.md` (pushed pages, predictive back, tabs, glass). Two helpers it doesn't cover:
 - Use `MUPageController.wrappedInSheet(...)` for standard UIKit Match sheets.
 - Prefer host-wide verbs (`MUVerbs` / `MatchVerbs`) + `MUSubject` (`MatchSubject`) for features that should ship via OTA hot push without store releases.
 
 ## Stored data, and what a bundle needs from the app
 
 - **A screen that shows or changes stored data binds it; the host feeds nothing.** Name the records on the bundle (`data: {prefs: {from: 'settings', id: 'app'}}`), read them with `useDoc` / `useData`, write with `dataPatch` / `dataPut` / `dataDelete`. Do not add a fact plus a `set_*` command that Swift and Kotlin each handle. Fixtures give a binding's rows as `config.data.<name>`. See `match/docs/DATA.md` and the app's notes for its schema.
-- **A bundle that needs something an older app lacks says so in `requires`** (an app version range per platform, verbs, data collections and versions). Apps that satisfy it get it; the rest keep the newest build they do satisfy. Pin that older build before the first build with `requires` lands: `node match/packages/jsx/build.mjs --pin <id> --note "…"`. See `match/docs/OTA_TARGETING.md`.
+- **A bundle that needs something an older app lacks says so in `requires`** (an app version range per platform, verbs, data collections and versions). Apps that satisfy it get it; the rest keep the newest build they do satisfy. Pin that older build before the first build with `requires` lands: `node match/bin/match.mjs jsx --pin <id> --note "…"`. See `match/docs/OTA_TARGETING.md`.
 - **A command field is never named `c`**: that is the command's own name on the wire, and the runtime throws.
 
 ## Changing Match itself

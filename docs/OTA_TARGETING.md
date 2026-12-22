@@ -4,8 +4,7 @@ A Match bundle is compiled into the app and also served over the air. Targeting 
 build of a bundle each installed app receives. A bundle declares what it needs from the app; the
 server offers each app the newest build that app can take; the app checks the rest itself.
 
-Without `requires`, nothing changes: every app gets the build of HEAD, and the built bundle is
-byte-identical to what it was before targeting existed.
+Without `requires`, every app gets the build of HEAD.
 
 ## Declaring `requires`
 
@@ -59,9 +58,9 @@ Kotlin copy are all tested against `packages/jsx/test/version-range.vectors.json
 `node match/packages/jsx/build.mjs` runs each bundle once to read its `requires` and `data`.
 
 - The bundle's first line is `/*match-built:<unix seconds>*/`.
-- When the bundle declares a non-empty `requires` and/or `data`, its second line is
-  `/*match-meta:<json>*/`, where the JSON is `{"requires":…,"data":…}` with absent members left
-  out and every `*/` written as `*\/`. A bundle that declares neither has no such line.
+- When the bundle declares a non-empty `requires`, `data` or `theme`, its second line is
+  `/*match-meta:<json>*/`, where the JSON is `{"requires":…,"data":…,"theme":…}` with absent
+  members left out and every `*/` written as `*\/`. A bundle that declares none has no such line.
 - `requires` is normalized before it is written: empty members are dropped (`app: {}`,
   `caps: []`), and the keys are in the order `app`, `caps`, `ui`, `data`. A `requires` with
   nothing left is the same as none.
@@ -83,13 +82,14 @@ Pin the build the older apps can take **before** you raise the range:
 
 ```sh
 # 1. HEAD is still the build every app can take: keep it.
-node match/packages/jsx/build.mjs --pin trail_detail --note "last build for apps before 1.26"
+node match/bin/match.mjs jsx --pin trail_detail --note "last build for apps before 1.26"
 git add Shared/match-bundle-pins && git commit
 
 # 2. Now change the screen, add requires.app, commit, deploy.
 ```
 
-`--pin <id> [<id>…] [--note "text"]` builds those screens as a normal build does, copies each
+`--pin <id> [<id>…] [--note "text"]` cannot be combined with `--unpin`, `--check` or `--screen`, and fails for an id
+without `screens/<id>/index.tsx`. It builds those screens as a normal build does, copies each
 built bundle to `<pins>/<id>/<built>-<first 12 hex of sha256>.js` and records it in
 `<pins>/pins.json`:
 
@@ -118,8 +118,8 @@ newest eligible build for. Remove pins nobody can need any more (every app that 
 
 ## Revoking a build
 
-To stop offering a build and have apps delete their cached copy, list its sha256 in the revoked
-file (`bundleRevoked` in `match.config.json`, default `Shared/match-bundles-revoked.json`):
+To stop offering a build and have apps delete their cached copy, list its sha256 in a revoked
+file and pass its path to the server as `createBundleStore({ revokedPath })`:
 
 ```json
 { "revoked": [ { "sha256": "e23ba6e9f44a…", "note": "crashes on a trail with no photos" } ] }
@@ -139,7 +139,7 @@ splits the name in a bundle URL.
 ### `GET <prefix>/manifest?schema=N&platform=ios&app=1.25`
 
 The client names itself in the query, because the response is publicly cacheable and has to
-vary by URL. An app from before targeting sends only `schema`.
+vary by URL. A client that sends only `schema` is **unidentified**.
 
 A client is **identified** when it sends both a platform (a lowercase word; case is ignored)
 and an app version of 1 to 4 dot-separated numbers. Anything else, such as one of the two
@@ -155,8 +155,7 @@ when its `minSchema` is at most the client's schema and:
 | has `requires`, no `app` range for the client's platform | not eligible | eligible |
 | has `requires.app[platform]` | not eligible | eligible when the app version is in the range |
 
-An unidentified client never receives a build with `requires`, because an app from before
-targeting would ignore it. The server does not check `caps`, `ui` or `data`; it passes
+An unidentified client never receives a build with `requires`, because it cannot check it. The server does not check `caps`, `ui` or `data`; it passes
 `requires` on and the client checks them.
 
 The eligible candidate with the highest `built` is offered; on a tie the build of HEAD wins.
@@ -186,7 +185,7 @@ query string: apps already shipped build the request by appending the URL as a p
 which would escape a `?`.
 
 - `<id>.<sha256>.js` serves exactly that build, whether it is the build of HEAD or a pin.
-- `<id>.js` serves the build of HEAD, as it always has.
+- `<id>.js` serves the build of HEAD.
 - An unknown id, an unknown sha, a revoked build, or a file whose content does not hash to its
   sha256 is a 404.
 
@@ -194,7 +193,7 @@ which would escape a `?`.
 
 | Client | Receives |
 | --- | --- |
-| An app from before targeting (sends only `schema`) | The newest build without `requires`: HEAD's when it has none, otherwise the newest such pin, otherwise nothing for that screen. |
+| An unidentified client (sends only `schema`) | The newest build without `requires`: HEAD's when it has none, otherwise the newest such pin, otherwise nothing for that screen. |
 | An identified app inside the build's `app` range | The build, with its `requires`. It then checks `caps`, `ui` and `data` itself and does not use a build it cannot satisfy. |
 | An identified app outside the range | The newest pin it is eligible for, otherwise nothing for that screen. |
 | Any client, for a revoked build | Never the build; its sha256 in `revoked`, so a cached copy is deleted. |

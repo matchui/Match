@@ -41,7 +41,10 @@ One JSON file for both apps (the adopting app compiles it into its core so the t
 - **`version`** only goes up. A record written at an older version is migrated when read
   (`rename`, `set`, `drop`), and written back the next time it is stored.
 - **`access`** is what a *bundle* may do: `none`, `read` or `write`. The app's own code is not
-  limited. Keep credentials and anything a pushed bundle must never see at `none`.
+  limited. Keep credentials and anything a pushed bundle must never see at `none`. The default is
+  `read`, and the host enforces it, not the store.
+- `root` defaults to `support` and `dir` to the collection's name. Field types are `string`,
+  `number`, `bool`, `array`, `object` and `any`, with `?` for optional.
 - A field not named in `fields` is always kept: an older app does not strip what a newer one wrote.
 
 `crates/match-data/README.md` has the request table, the query rules and the file layout.
@@ -112,13 +115,14 @@ final class TrailsDriver: MatchDataDriver {
     func delete(id: String) throws { … }
 }
 MatchData.shared.register(driver: TrailsDriver(), for: "trails")
+// Android: MatchData.register("trails", TrailsDriver())   (collection first)
 // when the platform changes the rows itself:
 MatchData.shared.touch("trails")
 ```
 
 ## How a screen gets its rows
 
-1. `build.mjs` writes the bundle's `data` into its second line (`/*match-meta:{…}*/`).
+1. `build.mjs` writes the bundle's `data` into its meta line (format in [OTA targeting](OTA_TARGETING.md)).
 2. The runtime wrapper of a bundle reads that line (iOS `MatchJSXRuntime`, Android
    `MatchDataBinding`), runs the queries and sends config `data` before each update, but only
    when the store's revision or the screen's subject changed.

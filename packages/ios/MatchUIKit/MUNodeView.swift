@@ -206,6 +206,7 @@ struct MUChromeDefaults {
     var menu: UIContextMenuInteraction?
     var backdrop: MUBackdropView?
     var glass: UIVisualEffectView?
+    var appliedGlass: (tint: UIColor?, interactive: Bool, dark: Bool)?
     var blur: UIVisualEffectView?
     var dashed: CAShapeLayer?
     var maskLayer: CAGradientLayer?
@@ -406,19 +407,28 @@ struct MUChromeDefaults {
                 insertSubview(ev, at: 0)
                 e.glass = ev
             }
-            if #available(iOS 26.0, *) {
-                let g = UIGlassEffect()
-                if sf == "glass-dark" { g.tintColor = UIColor.black.withAlphaComponent(0.45) }
-                else if let t = d.glassTint { g.tintColor = t }
-                else if sf == "glass-tint", let t = MU.color(bg) ?? MU.tone(n.tone) ?? MU.theme.tint { g.tintColor = t.withAlphaComponent(MU.theme.glassTintAlpha) }
-                g.isInteractive = d.interactive || n.tap != nil
-                e.glass?.effect = g
-            } else {
-                e.glass?.effect = UIBlurEffect(style: sf == "glass-dark" ? .systemUltraThinMaterialDark : .systemUltraThinMaterial)
-                e.glass?.contentView.backgroundColor = sf == "glass-dark" ? UIColor.black.withAlphaComponent(0.25) : d.glassTint
+            let dark = sf == "glass-dark"
+            let interactive = (d.interactive || n.tap != nil) && n.disabled != true && n.hitTest != false
+            var tint = d.glassTint
+            if dark { tint = UIColor.black.withAlphaComponent(0.45) }
+            else if tint == nil, sf == "glass-tint" {
+                tint = (MU.color(bg) ?? MU.tone(n.tone) ?? MU.theme.tint)?.withAlphaComponent(MU.theme.glassTintAlpha)
+            }
+            // Preserve the in-flight glass interaction during timer and label updates.
+            if e.appliedGlass?.tint != tint || e.appliedGlass?.interactive != interactive || e.appliedGlass?.dark != dark {
+                e.appliedGlass = (tint, interactive, dark)
+                if #available(iOS 26.0, *) {
+                    let g = UIGlassEffect()
+                    g.tintColor = tint
+                    g.isInteractive = interactive
+                    e.glass?.effect = g
+                } else {
+                    e.glass?.effect = UIBlurEffect(style: dark ? .systemUltraThinMaterialDark : .systemUltraThinMaterial)
+                    e.glass?.contentView.backgroundColor = dark ? UIColor.black.withAlphaComponent(0.25) : tint
+                }
             }
         } else {
-            if let g = extras?.glass { g.removeFromSuperview(); extras?.glass = nil }
+            if let g = extras?.glass { g.removeFromSuperview(); extras?.glass = nil; extras?.appliedGlass = nil }
             if let bg {
                 if let b = MU.backdrop(bg) {
                     if case .color(let c) = b.kind { fill = c } else { backdrop = b }

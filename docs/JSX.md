@@ -1,107 +1,90 @@
-# Match JSX — Declarative, OTA-Updatable Native UI
+# Match JSX
 
-Match JSX extends OnlyTrails' [Match UI Architecture](MATCH_UI_ARCHITECTURE.md) with a React-like TypeScript/JSX authoring layer and a PWA-style **prebuilt + server-cached OTA** delivery pipeline — while rendering **100% natively** through the existing `MatchViews.swift` (SwiftUI/UIKit) and Android Views (`match.views`, in progress) renderers.
+Screens are written in TypeScript/JSX and compiled to one ES2019 bundle per screen. A bundle takes
+facts and returns the Match wire tree, which the iOS, Android and web engines draw natively. The
+bundle ships inside the app and can be updated over the air.
 
----
-
-## 1. How It Works
+## How it works
 
 ```
-match-jsx/screens/<id>/*.tsx   (6 JSX-only screens: help, settings, events_list, explore_list, trail_detail, community_section)
-        │  node match-jsx/build.mjs  (esbuild -> ES2019 IIFE, ~20–42 KB)
+<screens>/<id>/index.tsx           (paths from match.config.json)
+        │  match jsx                (esbuild, ES2019 IIFE)
         ▼
-Shared/match-bundles/<id>.js + manifest.json
-        ├──► Baked into iOS (.ipa) & Android (.apk) for instant offline cold start
-        └──► Served by cloudhost:
-               GET /api/match-bundles/manifest?schema=1   (ETag / 304, no login)
-               GET /api/match-bundles/<id>.js             (ETag / 304, SHA-256)
+<bundlesOut>/<id>.js + manifest.json
+        ├── compiled into the iOS and Android apps (offline cold start)
+        └── served over the air by @matchui/server   (DEV_SERVER.md, OTA_TARGETING.md)
         ▼
-Native Host (MatchHostView.swift / MatchScreenHost.kt)
-        ├── iOS:     MatchJSXCore (built-in JavaScriptCore, 0 KB binary overhead)
-        ├── Android: quickjs-ng 0.18 embedded in libnavcore.so (rust/match-js; 32 MB / 256 KB stack / 250 ms per-call guards)
-        └── Emits standard Match UI v1 JSON -> existing iOS / Android renderers
+iOS      MatchJSXRuntime (JavaScriptCore) → MatchUIKit
+Android  MatchQuickJs (zipline QuickJS)   → views engine (MVBundleView / MVAppHost)
 ```
 
-### Shared Primitives & Native Liquid Glass
-Because the native renderers already diff the `MatchScreen` tree, the JS runtime does not need a React Native-style imperative host bridge. Intrinsic primitives (`Col`, `Row`, `Grid`, `Card`, `Box`, `Image`, `Text`, `Num`, `Button`, `Switch`, `Choice`, `Tabs`, `Input`, `Avatar`, `Menu`, `Lead`, `List`, `HScroll`, `Section`, `Chip`, `Stat`, `Icon`, `Tile`, `Slot`, `Bar`, `Stars`, `Dot`, `Spacer`, `Divider`, plus `Screen` `dialog`/`sheet`, `Dialog`, `ErrorDialog`, `Sheet`, and composable kit helpers `GlassCard`, `GlassPill`, `AvatarStack`, `SplitMetrics`, `Badge`) lower directly to Match UI v1 wire JSON in a single pass (~0.14–0.26 ms) — sharing the exact same wire format and native Liquid Glass (`surface="glass"` / `"glass-tint"` / `"inset"` / `"solid"`, `Button style="glass"` / `"glass-prominent"`, `Tabs style="scroll"` / `"glass"`) as `rust/nav-core`.
+The app resolves a screen's source in this order: live reload (DEBUG), a patch, a validated OTA
+copy, the compiled-in bundle. A downloaded bundle is used only after its SHA-256 and a smoke render
+pass, and a bundle that throws is quarantined. Phones refresh the manifest in the background
+(\`refreshInterval\`, default 6 hours). Which build each app receives: [OTA_TARGETING.md](OTA_TARGETING.md).
 
-### 2-Tier JSX-Only Delivery (Zero Rust Fallback)
-The shared schema registers JSX screens and their config keys with the native runtime.
-Swift, Kotlin and the Rust session registry read the same declarations. Both iOS and Android (`MatchJSXCore.makeWithFallback`) cascade:
-1. **Validated OTA cache** (`Application Support/match-bundles/<id>.js` or `filesDir/match-bundles/<id>.js`). Before any downloaded bundle is written to disk, its SHA-256 is verified against the manifest and it is smoke-rendered & decoded. If a cached copy ever faults at runtime, it is quarantined immediately.
-2. **Compiled-in prebuilt bundle** (`Shared/match-bundles/<id>.js` in the app bundle / APK assets). Instant cold start, 100% offline, no login.
+## Writing a screen
 
----
+- **Hooks belong to a component instance.** \`useState\`, \`useReducer\`, \`useMemo\`, \`useRef\` and
+  \`useCallback\` are scoped by the component's path plus its \`key\` or occurrence. A component that
+  stops rendering loses its state. Key components whose state must not carry over (\`key={topicId}\`).
+- **Bare strings in text props are catalog keys**, type-checked against the generated
+  \`catalog.d.ts\`. The person's own data uses \`lit()\`. \`t(key, ...args)\` builds text without a style.
+  \`%@\` takes a string, \`num()\`, \`{k}\` or \`{text}\`, never a bare number (that crashes iOS
+  \`String(format:)\`); \`%d\` takes a number. Numbers with units use \`num(value, decimals, unit)\` and
+  the \`match-jsx/format\` helpers, never a literal "km".
+- **Taps are closures.** \`onTap={() => emitCommand('open_trail', { id })}\` becomes the wire action
+  \`@<nodeId>\` (\`@<scope>#n\` without an id). The closure holds its data, so a host cannot forge the
+  argument. \`useAction(name, fn)\` is for actions a host or fixture taps by name; return \`false\` to
+  refuse a tap. A \`key\` becomes the node's wire \`id\` when it has none.
+- **Config is decoded, not parsed by hand.** \`match-jsx/decode\` (\`rec\`, \`req\`, \`list\`, \`configs\`,
+  \`str\`, \`num\`, \`count\`, \`bool\`, \`oneOf\`, \`listOf\`, \`.opt\`, \`.map()\`, \`Infer<>\`). A \`null\` list is
+  \`[]\`, a non-array is refused, a row missing a required field is skipped, and any other bad row
+  refuses the whole value.
+- **Screen chrome is declared, hosts draw it:** \`<Screen title titleMode toolbar onBack search
+  onRefresh tabs tab onTab pages head foot lead dialog sheet barOver>\`. See [NATIVE_UX.md](NATIVE_UX.md).
+- **Stored records** come from \`useData\`, \`useDoc\`, \`dataReady\`, \`dataQuery\`, \`dataPut\`,
+  \`dataPatch\`, \`dataDelete\` and \`canData\`: [DATA.md](DATA.md). Purchases: [PURCHASES.md](PURCHASES.md).
+  Widgets: [WIDGETS.md](WIDGETS.md).
+- **Feature checks:** \`canDraw(feature)\` and \`canHost(verb)\` let a newer bundle fall back on an
+  older engine or host.
 
-## 2. End-to-End Benchmarks (Release, Apple Silicon, QuickJS-ng vs Rust)
+The primitives and their props are defined in \`packages/jsx/runtime/components.ts\`, the source of
+truth. Glass is asked for by name (\`surface="glass" | "glass-tint" | "glass-dark"\`,
+\`Button style="glass" | "glass-prominent"\`, \`GlassCard\`, \`GlassPill\`); where it may be used is in
+[NATIVE_UX.md](NATIVE_UX.md). \`Tabs style\` takes \`scroll\`, \`glass\`, \`pills\` and \`segmented\`.
 
-Measured via:
+## Build and check
+
 ```sh
-cargo test --manifest-path rust/Cargo.toml --package match-js --release --test match_jsx_bench -- --nocapture --ignored
+node match/bin/match.mjs jsx                 # all screens -> bundles, manifest, catalog.d.ts
+node match/bin/match.mjs jsx --check         # fail if a bundle is out of date
+node match/bin/match.mjs jsx --screen <id>   # one screen; also --out <dir>, --types (catalog.d.ts only)
+npx tsc -p match-screens/tsconfig.json --noEmit
+node match/bin/match.mjs dump --all --check  # vectors vs goldens; --write after a deliberate change
 ```
 
-| Operation | p50 (µs) | p95 (µs) | p99 (µs) | Wire / Bundle (bytes) |
-|---|---:|---:|---:|---:|
-| `help [JSX] cold boot` | **1,976.2 µs** | 2,002.9 µs | 2,040.3 µs | 30,062 B |
-| `settings [JSX] cold boot` | **1,940.1 µs** | 1,972.6 µs | 1,995.7 µs | 30,670 B |
-| `help [Rust] update(changed) + hub` | **8.0 µs** | 8.5 µs | 9.3 µs | 3,774 B |
-| `help [JSX] update(changed) + hub` | **220.4 µs** | 230.6 µs | 237.0 µs | 3,621 B |
-| `help [JSX] update(same) + hub` | **1.5 µs** | 1.5 µs | 1.5 µs | 3,621 B |
-| `help [JSX] tap(dial cmd) + screen` | **2.8 µs** | 2.8 µs | 3.0 µs | 3,621 B |
-| `help [JSX] tap(page switch) + screen` | **142.0 µs** | 147.1 µs | 151.2 µs | 3,621 B |
-| `settings [Rust] update(changed) + main` | **16.3 µs** | 16.9 µs | 18.2 µs | 8,007 B |
-| `settings [JSX] update(changed) + main` | **253.8 µs** | 265.0 µs | 275.0 µs | 8,007 B |
-| `settings [JSX] update(same) + main` | **3.0 µs** | 3.0 µs | 3.5 µs | 8,007 B |
-| `settings [Rust] offline screen` | **10.0 µs** | 10.2 µs | 11.6 µs | 3,581 B |
-| `settings [JSX] offline screen` | **137.6 µs** | 143.7 µs | 149.1 µs | 3,581 B |
-| `settings [JSX] dialog open+cancel` | **279.7 µs** | 289.2 µs | 304.4 µs | 4,077 B |
+\`--pin\`, \`--unpin\` and \`--note\` manage pinned builds ([OTA_TARGETING.md](OTA_TARGETING.md)).
+The compiler's own tests are \`node --test packages/jsx/test/*.test.mjs\` from the Match root.
 
----
-
-## 3. Authoring & Updating a Screen
-
-Hooks are per component instance, bare strings in text props are typed catalog keys (`lit()` for data), taps are closures on nodes with ids (`@<id>`), and config is parsed with `match-jsx/decode`: see [MATCH_JSX_LOOM_CHANGES.md](MATCH_JSX_LOOM_CHANGES.md).
-
-1. Edit TSX in `match-jsx/screens/<id>/`:
-   - **Component-scoped hooks**: `useState`, `useReducer`, `useMemo`, `useRef` (scoped per component instance path + `key`).
-   - **Typed catalog strings**: `build.mjs` generates `match-jsx/generated/catalog.d.ts` from `Shared/i18n/catalog.json`; bare string text props are compile-time-checked catalog keys with typed placeholder args (`<Text k="explore.rating_star" args={[num(rating, 1)]} />`).
-   - **Closure taps**: `onTap={() => emitCommand('open_trail', { id: r.id })}` compiles to stable `@<nodeId>` wire actions; `useAction` is reserved for host-addressable actions.
-   - **Typed config decoders**: `match-jsx/decode` (`rec`, `list`, `configs`, `str`, `num`, `count`, `bool`, `oneOf`, `.opt`, `.map()`).
-   - **Expressive & Liquid Glass kit**: `GlassCard`, `GlassPill`, `AvatarStack`, `SplitMetrics`, `Badge`, plus `surface` (`glass`, `glass-tint`, `elevated`, `inset`, `solid`, `soft`), `Button style="glass" | "glass-prominent"` + `trailingIcon`, `Tabs style="scroll" | "glass"`, `Row valign` / negative `gap`, and vertical `Divider`.
-2. Typecheck, build, and test:
-   ```sh
-   web/node_modules/.bin/tsc -p match-jsx/tsconfig.json --noEmit
-   node match-jsx/build.mjs
-   node --test match-jsx/test/*.test.mjs
-   node match/dev/jsx-dump.mjs --all --write   # bless JSX golden vectors after a deliberate screen change
-   cargo test --manifest-path rust/Cargo.toml --package nav-core --package match-js
-   ```
-3. Deploy OTA update to all phones without an App Store / Play Store release:
-   ```sh
-   git push cloudhost main:main
-   ```
-   Phones check `/api/match-bundles/manifest?schema=1` in the background (throttled to 6 hours, `If-None-Match` ETag) and swap in the new bundle on the next open.
-
----
-
-## 4. Strings Travel With the Bundle
+## Strings travel with the bundle
 
 Text on the wire stays a catalog key, and native `tr()` resolves it from the strings compiled into the app (an `.lproj` on iOS, string resources on Android). A bundle is newer than the app it runs in, so it may use a key that app never compiled in. It therefore carries those keys itself:
 
-1. `node match-jsx/build.mjs` scans each screen's sources (and the runtime's) for catalog-key literals. A key-shaped literal in a catalog namespace that is not a catalog key fails the build.
-2. A used key missing from `Shared/i18n/match-baseline.json` (the keys compiled into the **oldest app that can load these bundles**) is packed into the bundle with every translation (`__MATCH_STRINGS__`, UTF-8). Most bundles pack nothing.
+1. `match jsx` scans each screen's sources (and the runtime's) for catalog-key literals. A key-shaped literal in a catalog namespace that is not a catalog key fails the build.
+2. A used key missing from the baseline (`i18n.baseline`, default `Shared/i18n/match-baseline.json`) (the keys compiled into the **oldest app that can load these bundles**) is packed into the bundle with every translation (`__MATCH_STRINGS__`, UTF-8). Most bundles pack nothing.
 3. Hosts send the app language right after creating a JSX session (`setConfig("locale", "\"th\"")`; every bundle takes it, and `MatchSession` lets it through even for screens with a declared config list). A text whose key is packed carries its template for that language as `d`.
 4. Native lookup order: the compiled string, else `d`, else the key. Compiled strings always win, so OTA never overrides wording the app ships.
 
-To use new wording in a bundle: add the key to `Shared/i18n/catalog.json` with its translations and build; it is packed automatically until a release compiles it in. Run `node match-jsx/build.mjs --rebaseline` only when the oldest app that can load bundles changes (it records the keys that app compiles in).
+To use new wording in a bundle: add the key to the catalog (`i18n.catalog`, default `Shared/i18n/catalog.json`) with its translations and build; it is packed automatically until a release compiles it in. Run `match jsx --rebaseline` only when the oldest app that can load bundles changes (it records the keys that app compiles in).
 
-Limits: a key passed as an *argument* of another text (`{k: …}` in `args`) is not packed; a key built at runtime from pieces is neither linted nor packed. Apps older than the one that reads `d` show a packed key raw, as they did before.
+Limits: a key passed as an *argument* of another text (`{k: …}` in `args`) is not packed; a key built at runtime from pieces is neither linted nor packed.
 
 ---
 
-## 5. Engine Tranche 1: Type, Time, Layers, Charts, Commands
+## Type, time, layers, charts and commands
 
-All fields are optional wire additions; older screens render unchanged when they do not use them.
+All fields are optional.
 
 | Surface | API |
 |---|---|
@@ -109,8 +92,8 @@ All fields are optional wire additions; older screens render unchanged when they
 | Time | `useEffect(fn, deps?)`, `useInterval(ms \| null, fn)`, `useTimeout(ms \| null, fn)`, `useNow()`, `useEvent(name, fn)`, `useViewport()`. Hosts drive the deterministic session clock with `advance(ms)` / `nextTimerMs()`; events enter through `session.event(json)`. |
 | Layout | `opacity`, `rotate` (degrees), `scale`, `clip`, `z` on stack/card/box/row/text/image nodes. `layer="behind" \| "front"` removes a child from normal layout and draws it in the parent's bounds behind/in front of its siblings. |
 | Image | `fill` (or `w="fill"`) takes the proposed width and derives height from `ratio`, `h`, or intrinsic aspect. |
-| Screen | `bleed` drops the host body horizontal padding; `scheme="light" \| "dark"`; `back` is a fixed full-bleed node behind all content; `fit` disables scrolling and fills the viewport so flex children can expand. `Sheet bleed` drops sheet padding. |
-| Chart | `domain={[lo, hi]}` clamps an explicit y-domain; `domain="padded"` pads the data range by 10%; `axis="none"` hides grid/rules/labels; `area` adds a gradient fill. `Sparkline` is the compact axisless line-chart helper. |
+| Screen | `bleed` drops the host body horizontal padding; `scheme="light" \| "dark" \| "system"`; `back` is a fixed full-bleed node behind all content; `fit` disables scrolling and fills the viewport so flex children can expand. `Sheet bleed` drops sheet padding. |
+| Chart | `domain={[lo, hi]}` clamps an explicit y-domain; `domain="padded"` pads the data range by 10%; `axis="none"` hides grid/rules/labels; `area` adds a gradient fill. The kit's `Sparkline` is the compact axisless line. |
 | Chart layers | On a single line (`kind="line" \| "area"`, no `series`, no `onSelect`): `segments={[{from, to, color, dash?}]}` colours stretches of points (indices, inclusive; the line at full strength, dashed with `dash`, an area's fill as given, so `#5AAE2ECC` fills at 80%; the plain line shows only where no stretch covers it); `bands={[{from, to, color?, label?}]}` fills y ranges behind the line (data units; an opaque colour is drawn faint) with the label at the trailing edge; `scrub={{labels}}` shows a guide, a dot and a dark callout with `labels[i]` ("\n" breaks a line) while a finger is down, yielding to the page's scroll on a vertical drag; `onScrub(index)` hears the point as it changes and `-1` when the finger lifts (only pass it when something listens: each change is a round trip). Wire: `seg: [{f,t,c,d}]`, `bnd: [{f,t,c,l}]`, `scl`, `ska`. Engines list them in `host.ui` (`chart.segments`, `chart.bands`, `chart.scrub`); gate with `canDraw(feature)` and keep the older drawing otherwise. An older engine skips the keys and draws the plain line. |
 | Scrolling to a row | `<Scroll scrollTo="row-id" anchor="bottom">`: a scroll of its own inside the page, on both phones. A new `scrollTo` brings that row to the bottom edge; `anchor="bottom"` opens at the end and stays there as rows arrive. |
 | Colours | `createMatchBundle({ theme: { light: { background, raised, line, ink, soft, dim, tint }, dark: {…} } })`: what the engine draws by itself (words without a colour, buttons, sheets). Android's `MVBundleView` wears it without native code; on iPhone give `MUTheme.bundle(MatchBundleMeta.read(code).theme)` to the host. |
@@ -136,9 +119,9 @@ function LiveCard() {
 
 ---
 
-## 6. Engine Tranche 2: Sizing, Materials, Scroll Chrome
+## Sizing, materials and scroll chrome
 
-Core stays limited to behavior that needs wire/rendering support. All fields are optional.
+All fields are optional.
 
 | Surface | API |
 |---|---|
@@ -149,7 +132,7 @@ Core stays limited to behavior that needs wire/rendering support. All fields are
 | `Screen` | `head={<… />}` pins top chrome while scrolling content passes underneath; `onScrollY={(y) => …}` receives quantized scroll positions and `scrollStep` sets the bucket size (default 16). |
 | `HScroll` | `snap="start" | "center"`, `peek={pt}`, `itemSize="page"`, `index`, and `onIndex` implement snapping carousels. |
 
-## 7. `match-jsx/kit`
+## `match-jsx/kit`
 
 The kit is pure JSX composition over primitives and hooks. Use core when behavior needs a wire field or renderer support; use kit for recurring product chrome and controls.
 
@@ -157,9 +140,9 @@ The kit is pure JSX composition over primitives and hooks. Use core when behavio
 - `Segmented` — equal-width text capsule segments.
 - `Heatmap` — square contribution cells from numeric values; pass integer levels with `max={levels - 1}` for pre-bucketed data.
 - `Carousel` — page-sized snapping `HScroll` with peeking neighbors.
-- `Sparkline` — compact axisless line chart (moved here from core).
+- `Sparkline` — compact axisless line chart.
 - `Toast` — timed centered pill; render conditionally and keyed (often in `Screen foot` or a front layer) so each show remounts.
-- `Stepper` — clamped − value + control.
+- `Stepper` — clamped − value + control. Core also exports a `Stepper` primitive (the system control); import one of them per file.
 - `IconButton` — circular icon button.
 - `SectionHead` — section title with optional trailing action.
 

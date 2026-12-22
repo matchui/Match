@@ -788,7 +788,17 @@ final class MURichTextContent: MUContent {
 
     override func measure(_ p: MUProposal) -> CGSize {
         var s = MU.attributedSize(attributed, width: nil, lines: lines, lineHeight: lineHeight)
-        if let w = p.w, s.width > w { s = MU.attributedSize(attributed, width: w, lines: lines, lineHeight: lineHeight) }
+        if let w = p.w, s.width > w {
+            s = MU.attributedSize(attributed, width: w, lines: lines, lineHeight: lineHeight)
+            // UILabel can wrap attributed strings differently from boundingRect.
+            // Measure at the final width so the last line is not silently cut.
+            if lines != 1, let label {
+                let width = fill ? w : s.width
+                if width > 0 {
+                    s.height = label.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+                }
+            }
+        }
         if fill, let w = p.w { s.width = w }
         return s
     }

@@ -1,8 +1,10 @@
 # Match Home Screen Widgets (iOS WidgetKit + Android AppWidget)
 
-Author iOS Home Screen / Lock Screen widgets and Android AppWidgets once in **Match JSX** (`@matchui/jsx`).
+Write iOS Home Screen and Lock Screen widgets and Android AppWidgets once in Match JSX. Import from
+`match-jsx`, the name the build and tsconfig alias to the `@matchui/jsx` package.
 
-Widgets compile to the exact same **Match Wire v1** JSON contract (`MatchScreenWire` with a `widget` metadata block), so they work with Match's existing build pipeline, `match ux-audit`, and snapshot testing.
+A widget compiles to the same wire as a screen (`MatchScreenWire` with a `widget` block), so the build
+and `match ux-audit` cover it.
 
 ---
 
@@ -11,7 +13,7 @@ Widgets compile to the exact same **Match Wire v1** JSON contract (`MatchScreenW
 Use `defineMatchWidget` and `<Widget>` from `match-jsx`:
 
 ```tsx
-import { defineMatchWidget, lit, useWidgetFamily } from 'match-jsx';
+import { defineMatchWidget, lit } from 'match-jsx';
 import { Widget, Stack, Row, Text, Button, Chart, Spacer } from 'match-jsx/components';
 
 export const todayWidget = defineMatchWidget({
@@ -59,12 +61,12 @@ export const todayWidget = defineMatchWidget({
 
 ### Widget-Safe Primitives
 
-Home screen widgets are snapshot-rendered by the OS (strict memory & IPC budgets). Use:
+The OS draws widgets from snapshots. Use:
 - Layout: `<Stack>` (`v`/`h`/`z`), `<Row>`, `<Spacer>`, `<Divider>`
-- Content: `<Text>` (including live `timer` countdowns on WidgetKit), `<Image>` (SF Symbols / local App Group images / initials), `<Chart>` (`bar`, `ring`, `bars`, `line`, `area`)
+- Content: `<Text>` (including live `timer` countdowns on WidgetKit), `<Image>` (SF Symbols / local App Group images / initials), `<Chart>` (`bar`, `ring`, `bars`, `line`, `area`; `pie` and `donut` don't render in widgets)
 - Navigation: `<Widget url="...">` (root tap target), `url` on any container, and `<Button href="...">`
 
-Avoid interactive/scrollable screen primitives (`<Input>`, `<Toggle>`, `<List>`, `<Sheet>`, `<Dialog>`, tabs, or pushed pages) — `match ux-audit` automatically flags them when `screen.widget` is present.
+Avoid interactive or scrolling primitives (`<Input>`, `<Toggle>`, `<List>`, `<Sheet>`, `<Dialog>`, `<Slot>`, tabs, pushed pages). When `screen.widget` is present, `match ux-audit` flags them, a widget without a `url` (`widget-missing-url`), and a payload over 24 KB (warning) or 64 KB (error, `widget-payload-size`).
 
 ---
 
@@ -72,7 +74,7 @@ Avoid interactive/scrollable screen primitives (`<Input>`, `<Toggle>`, `<List>`,
 
 Add the **`MatchWidgetKit`** library product from `packages/ios/Package.swift` to both your main app target and your Widget Extension target.
 
-`MatchWidgetKit` is strictly App-Extension safe (`APPLICATION_EXTENSION_API_ONLY = YES`, zero `UIApplication` references, pure SwiftUI + WidgetKit).
+`MatchWidgetKit` references no `UIApplication` API, so it links into an extension (SwiftUI + WidgetKit only).
 
 ### In your host app (publish snapshots whenever data changes)
 
@@ -89,7 +91,10 @@ MatchWidgetJSEvaluator.publishAll(
 )
 ```
 
-### In your Widget Extension (~12 lines)
+`publishAll` also takes `widgetKind:` (default: `bundleId`) and `scheme:`. It runs the bundle in
+JavaScriptCore, so it is only built where JavaScriptCore is available (the app, not the extension).
+
+### In your Widget Extension
 
 ```swift
 import WidgetKit
@@ -122,7 +127,10 @@ struct TodayWidget: Widget {
 
 ## 3. Android Integration (`match.widget`)
 
-Include `packages/android/src/main/kotlin/match/widget/` and `packages/android/src/main/res/layout/match_widget_root.xml` in your Android app module (zero Jetpack Compose or Glance compiler plugin required).
+Include `packages/android/src/main/kotlin/match/widget/` and `packages/android/src/main/res/layout/match_widget_root.xml` in your Android app module. No Compose or Glance is needed.
+
+Android has no widget evaluator: the app supplies each family's wire JSON (`smallWireJson` and so on)
+itself. The provider draws the tree into a bitmap shown in one `ImageView`.
 
 ### In your host app (save snapshots & trigger update)
 
@@ -134,7 +142,7 @@ store.save("today_widget", MatchWidgetFamily.LARGE, largeWireJson)
 MatchWidgetStore.requestUpdate(context, TodayWidgetProvider::class.java)
 ```
 
-### Your `AppWidgetProvider` (~10 lines)
+### Your `AppWidgetProvider`
 
 ```kotlin
 class TodayWidgetProvider : MatchWidgetProvider() {

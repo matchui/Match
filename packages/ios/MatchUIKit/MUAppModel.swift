@@ -31,11 +31,14 @@ public final class MUAppModel {
     private var isActive = true
     private var patchObserver: NSObjectProtocol?
 
+    /// Disable the automatic hook snapshot when the host persists its own document.
+    public let persistsSession: Bool
     private var stateStorageKey: String { "match.state.\(bundleName)" }
     private var stateHashKey: String { "match.state.hash.\(bundleName)" }
     private var currentScriptHash: String = ""
 
-    public init(bundleName: String, initialFactsJson: String = "{}", liveReloadURL: URL? = nil) {
+    public init(bundleName: String, initialFactsJson: String = "{}", liveReloadURL: URL? = nil, persistsSession: Bool = true) {
+        self.persistsSession = persistsSession
         self.bundleName = bundleName
         self.currentFactsJson = initialFactsJson
         self.liveReloadURL = liveReloadURL
@@ -110,13 +113,15 @@ public final class MUAppModel {
             rt.onRuntimeError = { [weak self] msg in
                 Task { @MainActor in self?.recordError(msg) }
             }
-            let savedHash = UserDefaults.standard.string(forKey: stateHashKey)
-            if restoreSaved, savedHash == scriptHash,
-               let saved = UserDefaults.standard.string(forKey: stateStorageKey), !saved.isEmpty {
-                _ = rt.restore(stateJson: saved)
-            } else if savedHash != scriptHash {
-                UserDefaults.standard.removeObject(forKey: stateStorageKey)
-                UserDefaults.standard.set(scriptHash, forKey: stateHashKey)
+            if persistsSession {
+                let savedHash = UserDefaults.standard.string(forKey: stateHashKey)
+                if restoreSaved, savedHash == scriptHash,
+                   let saved = UserDefaults.standard.string(forKey: stateStorageKey), !saved.isEmpty {
+                    _ = rt.restore(stateJson: saved)
+                } else if savedHash != scriptHash {
+                    UserDefaults.standard.removeObject(forKey: stateStorageKey)
+                    UserDefaults.standard.set(scriptHash, forKey: stateHashKey)
+                }
             }
             if let env = currentEnvJson {
                 _ = rt.setConfig(key: "env", json: env)
@@ -249,7 +254,7 @@ public final class MUAppModel {
     }
 
     public func saveState() {
-        guard let runtime, let json = runtime.stateJson(), !json.isEmpty else { return }
+        guard persistsSession, let runtime, let json = runtime.stateJson(), !json.isEmpty else { return }
         UserDefaults.standard.set(json, forKey: stateStorageKey)
         if !currentScriptHash.isEmpty {
             UserDefaults.standard.set(currentScriptHash, forKey: stateHashKey)
@@ -300,7 +305,25 @@ public final class MUAppModel {
         }
     }
 
+    #if DEBUG
+    private var fixtureClock = false
+
+    /// Opt in before driving controls to exclude wall time from fixture playback.
+    public func advanceFixtureClock(by milliseconds: Double = 0) {
+        fixtureClock = true
+        clockTask?.cancel()
+        clockTask = nil
+        if milliseconds > 0 {
+            _ = runtime?.advance(ms: milliseconds)
+            publishScreen()
+        }
+    }
+    #endif
+
     private func syncClock() {
+        #if DEBUG
+        guard !fixtureClock else { return }
+        #endif
         guard isActive else { return }
         let now = Date()
         let elapsed = now.timeIntervalSince(clockAt) * 1000
@@ -309,6 +332,9 @@ public final class MUAppModel {
     }
 
     private func scheduleClock() {
+        #if DEBUG
+        guard !fixtureClock else { return }
+        #endif
         clockTask?.cancel()
         clockTask = nil
         guard isActive, let runtime else { return }

@@ -25,7 +25,7 @@ startDevServer({
   bundlesDir: 'Shared/match-bundles',
   buildCmd: ['node', 'match/packages/jsx/build.mjs'],
   watch: ['match-screens/screens', 'match-screens/shared', 'match/packages/jsx/runtime'],
-  validate: () => validateMatchBundles(root), // any finding = the change is not pushed
+  validate: () => checkBundles(root),         // your own check; any finding = not pushed
   port: 4590, canvasPort: 4580,
   scheme: 'myapp',                            // prints the deep links
   title: 'MyApp',
@@ -37,10 +37,14 @@ startDevServer({
 
 - `/events` (SSE, used by iOS)
 - `/manifest` (polled by Android)
-- `/bundle/:id`
+- `/bundle/:id` and its alias `/<id>.js`
+- `/version`
+- `POST /feedback/v1/:key`, where shake reports arrive
+- `POST /api/runtime-error`, which prints `[runtime-error] <bundle>: <message>`. Watch for it beside `[feedback]`.
 
-Run it in the background for the whole session (an agent: `run_in_background`); it
-rebuilds within about a second of each save.
+Keep it running for the whole session. It rebuilds within about a second of each save.
+Voice notes are transcribed on the Mac by `stt.mjs` (`transcribe: false` turns it off), and the
+transcript is written into `annotation.md`. `feedbackDir` overrides `.match-dev/feedback`.
 
 ## 2. Live reload on a device
 
@@ -102,16 +106,13 @@ To watch for reports:
 
 The loop: shake, describe or mark up, let the agent edit the screen, the phone reloads, check it, resolve.
 
-With a coding agent at the keyboard, this is the main way a person reviews UI. The person previews on their own
-phone and shakes on anything wrong, and the report (screenshot, markup, voice, the screen and facts it shows) goes
-straight to the agent, which fixes it and live-reloads the fix. The `match-ui` skill tells agents to offer this.
-Pair it with Match Canvas (`matchui/MatchCanvas`): every screen and case on web, iOS and Android side by side,
-redrawn on save, so most layout work never needs a native build or even the phone.
-
 ## 4. OTA and patches in release builds
 
-- `MatchBundleStore.shared.configure(baseURL:validator:onBundleUpdated:)` (Android: `MatchBundleStore(cacheDir, …)`)
-  refreshes bundles from `<baseURL>/<manifestPath>` (default `api/match-bundles/manifest`, served by `@matchui/server`).
+- iOS: `MatchBundleStore.shared.configure(baseURL:validator:onBundleUpdated:)`. Android: construct
+  `MatchBundleStore(cacheDir, manifestPath, refreshIntervalMs, supportedSchemaVersion, bundledSource)`, then call
+  `refreshIfStale(baseUrl, force, validate, onBundleUpdated)`. Pass `validate` on Android: without it a bundle is
+  only checked for being non-empty.
+  Both refresh from `<baseURL>/<manifestPath>` (default `api/match-bundles/manifest`, served by `@matchui/server`).
   - A bundle whose SHA-256 or validator check fails is never used.
   - A bundle that throws at runtime is quarantined, and the screen falls back to the compiled-in copy.
 - Set `MatchPatchStore.validator` (usually the same smoke-boot as OTA).
@@ -131,13 +132,11 @@ x64 too. The first one fetches its library (about 250 MB, pinned in `jars.txt`, 
 `MATCH_ANDROID_DIR`) and compiles the engine. `match-dev shot` and `verify` use it for an app without a bridge of its own.
 Both answer `issues` beside the pictures: words without a translation, icons that do not exist, content that is cut off.
 
-- It listens on 127.0.0.1. For other machines pass `--host` and a `--token`, which is then required.
+- It listens on 127.0.0.1:4599. For other machines pass `--host` and a `--token` (or `MATCH_RENDER_HOST` /
+  `MATCH_RENDER_TOKEN`); the token is then required.
+- The iOS pictures come from `layer.render` / `drawHierarchy` in Catalyst, which never shows real Liquid Glass.
+  Judge glass on a simulator screenshot (`xcrun simctl io booted screenshot`) or a device.
 - A bundle runs in QuickJS (`crates/match-js`, built with cargo on first use) in a process of its own.
 - A case that does not replay (a tap nothing handles, config a screen refuses) answers 422 with the reason.
 - Pictures named by a screen are fetched by the Mac that draws it: keep the service off networks whose addresses
   its callers should not reach.
-
-## Vendoring
-
-Apps that copy these files instead of linking the package must keep the copies byte-identical to Match.
-Add a lint that compares them (`cmp`), so a fix lands in Match first and is copied back, never edited only in the app.

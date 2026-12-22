@@ -262,6 +262,12 @@ export const Sheet = '__sheet__' as unknown as Primitive<{
   children?: Child;
 }>;
 
+/**
+ * Stack aligns its children inside its own bounds. Center alignment alone
+ * can leave a panel at its content width. Use `fill` for a full-width panel,
+ * e.g. `<Stack fill align="center" h={180} bg="#254345">…</Stack>`.
+ * A fixed `w` takes precedence over `fill` in UIKit.
+ */
 export const Stack = 'stack' as unknown as Primitive<VisualProps & {
   id?: string;
   dir?: 'v' | 'z';
@@ -347,6 +353,7 @@ export const Grid = 'grid' as unknown as Primitive<VisualProps & {
   /** Layout at xxxLarge and accessibility sizes, resolved by JSX before rendering. */
   largeText?: { cols?: number[]; gap?: number; minItemW?: number };
   id?: string;
+  /** Column counts, e.g. [2] for two columns. Values are not relative widths. */
   cols?: number[];
   minItemW?: number;
   gap?: number;
@@ -359,6 +366,7 @@ export const List = 'list' as unknown as Primitive<VisualProps & {
   dir?: 'v' | 'h';
   /** Recycle long vertical feeds. Durable row state belongs in the model. */
   virtualized?: boolean;
+  /** Column counts, e.g. [2] for two columns. Values are not relative widths. */
   cols?: number[];
   minItemW?: number;
   gap?: number;

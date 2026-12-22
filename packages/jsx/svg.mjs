@@ -525,7 +525,7 @@ function parsePathData(d, warn) {
         cmd = rel ? 'l' : 'L';
         continue;
       }
-      if (!need(2)) break;
+      if (!need(C === 'H' || C === 'V' ? 1 : 2)) break;
       if (C === 'L') {
         while (need(2)) {
           let nx = num(), ny = num();

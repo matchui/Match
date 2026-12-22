@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Match UI fast loop: see a screen on the real UIKit and Android Views renderers
-// without building either app. docs/MATCH_UI_ARCHITECTURE.md §5 "Fast loop".
+// without building either app. The loop is described in skills/match-ui/SKILL.md.
 //
 //   node tools/match-dev/match-dev.mjs fast <screens|--all|--json path>  batch headless render + audit (ZERO native builds)
 //        --case a,b  --locale en,de,th  --dark  --cockpit  --big  --width 320  --platform ios|android|both  --slots parity|rich  --matrix  --no-shots
@@ -368,7 +368,7 @@ export async function render(items, opts = {}, which = ['ios', 'android'], timeo
     ])
     return { ...rest, android }
   }
-  if (which.includes('android') && !hasAppAndroidLane()) {
+  if (which.includes('android') && (process.env.MATCH_ANDROID_ENGINE === 'apksim' || !hasAppAndroidLane())) {
     const others = which.filter((l) => l !== 'android')
     const [android, rest] = await Promise.all([renderAndroidEngine(items, opts), others.length ? render(items, opts, others, timeoutMs) : {}])
     return { ...rest, android }
@@ -532,10 +532,13 @@ function androidKey() {
 /** Whether the app brings a bridge of its own to draw through (android/app/src/matchDevLane). */
 const hasAppAndroidLane = () => fs.existsSync(path.join(root, 'android/app/src/matchDevLane'))
 
-/** An app without one is drawn by the engine alone, in its standard look (android-views/): no app build, no Gradle. */
+/** An app without one (or when MATCH_ANDROID_ENGINE=apksim) is drawn by the engine alone: no app build, no Gradle. */
 async function renderAndroidEngine(items, opts) {
   try {
-    const { renderAndroid } = await import('./android-views/runner.mjs')
+    const useApksim = process.env.MATCH_ANDROID_ENGINE === 'apksim'
+    const renderFn = useApksim
+      ? (await import('./android-apksim/runner.mjs')).renderAndroidApksim
+      : (await import('./android-views/runner.mjs')).renderAndroid
     const { seq: _, items: __, lproj, intl, colors, ...look } = renderRequest(items, opts)
     const file = cfg.i18n.catalog && fs.existsSync(cfg.i18n.catalog) ? cfg.i18n.catalog : path.join(root, 'Shared/i18n/catalog.json')
     const catalog = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {}
@@ -543,8 +546,9 @@ async function renderAndroidEngine(items, opts) {
       .map(([k, e]) => [k, look.locale === 'en' ? e.source : e.translations?.[look.locale] ?? e.source]))
     // the first screen's bundle that declares the app's colours
     const own = [...new Set(items.map((i) => i.screenId))].map((id) => { try { return bundleTheme(id) } catch { return null } }).find(Boolean)
-    const r = await renderAndroid(items, { ...look, strings, ...(own ? { colors: own } : {}), cacheDir: path.join(cache, 'android-views') })
-    return { files: r.paths, ms: r.ms, wallMs: r.ms, issues: Object.fromEntries(r.paths.map((f, i) => [f, r.issues[i]]).filter(([, l]) => l.length)) }
+    const cacheDir = useApksim ? path.join(work, 'out/android-apksim') : path.join(cache, 'android-views')
+    const r = await renderFn(items, { ...look, strings, ...(own ? { colors: own } : {}), cacheDir })
+    return { files: r.paths, ms: r.ms, wallMs: r.ms, built: r.built, issues: Object.fromEntries(r.paths.map((f, i) => [f, r.issues[i]]).filter(([, l]) => l.length)) }
   } catch (e) {
     return { error: e.message }
   }

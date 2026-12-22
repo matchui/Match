@@ -3,11 +3,11 @@
 **Match** is a cross-platform declarative UI framework that renders **100% natively** on iOS (UIKit), Android (Views), and macOS (AppKit) from a shared, typed, OTA-updatable screen definition.
 
 - **One wire contract (`MatchScreen` v1 JSON):** zero prose, zero hardcoded pixels — semantic nodes, tones, icons, catalog keys, and rounded `Num` tuples.
-- **Declarative JSX + Loom hooks (`@matchui/jsx`):** author screens in TypeScript/JSX (`useState`, `useMemo`, `useRef`, closure `onTap`, typed catalog keys, typed config decoders) and compile to ~20–40 KB ES2019 bundles.
-- **Zero-fallback OTA delivery (`@matchui/server` + `crates/match-js`):** apps ship compiled-in bundles for instant offline cold start and refresh over the air with ETag / SHA-256 verification and runtime fault quarantine. iOS executes bundles in built-in JavaScriptCore; Android embeds QuickJS-ng via `crates/match-js`.
+- **Declarative JSX (`@matchui/jsx`):** author screens in TypeScript/JSX (`useState`, `useMemo`, `useRef`, closure `onTap`, typed catalog keys, typed config decoders) and compile to ~20–40 KB ES2019 bundles.
+- **OTA delivery (`@matchui/server`):** apps ship compiled-in bundles for instant offline cold start and refresh over the air with ETag / SHA-256 verification, per-app targeting and runtime fault quarantine. iOS runs bundles in JavaScriptCore; Android runs them in QuickJS (zipline).
 - **Shared persistent state (`crates/match-data`):** Match Data provides a single typed document store across iOS and Android so screens read and update stored records identically on both platforms.
 - **Compile-time schema codegen (`@matchui/codegen`):** generates exhaustive Swift and Kotlin types from your app's `match-ui-schema.json`.
-- **Fast dev loop (`@matchui/dev`):** calibrated headless web renderer + live studio + native iOS/Android screenshot & parity diffing without rebuilding full apps.
+- **Fast dev loop (`@matchui/dev`):** headless web renderer, native iOS (Mac Catalyst) and Android (layoutlib) pictures and parity diffs without building the apps.
 - **Match Canvas ([`matchui/MatchCanvas`](https://github.com/matchui/MatchCanvas)):** multi-screen web design canvas with large-text preview, contextual UI state auditor, and an MCP feedback server for AI agents.
 - **Match Lab ([`matchui/MatchLab`](https://github.com/matchui/MatchLab)):** standalone iPad visual studio & AI design agent for authoring and inspecting Match screens on device.
 
@@ -15,38 +15,40 @@
 
 ```
 Match/
-├── bin/match.mjs              # Unified CLI: jsx, codegen, regen, dev, dump
+├── bin/match.mjs              # CLI: jsx, codegen, regen, facts, dev, dump, lint-vectors, ux-audit, render-service, export-icons, setup
 ├── packages/
 │   ├── config/                # @matchui/config — match.config.json discovery
 │   ├── jsx/                   # @matchui/jsx — JSX runtime, components, decoders, compiler
 │   ├── codegen/               # @matchui/codegen — schema.json -> Swift & Kotlin types
 │   ├── dev/                   # @matchui/dev — fast loop, studio, web/native render harnesses
 │   ├── server/                # @matchui/server — zero-dep OTA manifest + ETag bundle store
-│   ├── ios/                   # MatchUIKit native UIKit renderer, MatchUI runtime & AppDevFeedback
-│   ├── android/               # Native Android Views renderer & AppDevFeedback
-│   └── macos/                 # Native AppKit renderer
+│   ├── ios/                   # MatchUIKit engine, MatchUI runtime, MatchUIKitSwiftUI, MatchStore, MatchWidgetKit, AppDevFeedback
+│   ├── android/               # Android Views engine, MatchQuickJs, widgets & AppDevFeedback
+│   └── macos/                 # MatchAppKit: rows, canvases, Liquid Glass helpers
 ├── crates/
 │   ├── match-contract/        # no_std wire schema, typed commands & session registry
 │   ├── match-data/            # Shared document store for both apps
-│   ├── match-js/              # QuickJS-ng C + Rust FFI engine (32 MB / 256 KB / 250 ms guards)
+│   ├── match-js/              # QuickJS engine for the dev tools (32 MB / 256 KB / 250 ms guards)
 │   └── match-macros/          # Derive macros for Match hosts
 ├── templates/
 │   └── app/                   # Starter match.config.json for adopting apps
 ├── docs/
-│   ├── ADOPTION.md            # How apps structure their codebase and adopt Match
-│   ├── ARCHITECTURE.md        # Wire contract, benchmarks, native slots
-│   ├── JSX.md                 # Authoring screens, OTA pipeline, packed i18n strings
-│   ├── DEV_SERVER.md          # Live reload on devices, feedback inbox, OTA + patch tier
-│   ├── DATA.md                # Match Data: one store for both apps, bindings, the data.* verbs
-│   ├── NATIVE_UX.md           # Platform UX rules (alerts, popups, glass, chrome ownership)
+│   ├── ARCHITECTURE.md        # The pieces, the design rules, what belongs in Match
+│   ├── ADOPTION.md            # App layout, linking, commands, hosting screens on iOS and Android
+│   ├── JSX.md                 # Writing screens: hooks, keys, taps, decoders, strings, props, kit
+│   ├── NATIVE_UX.md           # Chrome ownership, alerts, popups, glass per platform, navigation
+│   ├── DEV_SERVER.md          # Live reload, feedback inbox, OTA + patch tier, render service
 │   ├── OTA_TARGETING.md       # requires, pinned builds, revoking a build
-│   └── LOOM.md                # Hooks, typed catalog keys, closure taps, decoders
+│   ├── DATA.md                # Match Data: one store for both apps
+│   ├── PURCHASES.md           # In-app purchases on both stores
+│   └── WIDGETS.md             # Home-screen widgets from JSX
+├── packages/macos/README.md   # Match on macOS, including Liquid Glass know-how
 └── skills/match-ui/           # Agent skill: the screen loop, parity, live reload + feedback
 ```
 
 ## Quick Start (Adopting App)
 
-See [docs/ADOPTION.md](docs/ADOPTION.md) for the full guide on structuring an app repo and linking Match during active development (symlink, git submodule, or workspace package).
+See [docs/ADOPTION.md](docs/ADOPTION.md) for the app layout, linking Match (symlink or submodule) and the full command list.
 
 ```sh
 # From your app root (containing match.config.json):
@@ -55,7 +57,6 @@ node match/bin/match.mjs codegen         # emit Swift/Kotlin schema types
 node match/bin/match.mjs facts           # emit TypeScript screen facts, --check verifies drift
 node match/bin/match.mjs lint-vectors    # check saved screen trees and localized text
 node match/bin/match.mjs dev fast --all  # headless render + layout/i18n/icon audit
-node match/bin/match.mjs dev web         # live preview studio
 node scripts/match-live-reload.mjs       # live reload on real devices + feedback inbox (docs/DEV_SERVER.md)
 ```
 

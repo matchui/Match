@@ -137,3 +137,17 @@ test('auditWidgetUX rejects unsupported primitives and warns on missing deep lin
   assert.equal(res.errors.filter((e) => e.rule === 'widget-unsupported-primitive').length, 2);
   assert.equal(res.warnings.filter((w) => w.rule === 'widget-missing-url').length, 1);
 });
+
+test('widget emit accepts a wire command and preserves its string fields', async () => {
+  const mod = await bundleWidget(`
+    import { defineMatchWidget } from 'match-jsx';
+    import { Widget, Text } from 'match-jsx/components';
+    export default defineMatchWidget({ id:'command', version:'1', render({emit}) {
+      emit({c:'probe', value:'abc'});
+      return <Widget><Text>OK</Text></Widget>;
+    }});
+  `);
+  const session = mod.default.createSession();
+  session.screenJson();
+  assert.deepEqual(JSON.parse(session.commandsJson()), [{c:'probe',value:'abc'}]);
+});

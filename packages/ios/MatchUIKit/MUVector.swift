@@ -107,63 +107,68 @@ private struct MUAffine {
     var scale: Double { sqrt(max(abs(a * d - b * c), 0.000001)) }
 }
 
+// Validated vector commands use the ASCII subset of SVG. Scan UTF-8 once
+// without constructing a grapheme array for every point in a drawing.
 private struct MUPathParser {
-    var scalars: [Character]
+    private enum Command {
+        static let move: UInt8 = 77, line: UInt8 = 76, curve: UInt8 = 67, close: UInt8 = 90
+    }
+    var scalars: [UInt8]
     var i = 0
-    init(_ d: String) { scalars = Array(d) }
+    init(_ d: String) { scalars = Array(d.utf8) }
 
     mutating func skipSep() {
-        while i < scalars.count && (scalars[i].isWhitespace || scalars[i] == ",") { i += 1 }
+        while i < scalars.count && (scalars[i] == 32 || scalars[i] == 44) { i += 1 }
     }
 
     mutating func number() -> Double? {
         skipSep()
         guard i < scalars.count else { return nil }
         let start = i
-        if scalars[i] == "+" || scalars[i] == "-" { i += 1 }
+        if scalars[i] == 43 || scalars[i] == 45 { i += 1 }
         var digits = false
-        while i < scalars.count && scalars[i].isNumber { i += 1; digits = true }
-        if i < scalars.count && scalars[i] == "." {
+        while i < scalars.count && (48...57).contains(scalars[i]) { i += 1; digits = true }
+        if i < scalars.count && scalars[i] == 46 {
             i += 1
-            while i < scalars.count && scalars[i].isNumber { i += 1; digits = true }
+            while i < scalars.count && (48...57).contains(scalars[i]) { i += 1; digits = true }
         }
         guard digits else { i = start; return nil }
-        if i < scalars.count && (scalars[i] == "e" || scalars[i] == "E") {
+        if i < scalars.count && (scalars[i] == 101 || scalars[i] == 69) {
             let epos = i
             i += 1
-            if i < scalars.count && (scalars[i] == "+" || scalars[i] == "-") { i += 1 }
+            if i < scalars.count && (scalars[i] == 43 || scalars[i] == 45) { i += 1 }
             var expDigits = false
-            while i < scalars.count && scalars[i].isNumber { i += 1; expDigits = true }
+            while i < scalars.count && (48...57).contains(scalars[i]) { i += 1; expDigits = true }
             if !expDigits { i = epos }
         }
-        return Double(String(scalars[start..<i]))
+        return Double(String(decoding: scalars[start..<i], as: UTF8.self))
     }
 
     mutating func parse() -> CGPath {
         let path = CGMutablePath()
-        var cmd: Character?
+        var cmd: UInt8?
         var firstMove = false
         while true {
             skipSep()
             if i >= scalars.count { break }
-            if scalars[i] == "M" || scalars[i] == "L" || scalars[i] == "C" || scalars[i] == "Z" {
+            if scalars[i] == Command.move || scalars[i] == Command.line || scalars[i] == Command.curve || scalars[i] == Command.close {
                 cmd = scalars[i]
                 i += 1
-                if cmd == "M" { firstMove = true }
+                if cmd == Command.move { firstMove = true }
             }
             guard let op = cmd else { break }
-            if op == "Z" {
+            if op == Command.close {
                 if !path.isEmpty { path.closeSubpath() }
                 cmd = nil
                 continue
             }
-            if op == "M" {
+            if op == Command.move {
                 guard let x = number(), let y = number() else { break }
                 if firstMove { path.move(to: CGPoint(x: x, y: y)); firstMove = false } else if !path.isEmpty { path.addLine(to: CGPoint(x: x, y: y)) }
                 continue
             }
             if path.isEmpty { break }
-            if op == "L" {
+            if op == Command.line {
                 guard let x = number(), let y = number() else { break }
                 path.addLine(to: CGPoint(x: x, y: y))
                 continue
@@ -197,14 +202,18 @@ final class MUVectorView: UIView {
         var chars = 0
         var numbers = 0
         for path in vector.p {
-            chars += path.d.count
+            chars += path.d.utf8.count
+            if chars > 400000 { return false }
             var inNumber = false
-            for ch in path.d {
-                if ch.isNumber || ch == "." {
+            for byte in path.d.utf8 {
+                switch byte {
+                case 48...57, 46:
                     if !inNumber { numbers += 1; inNumber = true }
-                } else { inNumber = false }
+                case 77, 76, 67, 90, 32, 44, 101, 69, 43, 45: // MLCZ, separators, exponent and sign
+                    inNumber = false
+                default: return false
+                }
             }
-            if path.d.contains(where: { !(($0 >= "0" && $0 <= "9") || "MLCZ .,eE+-".contains($0)) }) { return false }
             if (path.strokeWidth.map { !$0.isFinite } ?? false) || (path.opacity.map { !$0.isFinite } ?? false) { return false }
             if (path.dash?.count ?? 0) > 64 || (path.dash?.contains(where: { !$0.isFinite }) ?? false) { return false }
         }

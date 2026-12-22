@@ -49,3 +49,11 @@ test('unsafe or unsupported SVG content never reaches output; entities and limit
   const many = `<svg viewBox="0 0 1 1">${'<path d="M0 0L1 1"/>'.repeat(2001)}</svg>`;
   assert.throws(() => compileSvg(many, { file: 'many.svg' }), /2000 paths/);
 });
+
+test('final H and V commands need just one coordinate, including after a transform', () => {
+  const doc = '<svg viewBox="0 0 50 50"><g transform="translate(2 3)">' +
+    ['H8','V8','h8','v8'].map(cmd => '<path stroke="#aaa" d="M5 4'+cmd+'"/>').join('') + '</g></svg>';
+  assert.deepEqual(compileSvg(doc).vector.p.map(p=>p.d), [
+    'M7 7L10 7','M7 7L7 11','M7 7L15 7','M7 7L7 15',
+  ]);
+});

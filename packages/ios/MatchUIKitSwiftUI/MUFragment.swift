@@ -95,7 +95,7 @@ public struct MUFragment: UIViewRepresentable {
 }
 
 /// One slot's SwiftUI view inside the UIKit tree. A stopgap for existing SwiftUI slot views:
-/// a new slot view is a UIView (docs/ADOPTION_GUIDE.md, section 4).
+/// a new slot view is a UIView (docs/ADOPTION.md, "Hosting Match screens").
 final class MUSwiftUISlotView: UIView, MUSlotUpdating, MUSlotHugging {
     private let hosting = UIHostingController(rootView: AnyView(EmptyView()))
     private weak var owner: MUFragment.Coordinator?

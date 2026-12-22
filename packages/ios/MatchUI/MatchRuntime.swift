@@ -52,6 +52,9 @@ public final class MatchJSXRuntime: MatchCoreSession {
     /// host draws other parts of the same session in between.
     private var prevScreenVals: [String: JSValueRef] = [:]
     private var prevNodesByPart: [String: [UnsafeRawPointer: MatchNode]] = [:]
+    // As with prevNodesByPart, the previous protected screen keeps these JS
+    // identities alive. Replace the entry when replacing the protected screen.
+    private var previousArt: [String: (JSValueRef, [String: MatchVector])] = [:]
     private var sentEnv = ""
     /// The stored data this bundle shows (its `data` bindings), and what it was last handed.
     private let dataBindings: [String: [String: Any]]
@@ -402,11 +405,13 @@ public final class MatchJSXRuntime: MatchCoreSession {
             let prevNodes = prevNodesByPart[part] ?? [:]
             var nextNodes: [UnsafeRawPointer: MatchNode] = [:]
             nextNodes.reserveCapacity(prevNodes.count)
-            let decoded = MatchJSCDecoder.decodeScreen(ctxRef, res, prevNodes: prevNodes, nextNodes: &nextNodes)
+            var art = previousArt[part]
+            let decoded = MatchJSCDecoder.decodeScreen(ctxRef, res, prevNodes: prevNodes, nextNodes: &nextNodes, art: &art)
             if let decoded {
                 JSValueProtect(ctxRef, res)
                 if let prev = prevScreenVals[part] { JSValueUnprotect(ctxRef, prev) }
                 prevScreenVals[part] = res
+                previousArt[part] = art
                 prevNodesByPart[part] = nextNodes
                 lastDecodeError = nil
                 return decoded
@@ -470,6 +475,7 @@ public final class MatchJSXRuntime: MatchCoreSession {
 private enum MatchJSCDecoder {
     // Pre-interned hot key for reading node tag `t` and array `length`
     private static let kT = JSStringCreateWithUTF8CString("t")!
+    private static let kStaticArt = JSStringCreateWithUTF8CString("__matchStatic")!
     private static let kLength = JSStringCreateWithUTF8CString("length")!
 
     /// Packs a <= 8-byte ASCII JSStringRef into a UInt64 with zero heap allocation.
@@ -1688,13 +1694,16 @@ private enum MatchJSCDecoder {
         _ ctx: JSContextRef,
         _ val: JSValueRef,
         prevNodes: [UnsafeRawPointer: MatchNode],
-        nextNodes: inout [UnsafeRawPointer: MatchNode]
+        nextNodes: inout [UnsafeRawPointer: MatchNode],
+        art: inout (JSValueRef, [String: MatchVector])?
     ) -> MatchScreen? {
         guard JSValueIsObject(ctx, val), let obj = JSValueToObject(ctx, val, nil) else { return nil }
         let names = JSObjectCopyPropertyNames(ctx, obj)
         defer { JSPropertyNameArrayRelease(names) }
         let count = JSPropertyNameArrayGetCount(names)
 
+        let previousArt = art
+        art = nil
         var v = 1; var lead: MatchNode?; var peek: [MatchNode] = []; var body: [MatchNode] = []
         var foot: [MatchNode] = []; var vecs: [String: MatchVector]?; var dialog: MatchDialog?
         var sheet: MatchSheet?; var bg: String?; var footFloat: Bool?; var anim: Bool?
@@ -1714,7 +1723,19 @@ private enum MatchJSCDecoder {
             case k("peek"): peek = decodeNodeArray(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
             case k("body"): body = decodeNodeArray(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
             case k("foot"): foot = decodeNodeArray(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
-            case k("vecs"): vecs = decodeVectors(ctx, pv)
+            case k("vecs"):
+                if let previousArt, previousArt.0 == pv {
+                    vecs = previousArt.1
+                } else {
+                    vecs = decodeVectors(ctx, pv)
+                }
+                // Only the opt-in frozen table promises stable identity. Older
+                // hand-written bundles may update the same vector object in place.
+                if let vecs, let table = JSValueToObject(ctx, pv, nil),
+                   let flag = JSObjectGetProperty(ctx, table, kStaticArt, nil),
+                   JSValueIsBoolean(ctx, flag), JSValueToBoolean(ctx, flag) {
+                    art = (pv, vecs)
+                }
             case k("dialog"): dialog = decodeDialog(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
             case k("sheet"): sheet = decodeSheet(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
             case k("bg"): bg = jsString(ctx, pv)

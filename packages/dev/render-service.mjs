@@ -25,6 +25,7 @@ import { isMain } from '../config/index.mjs';
 import { ensureEvaluator, evalBundle } from './bundle-eval.mjs';
 import { renderIOS, ensureCatalyst } from './ios-catalyst/runner.mjs';
 import { renderAndroid } from './android-views/runner.mjs';
+import { renderAndroidApksim } from './android-apksim/runner.mjs';
 import { handleSFSymbolRequest, isSFSymbolPath } from './sf-symbols/sf-symbols.mjs';
 import { auditScreenUX } from './ux-audit.mjs';
 
@@ -186,7 +187,8 @@ export function startRenderService({
           return;
         }
 
-        const rendered = await (android ? renderAndroid : renderIOS)(items.map(({ name, screen }) => ({ name: String(name ?? 'screen'), screen })), {
+        const androidRender = process.env.MATCH_ANDROID_ENGINE === 'apksim' ? renderAndroidApksim : renderAndroid;
+        const rendered = await (android ? androidRender : renderIOS)(items.map(({ name, screen }) => ({ name: String(name ?? 'screen'), screen })), {
           width,
           dark,
           big,

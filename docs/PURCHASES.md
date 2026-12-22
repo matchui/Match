@@ -6,13 +6,15 @@ store draws its own purchase sheet, and the app asks one question: `MatchStore.h
 ## In a screen
 
 ```tsx
-import { canBuy, storeBuy, storeManage, storeProducts, storeRestore, useEffect, useState, type StoreProduct } from 'match-jsx';
+import { canBuy, emitCommand, lit, storeBuy, storeProducts, useEffect, useState, type StoreProduct } from 'match-jsx';
+import { Button, Screen } from 'match-jsx/components';
 
 function Paywall() {
   const [plans, setPlans] = useState<StoreProduct[]>([]);
+  const [error, setError] = useState('');
   useEffect(() => { if (canBuy()) storeProducts(['pro.monthly', 'pro.yearly']).then(setPlans).catch(() => {}); }, []);
   return <Screen>{plans.map((p) => (
-    <Button key={p.id} label={`${p.title} ${p.price}`} onTap={() => {
+    <Button key={p.id} label={lit(`${p.title} ${p.price}`)} onTap={() => {
       storeBuy(p.id).then((r) => { if (r.status === 'purchased') emitCommand('done'); }).catch((e) => setError(e.message));
     }} />
   ))}</Screen>;
@@ -47,9 +49,12 @@ MatchStore.shared.install(server: URL(string: "https://…/iap/v1/<key>"), accou
 ```
 
 `has` answers at once, offline too: the last answer is kept, with three days' grace past a subscription's end.
+Call `signIn(account)` when the person signs in or out (`nil`/`null`). A screen reads what is owned with
+`storeEntitlements()` and opens the store's subscription page with `storeManage()`.
 
-**Consumables** (coins, tips): give Android their ids (`consumables = setOf("coins.100")`) and set `onConsumable`. It may be
-called again for a purchase the last run did not finish, so store the order id and give the same one once.
+**Consumables** (coins, tips): give Android their ids (`consumables = setOf("coins.100")`) and set `onConsumable` on both
+platforms; it receives the product id, the quantity and an order or transaction id. It may be called again for a purchase
+the last run did not finish, so store that id and grant each one once.
 
 ## The purchase server
 

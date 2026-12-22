@@ -45,6 +45,9 @@ public enum MatchWidgetFamily: String, Codable, CaseIterable, Hashable, Sendable
         case .systemMedium: self = .medium
         case .systemLarge: self = .large
         case .systemExtraLarge: self = .extraLarge
+        #if compiler(>=6.4) && !os(tvOS) && !os(watchOS)
+        case .systemExtraLargePortrait: self = .extraLarge
+        #endif
         case .accessoryCircular: self = .accessoryCircular
         case .accessoryRectangular: self = .accessoryRectangular
         case .accessoryInline: self = .accessoryInline
@@ -239,6 +242,23 @@ public struct MatchWidgetImage: Codable, Equatable, Sendable {
     public let fit: String?
     public let aspect: Double?
 
+    // Accept both the original widget documents and Image nodes from Match JSX.
+    private enum JSX: String, CodingKey { case sz, color }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let js = try decoder.container(keyedBy: JSX.self)
+        url = try c.decodeIfPresent(String.self, forKey: .url)
+        icon = try c.decodeIfPresent(String.self, forKey: .icon)
+        sfSymbol = try c.decodeIfPresent(String.self, forKey: .sfSymbol)
+        iconColor = try c.decodeIfPresent(String.self, forKey: .iconColor) ?? js.decodeIfPresent(String.self, forKey: .color)
+        iconSize = try c.decodeIfPresent(Double.self, forKey: .iconSize) ?? js.decodeIfPresent(Double.self, forKey: .sz)
+        iconWeight = try c.decodeIfPresent(String.self, forKey: .iconWeight)
+        initials = try c.decodeIfPresent(String.self, forKey: .initials)
+        fit = try c.decodeIfPresent(String.self, forKey: .fit)
+        aspect = try c.decodeIfPresent(Double.self, forKey: .aspect)
+    }
+
     enum CodingKeys: String, CodingKey {
         case url, icon = "i", sfSymbol = "sf", iconColor = "ic"
         case iconSize = "isz", iconWeight = "iw", initials = "ini"
@@ -255,6 +275,21 @@ public struct MatchWidgetChart: Codable, Equatable, Sendable {
     public let strokeWidth: Double?
     public let height: Double?
     public let radius: Double?
+
+    private enum JSX: String, CodingKey { case kind, bw }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let js = try decoder.container(keyedBy: JSX.self)
+        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? js.decodeIfPresent(String.self, forKey: .kind)
+        value = try c.decodeIfPresent(Double.self, forKey: .value)
+        points = try c.decodeIfPresent([Double].self, forKey: .points)
+        color = try c.decodeIfPresent(String.self, forKey: .color)
+        trackColor = try c.decodeIfPresent(String.self, forKey: .trackColor)
+        strokeWidth = try c.decodeIfPresent(Double.self, forKey: .strokeWidth) ?? js.decodeIfPresent(Double.self, forKey: .bw)
+        height = try c.decodeIfPresent(Double.self, forKey: .height)
+        radius = try c.decodeIfPresent(Double.self, forKey: .radius)
+    }
 
     enum CodingKeys: String, CodingKey {
         case kind = "k", value = "v", points = "pts", color, trackColor = "trk"

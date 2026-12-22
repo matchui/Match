@@ -11,6 +11,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { tapPair } from './fixture-taps.mjs';
 import vm from 'node:vm';
 import { isMain } from '../config/index.mjs';
 
@@ -33,6 +34,61 @@ export function lintWire({ bundlesDir, fixturesDir, screens }) {
     if (m) issues.push(`${loc}: bad rendered text "${val.slice(0, 80)}" (matched ${m[0]})`);
   }
 
+  let labels;
+  function checkScreen(screen, fixture, label) {
+    labels = fixture.expectText?.length ? new Set() : undefined;
+    // Hand-built MatchVector paths bypass the SVG compiler. UIKit skips the
+    // entire illustration when MUVector.valid rejects one path or a budget.
+    for (const [id, vector] of Object.entries(screen.vecs ?? {})) {
+      const loc = `${label}.vecs[${id.slice(0, 64)}]`;
+      const paths = vector.p ?? [], gradients = vector.g ?? [];
+      const invalid = reason => issues.push(`${loc}: ${reason}. UIKit skips this vector.`);
+      const vb = vector.vb;
+      if (vb !== undefined && (!Array.isArray(vb) || vb.length !== 4 || !vb.every(Number.isFinite) || vb[2] <= 0 || vb[3] <= 0)) {
+        invalid('expected a finite viewBox with positive dimensions');
+      }
+      if (paths.length > 2000) invalid(`${paths.length} paths exceed 2000`);
+      if (gradients.length > 64) invalid(`${gradients.length} gradients exceed 64`);
+      for (const [i, gradient] of gradients.entries()) {
+        const n = gradient.st?.length ?? 0;
+        if (!n || n > 32) invalid(`gradient ${i} has ${n} stops, expected 1–32`);
+      }
+      let bytes = 0;
+      for (const [i, path] of paths.entries()) {
+        if (typeof path.d !== 'string') {
+          invalid(`p[${i}] is missing its path string`);
+          continue;
+        }
+        const bad = /[^MLCZ0-9eE., +\-]/.exec(path.d);
+        if (bad) issues.push(`${loc}.p[${i}]: unsupported path character ${JSON.stringify(bad[0])} at ${bad.index}. Use absolute M L C Z or compile an SVG.`);
+        bytes += bad ? Buffer.byteLength(path.d) : path.d.length;
+        if (path.da?.length > 64 || path.da?.some(x => !Number.isFinite(x))) invalid(`p[${i}] needs at most 64 finite dash lengths`);
+        if (['o','sw'].some(k => path[k] != null && !Number.isFinite(path[k]))) invalid(`p[${i}] has non-finite opacity or stroke width`);
+      }
+      // Every number run after the first needs at least one separator.
+      // Avoid rescanning normal icons. Match the native treatment of exponents.
+      if (bytes > 400000) invalid(`${bytes} path bytes exceed 400000. Split the artwork into layers`);
+      else if (bytes + paths.length >= 80002) {
+        let numbers = 0;
+        for (const {d} of paths) {
+          if (typeof d !== 'string') continue;
+          let inNumber = false;
+          for (let i = 0; i < d.length; i++) {
+            const c = d.charCodeAt(i);
+            const numeric = c === 46 || (c >= 48 && c <= 57);
+            if (numeric && !inNumber) numbers++;
+            inNumber = numeric;
+          }
+        }
+        if (numbers > 40000) invalid(`${numbers} numeric runs exceed 40000. Split the artwork into layers`);
+      }
+    }
+    walkWire(screen, label, screen.vecs);
+    if (labels) for (const text of fixture.expectText) {
+      if (!labels.has(text)) issues.push(`${label}: missing text ${JSON.stringify(text)}. Found ${JSON.stringify([...labels].slice(0, 12))}`);
+    }
+  }
+
   function walkWire(obj, loc, vecs) {
     if (obj === null || obj === undefined || typeof obj !== 'object') return;
     if (Array.isArray(obj)) {
@@ -40,6 +96,7 @@ export function lintWire({ bundlesDir, fixturesDir, screens }) {
       return;
     }
     if (obj.t === 'text') {
+      if (typeof obj.v === 'string') labels?.add(obj.v);
       checkText(obj.v, `${loc}.v`);
       checkText(obj.k, `${loc}.k`);
       if (Array.isArray(obj.spans)) walkWire(obj.spans, `${loc}.spans`, vecs);
@@ -82,13 +139,16 @@ export function lintWire({ bundlesDir, fixturesDir, screens }) {
       ? (JSON.parse(fs.readFileSync(fixturePath, 'utf8')).cases ?? [{ name: 'default', facts: {} }])
       : [{ name: 'default', facts: {} }];
 
+    // Reuse compiled bytecode, but keep a fresh global environment per case.
+    let script;
     for (const c of cases) {
       totalCases++;
       const label = `${screenId}/${c.name}`;
       try {
         const sandbox = { globalThis: {} };
         sandbox.globalThis = sandbox;
-        vm.runInNewContext(code, sandbox);
+        script ??= new vm.Script(code, { filename: bundlePath });
+        script.runInNewContext(sandbox);
         const bundle = sandbox.__MATCH_BUNDLE__ || sandbox.__matchBundle;
         if (!bundle || typeof bundle.createSession !== 'function') {
           issues.push(`${label}: missing __MATCH_BUNDLE__.createSession`);
@@ -100,10 +160,12 @@ export function lintWire({ bundlesDir, fixturesDir, screens }) {
         }
         session.update(JSON.stringify(c.facts ?? {}));
         if (Array.isArray(c.taps)) {
-          for (const tap of c.taps) {
-            if (typeof tap === 'string') session.tap(tap, '');
-            else if (Array.isArray(tap)) session.tap(String(tap[0] ?? ''), String(tap[1] ?? ''));
-            else if (tap && typeof tap === 'object') session.tap(tap.action ?? tap.a ?? '', tap.arg ?? tap.x ?? '');
+          for (const [i, tap] of c.taps.entries()) {
+            const [action, arg] = tapPair(tap);
+            const handled = session.tap(action, arg);
+            if (c.strictTaps && !handled) {
+              issues.push(`${label}: tap #${i + 1} ${JSON.stringify(action)} was unhandled or refused`);
+            }
           }
         }
         if (Array.isArray(c.events) && session.event) {
@@ -114,7 +176,7 @@ export function lintWire({ bundlesDir, fixturesDir, screens }) {
         }
 
         const screen = session.screenObject ? session.screenObject(c.part ?? '') : JSON.parse(session.screenJson(c.part ?? ''));
-        walkWire(screen, label, screen.vecs);
+        checkScreen(screen, c, label);
 
         const saved = session.stateJson ? session.stateJson() : '';
         if (saved && session.restore) {
@@ -125,7 +187,7 @@ export function lintWire({ bundlesDir, fixturesDir, screens }) {
           s2.restore(saved);
           s2.update(JSON.stringify(c.facts ?? {}));
           const screen2 = s2.screenObject ? s2.screenObject(c.part ?? '') : JSON.parse(s2.screenJson(c.part ?? ''));
-          walkWire(screen2, `${label}[restored]`, screen2.vecs);
+          checkScreen(screen2, c, `${label}[restored]`);
         }
       } catch (err) {
         issues.push(`${label}: runtime error: ${err?.message ?? err}`);

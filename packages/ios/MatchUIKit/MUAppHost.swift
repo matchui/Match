@@ -596,13 +596,14 @@ struct MUPageSpec: Equatable {
         initialFactsJson: String = "{}",
         sheetBg: String? = nil,
         liveReloadURL: URL? = nil,
+        persistsSession: Bool = true,
         backgroundScrollable: Bool = true,
         background: (() -> UIView)? = nil,
         theme: MUTheme? = nil,
         tabRoot: @escaping (String) -> UIViewController? = { _ in nil },
         slot: @escaping (MatchSlot) -> UIView? = { _ in nil }
     ) {
-        model = MUAppModel(bundleName: bundleName, initialFactsJson: initialFactsJson, liveReloadURL: liveReloadURL)
+        model = MUAppModel(bundleName: bundleName, initialFactsJson: initialFactsJson, liveReloadURL: liveReloadURL, persistsSession: persistsSession)
         self.sheetBg = sheetBg
         self.makeBackground = background
         self.backgroundScrollable = backgroundScrollable
@@ -1092,7 +1093,7 @@ struct MUPageSpec: Equatable {
             // up with no window. Such a scene gets Match's scene delegate here.
             adopter = NotificationCenter.default.addObserver(forName: UIScene.willConnectNotification, object: nil, queue: .main) { note in
                 MainActor.assumeIsolated {
-                    guard let ws = note.object as? UIWindowScene, !(ws.delegate is MUSceneDelegate) else { return }
+                    guard let ws = note.object as? UIWindowScene, ws.session.role == .windowApplication, !(ws.delegate is MUSceneDelegate) else { return }
                     let delegate = MUSceneDelegate()
                     ws.delegate = delegate
                     delegate.connect(ws, urls: [], activities: [])
@@ -1106,7 +1107,9 @@ struct MUPageSpec: Equatable {
     /// The scene configuration that puts `run`'s root in a window, for an app's own delegate.
     public nonisolated static func sceneConfiguration(for session: UISceneSession) -> UISceneConfiguration {
         let cfg = UISceneConfiguration(name: nil, sessionRole: session.role)
-        cfg.delegateClass = MUSceneDelegate.self
+        // Catalyst also creates a system UI scene for the menu bar. It must
+        // never open a second runtime or take ownership of deep links.
+        if session.role == .windowApplication { cfg.delegateClass = MUSceneDelegate.self }
         return cfg
     }
 }
@@ -1126,7 +1129,7 @@ public final class MUSceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func connect(_ ws: UIWindowScene, urls: [URL], activities: [NSUserActivity]) {
-        guard window == nil else { return }
+        guard window == nil, ws.session.role == .windowApplication else { return }
         let w = UIWindow(windowScene: ws)
         let root = MUApp.makeRoot()
         w.rootViewController = root
