@@ -2,6 +2,7 @@ package match
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonObject
@@ -33,6 +34,8 @@ class MatchBundleMeta(
     val requires: MatchRequires = MatchRequires(),
     /** The stored data the screen shows: binding name to query (`{from, where, order, …}`), as JSON. */
     val data: Map<String, String> = emptyMap(),
+    /** The collections the bundle brings along, as a JSON array ([MatchData.declare]); null when none. */
+    val collections: String? = null,
 ) {
     companion object {
         private const val PREFIX = "/*match-meta:"
@@ -54,7 +57,7 @@ class MatchBundleMeta(
                     val data = (obj["data"] as? JsonObject)
                         ?.filterValues { it is JsonObject }?.mapValues { it.value.toString() }
                         ?: emptyMap()
-                    return MatchBundleMeta(requires, data)
+                    return MatchBundleMeta(requires, data, (obj["collections"] as? JsonArray)?.toString())
                 }
                 if (!line.startsWith("/*") || end >= code.length) return MatchBundleMeta()
                 start = end + 1

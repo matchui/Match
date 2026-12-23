@@ -61,6 +61,11 @@ that is refused leaves the store as it was.
 | `{"op":"touch","c":C}` | `{"ok":true,"rev":N}`. Any kind |
 | `{"op":"revs"}` | `{"ok":true,"revs":{"notes":3, …}}` |
 
+| `{"op":"declare","bundle":B,"stamp":N,"collections":[…]}` | `{"ok":true,"collections":{…}}`. Opens a bundle's own collections, `<bundle>.<a-z0-9_>`, all or none (see Sending) |
+| `{"op":"context","account":A\|null,"facts":{…}}` | `{"ok":true}`. Who is signed in and the `$fact.` values, in memory only |
+| `{"op":"due","now":MS,"kick":false}` | `{"ok":true,"sends":[{"c","id","gen","method","path","auth","body"}],"next":MS\|null,"changed":[C…]}`. The requests to make now, at most 8 |
+| `{"op":"sent","c":C,"id":ID,"gen":G,"now":MS,"status":S,"answer":{…}\|null}` | `{"ok":true,"rev":N,"state":"sent"}`. How one ended; status 0 is no connection |
+
 - Before `open`, everything but `open` and `eval` answers `not open`.
 - `get put patch delete ids query` need a `docs` collection and `append lines` a `log` one,
   otherwise `<op> is not supported on a <kind> collection`. An unknown collection answers
@@ -76,6 +81,21 @@ that is refused leaves the store as it was.
   counts the unparsable lines met from `from` on. A last line with no newline yet is neither
   returned nor counted. `next` is the index after the last line returned when `limit` stopped
   the read, otherwise the number of complete lines in the file.
+
+## Sending
+
+A `docs` collection may have a `send`: `{to, body, take, retrySec, retryMaxSec, againSec, until, forSec}`
+(the meaning of each is in `docs/HOT_FEATURES.md`). `to` must fit one of the schema's `endpoints`
+(`{"to":"POST /api/x/{id}","auth":true,"facts":["fix"]}`), and `body` may only use that endpoint's facts.
+
+Every `put`, `patch` and `apply` on it gives the record a new `_send`: `state`, `gen` (one up per
+change), `at` (when it is due, ms), `account`, `sentAt`, `since`, `tries`, `status`, `error`. The
+caller's own `_send` is ignored. Those requests take an `account`, whose record it then is. The store
+never uses the network or a clock: the host calls `due` and `sent`.
+
+A bundle's collection is kept in `<support>/bundle-data/<name>/` and its declaration in
+`<support>/bundle-data/declared.json`, which `open` reads. One that no longer fits the schema is left
+on disk and named in the `skipped` of the `open` answer.
 
 ## Query
 

@@ -10,6 +10,7 @@ import type {
   Align,
   ChoiceItemSpec,
   ChoiceItemWire,
+  MatchCollection,
   MatchCommandWire,
   MatchBundleTheme,
   MatchDialogWire,
@@ -23,6 +24,7 @@ import type {
   MatchPageWire,
   MatchScreenWire,
   MatchSearchWire,
+  MatchSendState,
   MatchSessionAPI,
   MatchSheetWire,
   MatchTabItemWire,
@@ -851,6 +853,22 @@ export function dataPatch(collection: string, id: string, fields: Record<string,
 
 export function dataDelete(collection: string, id: string): Promise<true> {
   return request('data.delete', { col: collection, id });
+}
+
+/** How far the sending of `record` is, for a collection with a `send`; null for any other record. */
+export function sendState(record: Record<string, any> | null | undefined): MatchSendState | null {
+  const s = record?._send;
+  return s && typeof s === 'object' && typeof s.state === 'string' ? (s as MatchSendState) : null;
+}
+
+/** Tries everything that waits now, without its delay (a "try again" button). */
+export function sendNow(): void {
+  hostCall('data.send');
+}
+
+/** Opens the phone's dialler on `number`; the person makes the call. Gate it on `canHost('phone.dial')`. */
+export function dial(number: string): void {
+  hostCall('phone.dial', { number });
 }
 
 // --- Tree Rendering ----------------------------------------------------------
@@ -2154,6 +2172,8 @@ export interface MatchScreenDefinition<Facts = Record<string, any>, Config = Rec
   requires?: MatchRequires;
   /** The stored data this screen shows, by name; read with `useData(name)` / `useDoc(name)`. */
   data?: Record<string, MatchDataQuery>;
+  /** Collections this bundle brings along, kept on the phone, and sent where their `send` says (docs/DATA.md). */
+  collections?: MatchCollection[];
   /** The app's colours, for what the screen leaves to the engine (words without a colour, buttons, sheets, bars). */
   theme?: MatchBundleTheme;
   parseConfig?: (key: string, json: string, prev: Config) => Config | null;
@@ -2281,6 +2301,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
     minSchema: def.minSchema ?? 1,
     ...(def.requires ? { requires: def.requires } : {}),
     ...(def.data ? { data: def.data } : {}),
+    ...(def.collections ? { collections: def.collections } : {}),
     ...(def.theme ? { theme: def.theme } : {}),
     createSession(): MatchSessionAPI {
       let facts: Facts = {} as Facts;

@@ -176,6 +176,13 @@ public final class MatchJSXRuntime: MatchCoreSession {
             if let rt = try? MatchJSXRuntime(script: code, expectedId: screenId, locale: locale, initialUpdate: false, vm: screenVM),
                rt.screen(part: "") != nil, !rt.hasFaulted {
                 rt.onFault = { Task { @MainActor in onBad() } }
+                do {
+                    try MatchData.shared.declare(bundle: screenId, stamp: MatchBundleStore.builtStamp(code),
+                                                 collections: MatchBundleMeta.read(code).collections)
+                } catch {
+                    // The bundle sees it lacks the collection (`canData`) and draws without it.
+                    NSLog("[Match] %@: its collections were not opened: %@", screenId, error.localizedDescription)
+                }
                 return rt
             }
             onBad()

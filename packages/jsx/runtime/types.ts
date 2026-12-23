@@ -177,6 +177,50 @@ export interface MatchDataQuery {
   select?: string[];
 }
 
+/** A value in a request body: `$doc.<field>` is the record's, `$fact.<name>` one the app adds when it
+ *  sends (a position, the battery), anything else is itself. A missing one is left out. */
+export type MatchSendValue = string | number | boolean | null | MatchSendValue[] | { [key: string]: MatchSendValue };
+
+/** Where a collection's records go. The app makes the requests, also with no screen open, after a
+ *  restart and when signal comes back; it allows only the endpoints and facts in its own schema. */
+export interface MatchSend {
+  /** Method and path; `{field}` is a field of the record: `POST /api/alerts/{target}`. */
+  to: string;
+  body?: Record<string, MatchSendValue>;
+  /** Fields of the server's JSON answer kept in the record. */
+  take?: string[];
+  /** Seconds before a failed request is tried again (15), doubling up to `retryMaxSec` (900). */
+  retrySec?: number;
+  retryMaxSec?: number;
+  /** After it arrived, send it again every so many seconds until the record matches `until`. */
+  againSec?: number;
+  until?: Record<string, MatchDataMatch>;
+  /** Give up this many seconds after the first try (7 days). A change to the record starts over. */
+  forSec?: number;
+}
+
+/** A collection a bundle brings along: `name` is `<bundle id>.<a-z0-9_>`, `version` only goes up. */
+export interface MatchCollection {
+  name: string;
+  version?: number;
+  /** `string number bool array object any`, `?` for optional. */
+  fields?: Record<string, string>;
+  migrations?: Array<{ to: number; rename?: Record<string, string>; set?: Record<string, unknown>; drop?: string[] }>;
+  send?: MatchSend;
+}
+
+/** How far a record's sending is (`_send`). `sentAt` stays from the last time the server took it. */
+export interface MatchSendState {
+  /** `waiting` not there yet · `sent` there, still asking · `done` · `refused` the server said no, tried
+   *  again slowly · `signin` nobody is signed in to send it as · `expired` given up. */
+  state: 'waiting' | 'sent' | 'done' | 'refused' | 'signin' | 'expired';
+  sentAt?: number;
+  tries?: number;
+  /** The last HTTP status; 0 when the server was not reached. */
+  status?: number;
+  error?: string;
+}
+
 export type TextStyle =
   | 'display'
   | 'title'
@@ -484,6 +528,7 @@ export interface MatchBundleExport {
   minSchema: number;
   requires?: MatchRequires;
   data?: Record<string, MatchDataQuery>;
+  collections?: MatchCollection[];
   theme?: MatchBundleTheme;
   createSession(): MatchSessionAPI;
 }

@@ -7,6 +7,7 @@
 
 pub mod ids;
 pub mod json;
+mod outbox;
 pub mod query;
 mod store;
 
@@ -71,5 +72,7 @@ pub(crate) fn reset_for_tests() {
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
 }
 
+#[cfg(test)]
+mod outbox_tests;
 #[cfg(test)]
 mod tests;

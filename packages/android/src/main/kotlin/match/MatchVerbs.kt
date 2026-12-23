@@ -171,6 +171,18 @@ object MatchVerbs {
 
     init {
         register("link.open") { openExternal(it.context, it.str("url")) }
+        // The dialler with the number in it; the person makes the call.
+        register("phone.dial") { call ->
+            val raw = call.str("number")
+            val number = (if (raw.startsWith("+")) "+" else "") + raw.filter { it in '0'..'9' }
+            if (number.any { it.isDigit() }) {
+                val intent = Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                runCatching { call.context.startActivity(intent) }.onFailure {
+                    // A device that cannot call still shows whom to call.
+                    Handler(Looper.getMainLooper()).post { Toast.makeText(call.context, raw, Toast.LENGTH_LONG).show() }
+                }
+            }
+        }
         register("share.sheet") { call ->
             val text = listOf(call.str("text"), call.str("url")).filter { it.isNotEmpty() }.joinToString("\n")
             if (text.isNotEmpty()) {

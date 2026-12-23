@@ -1,6 +1,6 @@
 // What a built bundle says about itself, and the pins index.
 //
-// A bundle that declares `requires`, `data` and/or `theme` carries them in its second line,
+// A bundle that declares `requires`, `data`, `collections` and/or `theme` carries them in its second line,
 // `/*match-meta:<json>*/`, right under `/*match-built:<unix s>*/`, so a client and the
 // server can read them without running the bundle. A bundle that declares neither has
 // no second line and is byte-identical to what it was before the header existed.
@@ -19,12 +19,44 @@ const SAFE_ID = /^[a-z0-9_-]+$/;
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
+/** The verb of an app that keeps a bundle's own collections and sends their records (docs/DATA.md). */
+const OUTBOX_CAP = 'data.send';
+const COLLECTION_KEYS = ['name', 'version', 'fields', 'migrations', 'send'];
+const SEND_KEYS = ['to', 'body', 'take', 'retrySec', 'retryMaxSec', 'againSec', 'until', 'forSec'];
+
+/** Problems the app's store would refuse `collections` for, found before anything ships. Whether
+ *  an endpoint and its facts are allowed is only known by the app's own schema. */
+function collectionErrors(id, collections) {
+  if (!Array.isArray(collections)) return ['collections must be an array'];
+  const errors = [];
+  const seen = new Set();
+  for (const c of collections) {
+    const name = c?.name;
+    if (typeof name !== 'string' || !name.startsWith(`${id}.`) || !/^[a-z0-9_]+$/.test(name.slice(String(id).length + 1))) {
+      errors.push(`collection ${JSON.stringify(name)} must be named "${id}.<a-z0-9_>"`);
+      continue;
+    }
+    if (seen.has(name)) errors.push(`collection ${name} is declared twice`);
+    seen.add(name);
+    for (const key of Object.keys(c)) if (!COLLECTION_KEYS.includes(key)) errors.push(`collection ${name} cannot set ${key}`);
+    if (c.version != null && (!Number.isInteger(c.version) || c.version < 1)) errors.push(`collection ${name}: version must be a positive integer`);
+    if (c.send == null) continue;
+    if (!isObject(c.send) || !/^(POST|PUT|PATCH|DELETE) \/[^/*]/.test(c.send.to ?? '')) {
+      errors.push(`collection ${name}: send.to must be like "POST /api/things/{field}"`);
+      continue;
+    }
+    for (const key of Object.keys(c.send)) if (!SEND_KEYS.includes(key)) errors.push(`collection ${name}: send.${key} is not known (known: ${SEND_KEYS.join(', ')})`);
+    if ((c.send.againSec == null) !== (c.send.until == null)) errors.push(`collection ${name}: send.againSec and send.until go together`);
+  }
+  return errors;
+}
+
 /**
  * Problems with a bundle's `requires` and `data`, as messages; empty when both are fine.
  * Absent (`undefined`/`null`) members are fine.
  */
-export function metaErrors({ requires, data, theme } = {}) {
-  const errors = [];
+export function metaErrors({ id, requires, data, theme, collections } = {}) {
+  const errors = collections == null ? [] : collectionErrors(id, collections);
   if (theme != null) {
     if (!isObject(theme) || !isObject(theme.light)) errors.push('theme needs a light scheme: { light: { ink: "#111111", … }, dark: { … } }');
     for (const scheme of ['light', 'dark']) {
@@ -101,12 +133,18 @@ export function normalizeRequires(requires) {
   return Object.keys(out).length ? out : undefined;
 }
 
-/** `{requires?, data?, theme?}` of a bundle export, without empty members; `null` when it declares neither. */
+/** `{requires?, data?, collections?, theme?}` of a bundle export, without empty members; `null` when it
+ *  declares none. A bundle with collections needs an app that keeps them, so `requires` says so. */
 export function bundleMeta(bundle) {
   const meta = {};
-  const requires = normalizeRequires(bundle?.requires);
+  const collections = Array.isArray(bundle?.collections) && bundle.collections.length ? bundle.collections : null;
+  const caps = bundle?.requires?.caps ?? [];
+  const requires = normalizeRequires(
+    collections && !caps.includes(OUTBOX_CAP) ? { ...bundle.requires, caps: [...caps, OUTBOX_CAP] } : bundle?.requires,
+  );
   if (requires) meta.requires = requires;
   if (isObject(bundle?.data) && Object.keys(bundle.data).length) meta.data = bundle.data;
+  if (collections) meta.collections = collections;
   if (isObject(bundle?.theme)) meta.theme = bundle.theme;
   return Object.keys(meta).length ? meta : null;
 }

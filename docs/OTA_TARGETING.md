@@ -58,12 +58,14 @@ Kotlin copy are all tested against `packages/jsx/test/version-range.vectors.json
 `node match/packages/jsx/build.mjs` runs each bundle once to read its `requires` and `data`.
 
 - The bundle's first line is `/*match-built:<unix seconds>*/`.
-- When the bundle declares a non-empty `requires`, `data` or `theme`, its second line is
+- When the bundle declares a non-empty `requires`, `data`, `collections` or `theme`, its second line is
   `/*match-meta:<json>*/`, where the JSON is `{"requires":…,"data":…,"theme":…}` with absent
   members left out and every `*/` written as `*\/`. A bundle that declares none has no such line.
 - `requires` is normalized before it is written: empty members are dropped (`app: {}`,
   `caps: []`), and the keys are in the order `app`, `caps`, `ui`, `data`. A `requires` with
   nothing left is the same as none.
+- A bundle with `collections` (`HOT_FEATURES.md`) carries them in the same line, and `data.send` is
+  added to its `requires.caps`.
 - The bundle's entry in `manifest.json` gains `requires`, when there is one.
 
 The build fails, naming the screen, when: a `requires.app` value is not a well-formed range;

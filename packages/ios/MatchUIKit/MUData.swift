@@ -53,6 +53,8 @@ public final class MatchData: @unchecked Sendable {
         public let kind: String
         /// What a bundle may do with it: `none`, `read` or `write`. The app's own code is not limited.
         public let access: String
+        /// Whether its records are sent to the server (`MatchOutbox`).
+        public let sends: Bool
     }
 
     private let lock = NSRecursiveLock()
@@ -60,6 +62,7 @@ public final class MatchData: @unchecked Sendable {
     private var held: [String: Collection] = [:]
     private var drivers: [String: MatchDataDriver] = [:]
     private var rev = 0
+    private var account: (() -> String?)?
 
     /// Changes on every write to any collection: a cheap "is what I showed still current".
     public var revision: Int { lock.withLock { rev } }
@@ -80,15 +83,31 @@ public final class MatchData: @unchecked Sendable {
         try lock.withLock {
             self.engine = engine
             let res = try call(["op": "open", "roots": roots, "schema": schema])
-            var next: [String: Collection] = [:]
-            for (name, raw) in (res["collections"] as? [String: Any]) ?? [:] {
-                guard let c = raw as? [String: Any] else { continue }
-                next[name] = Collection(name: name, version: (c["version"] as? NSNumber)?.intValue ?? 1,
-                                        kind: c["kind"] as? String ?? "docs", access: c["access"] as? String ?? "read")
-            }
-            held = next
-            rev &+= 1
+            hold(res)
+            // What bundles declared in earlier runs is open again; one this app cannot use says why.
+            for (name, why) in (res["skipped"] as? [String: Any]) ?? [:] { NSLog("[MatchData] %@ not opened: %@", name, "\(why)") }
         }
+    }
+
+    /// Opens the collections a bundle brings along (its `collections`), all of them or none.
+    /// `stamp` is the bundle's build: an older build than the one that declared them changes nothing.
+    public func declare(bundle: String, stamp: Int64, collections: [[String: Any]]) throws {
+        guard !collections.isEmpty else { return }
+        try lock.withLock {
+            hold(try call(["op": "declare", "bundle": bundle, "stamp": stamp, "collections": collections]))
+        }
+    }
+
+    private func hold(_ res: [String: Any]) {
+        var next: [String: Collection] = [:]
+        for (name, raw) in (res["collections"] as? [String: Any]) ?? [:] {
+            guard let c = raw as? [String: Any] else { continue }
+            next[name] = Collection(name: name, version: (c["version"] as? NSNumber)?.intValue ?? 1,
+                                    kind: c["kind"] as? String ?? "docs", access: c["access"] as? String ?? "read",
+                                    sends: c["sends"] as? Bool ?? false)
+        }
+        held = next
+        rev &+= 1
     }
 
     /// The driver holding the rows of the `native` collection `collection`.
@@ -140,7 +159,7 @@ public final class MatchData: @unchecked Sendable {
             if c.kind == "native" {
                 try self.driver(collection).put(id: id, doc: doc)
             } else {
-                _ = try self.call(["op": "put", "c": collection, "id": id, "doc": doc])
+                _ = try self.call(self.signed(c, ["op": "put", "c": collection, "id": id, "doc": doc]))
             }
         }
     }
@@ -151,7 +170,7 @@ public final class MatchData: @unchecked Sendable {
             if c.kind == "native" {
                 try self.driver(collection).patch(id: id, fields: fields)
             } else {
-                _ = try self.call(["op": "patch", "c": collection, "id": id, "doc": fields])
+                _ = try self.call(self.signed(c, ["op": "patch", "c": collection, "id": id, "doc": fields]))
             }
         }
     }
@@ -170,8 +189,8 @@ public final class MatchData: @unchecked Sendable {
     /// are ids. One change, one redraw; an invalid record writes nothing. `docs` collections only.
     public func apply(_ collection: String, puts: [[String: Any]], deletes: [String]) throws {
         do {
-            try write(collection) { _ in
-                _ = try self.call(["op": "apply", "c": collection, "put": puts, "delete": deletes])
+            try write(collection) { c in
+                _ = try self.call(self.signed(c, ["op": "apply", "c": collection, "put": puts, "delete": deletes]))
             }
         } catch {
             touch(collection) // a disk error part way keeps what was written; show it
@@ -189,6 +208,42 @@ public final class MatchData: @unchecked Sendable {
             rev &+= 1
         }
         announce(collection)
+    }
+
+    // MARK: sending (MatchOutbox)
+
+    /// Who is signed in (`MatchOutbox.install`): a record that is sent belongs to the account that wrote it.
+    func sendAs(_ account: @escaping () -> String?) { lock.withLock { self.account = account } }
+
+    private func signed(_ c: Collection, _ body: [String: Any]) -> [String: Any] {
+        guard c.sends else { return body }
+        return body.merging(["account": account?() ?? NSNull()]) { a, _ in a }
+    }
+
+    /// The requests to make now, and when to ask again. `facts` are those of this moment.
+    func due(facts: [String: Any], now: Int64, kick: Bool) throws -> (sends: [[String: Any]], next: Int64?) {
+        let res = try lock.withLock {
+            _ = try call(["op": "context", "account": account?() ?? NSNull(), "facts": facts])
+            return try call(["op": "due", "now": now, "kick": kick])
+        }
+        for why in (res["failed"] as? [Any]) ?? [] { NSLog("[MatchData] not sent: %@", "\(why)") }
+        for name in (res["changed"] as? [String]) ?? [] { changed(name) }
+        return ((res["sends"] as? [[String: Any]]) ?? [], (res["next"] as? NSNumber)?.int64Value)
+    }
+
+    /// How the request `send` ended: its status (0: the server was not reached) and its JSON answer.
+    func sent(_ send: [String: Any], status: Int, answer: Any?, now: Int64) throws {
+        let name = send["c"] as? String ?? ""
+        _ = try lock.withLock {
+            try call(["op": "sent", "c": name, "id": send["id"] ?? "", "gen": send["gen"] ?? 0,
+                      "now": now, "status": status, "answer": answer ?? NSNull()])
+        }
+        changed(name)
+    }
+
+    private func changed(_ name: String) {
+        lock.withLock { rev &+= 1 }
+        announce(name)
     }
 
     // MARK: bundles

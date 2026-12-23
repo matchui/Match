@@ -2,6 +2,7 @@
 
 use crate::ids::{check_id, decode_name, encode_id};
 use crate::json::{self, Map, Value};
+use crate::outbox::{self, Context, Due, Endpoint, Rule};
 use crate::query::{self, Query};
 use std::collections::HashMap;
 use std::fs;
@@ -75,6 +76,8 @@ struct Collection {
     access: String,
     fields: Vec<Field>,
     migrations: Vec<Migration>,
+    /// Where its records are sent, for a collection that says so.
+    send: Option<Rule>,
     rev: u64,
     cache: HashMap<String, Cached>,
     indexed: bool,
@@ -110,7 +113,22 @@ type Reply = Result<Map, Fail>;
 /// One open store: the collections of a schema, rooted in the app's directories.
 pub struct Store {
     collections: Vec<Collection>,
+    roots: Map,
+    /// Where records may be sent, from the app's schema.
+    endpoints: Vec<Endpoint>,
+    /// The collections bundles declared: `{name: {stamp, spec}}`, as stored in `declared.json`.
+    declared: Map,
+    /// Stored declarations this app cannot open, with why; reported by `open`.
+    skipped: Map,
+    context: Context,
+    /// Requests handed out and not reported yet: collection, id, generation, when it counts as lost.
+    flying: Vec<(String, String, i64, i64)>,
 }
+
+/// Under the support root: what bundles declared, and one directory per collection of theirs.
+const BUNDLE_DIR: &str = "bundle-data";
+/// Requests handed out by one `due`.
+const SENDS: usize = 8;
 
 fn io_error(what: &str, path: &Path, error: io::Error) -> String {
     format!("cannot {what} {}: {error}", path.display())
@@ -175,6 +193,20 @@ fn count(req: &Value, key: &str) -> Result<Option<usize>, String> {
             Some(n) if n >= 0 => Ok(Some(usize::try_from(n).unwrap_or(usize::MAX))),
             _ => Err(format!("{key} must be a non-negative integer")),
         },
+    }
+}
+
+/// The host's wall clock, in ms.
+fn clock(req: &Value) -> Result<i64, String> {
+    req.get("now").and_then(Value::as_i64).ok_or_else(|| "now must be a time in ms".to_string())
+}
+
+/// Who is signed in; null or absent for nobody.
+fn account(req: &Value) -> Result<Option<String>, String> {
+    match req.get("account") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Str(account)) if !account.is_empty() => Ok(Some(account.clone())),
+        Some(_) => Err("account must be a non-empty string or null".to_string()),
     }
 }
 
@@ -317,7 +349,7 @@ fn check_relative_dir(owner: &str, dir: &str) -> Result<(), String> {
     }
 }
 
-fn parse_collection(spec: &Value, roots: &Map) -> Result<Collection, String> {
+fn parse_collection(spec: &Value, roots: &Map, endpoints: &[Endpoint]) -> Result<Collection, String> {
     let map = spec.as_object().ok_or("a collection must be an object")?;
     let name = match map.get("name") {
         Some(Value::Str(name)) if !name.is_empty() => name.clone(),
@@ -357,6 +389,11 @@ fn parse_collection(spec: &Value, roots: &Map) -> Result<Collection, String> {
     let fields = parse_fields(&name, map.get("fields"))?;
     let migrations = parse_migrations(&name, version, map.get("migrations"))?;
 
+    let send = Rule::parse(&name, map.get("send"), endpoints)?;
+    if send.is_some() && kind != Kind::Docs {
+        return Err(format!("collection {name}: only a docs collection can be sent"));
+    }
+
     let (dir, ext) = if kind == Kind::Native {
         (PathBuf::new(), String::new())
     } else {
@@ -389,6 +426,7 @@ fn parse_collection(spec: &Value, roots: &Map) -> Result<Collection, String> {
         access,
         fields,
         migrations,
+        send,
         rev: 0,
         cache: HashMap::new(),
         indexed: false,
@@ -396,6 +434,28 @@ fn parse_collection(spec: &Value, roots: &Map) -> Result<Collection, String> {
             .then(Vec::new),
         parses: 0,
     })
+}
+
+/// A bundle's collection as a schema entry: its records are the bundle's own, in a place the
+/// bundle does not choose.
+fn bundle_spec(bundle: &str, spec: &Value) -> Result<(String, Value), String> {
+    let map = spec.as_object().ok_or("a collection must be an object")?;
+    if let Some(key) = map.keys().find(|k| !matches!(*k, "name" | "version" | "fields" | "migrations" | "send")) {
+        return Err(format!("a bundle's collection cannot set {key}"));
+    }
+    let name = map.get("name").and_then(Value::as_str).ok_or("a collection needs a string name")?;
+    let own = name.strip_prefix(bundle).and_then(|rest| rest.strip_prefix('.')).is_some_and(|rest| {
+        !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    });
+    if !own {
+        return Err(format!("collection {name}: a bundle's collection is named {bundle}.<a-z0-9_>"));
+    }
+    let mut full = map.clone();
+    full.insert("kind", "docs");
+    full.insert("access", "write");
+    full.insert("root", "support");
+    full.insert("dir", format!("{BUNDLE_DIR}/{name}"));
+    Ok((name.to_string(), Value::Object(full)))
 }
 
 // ---------------------------------------------------------------- files
@@ -687,6 +747,21 @@ impl Collection {
         Ok(())
     }
 
+    /// A record someone changed, with its sending state; the caller's own `_send` never counts.
+    fn queued(&mut self, id: &str, mut doc: Map, ctx: &Context) -> Result<Map, String> {
+        if self.send.is_none() {
+            return Ok(doc);
+        }
+        let old = match self.load(id)? {
+            Loaded::Doc(old) => old.get(outbox::STATE).and_then(Value::as_object).cloned(),
+            Loaded::Missing | Loaded::Quarantined => None,
+        };
+        if let Some(rule) = &self.send {
+            outbox::changed(rule, &mut doc, old, ctx);
+        }
+        Ok(doc)
+    }
+
     /// Stamps, validates, writes.
     fn save(&mut self, id: &str, doc: Map) -> Result<u64, String> {
         let doc = self.stamped(id, doc)?;
@@ -697,7 +772,7 @@ impl Collection {
     /// Many puts and deletes as one change: every record is checked before any file is
     /// written, so an invalid one writes nothing, and the revision goes up once (one redraw for a
     /// whole sync, not one per record). A put replaces the record, like `put`.
-    fn apply(&mut self, puts: &[Value], deletes: &[Value]) -> Reply {
+    fn apply(&mut self, puts: &[Value], deletes: &[Value], ctx: &Context) -> Reply {
         let mut checked = Vec::with_capacity(puts.len());
         for doc in puts {
             let doc = doc.as_object().ok_or_else(|| "every put must be an object".to_string())?;
@@ -707,7 +782,8 @@ impl Collection {
                 .ok_or_else(|| "every put needs a string id".to_string())?
                 .to_string();
             check_id(&id)?;
-            let stamped = self.stamped(&id, doc.clone()).map_err(|e| format!("{id}: {e}"))?;
+            let doc = self.queued(&id, doc.clone(), ctx)?;
+            let stamped = self.stamped(&id, doc).map_err(|e| format!("{id}: {e}"))?;
             checked.push((id, stamped));
         }
         let mut gone = Vec::with_capacity(deletes.len());
@@ -844,7 +920,7 @@ impl Collection {
         Ok(out)
     }
 
-    fn patch(&mut self, id: &str, changes: &Map) -> Reply {
+    fn patch(&mut self, id: &str, changes: &Map, ctx: &Context) -> Reply {
         let mut doc =
             match self.load(id)? {
                 Loaded::Missing => Map::new(),
@@ -867,6 +943,7 @@ impl Collection {
                 doc.insert(key, value.clone());
             }
         }
+        let doc = self.queued(id, doc, ctx)?;
         Ok(body("rev", self.save(id, doc)?))
     }
 
@@ -974,15 +1051,220 @@ impl Store {
             Some(Value::Array(specs)) => specs,
             _ => return Err("schema.collections must be an array".to_string()),
         };
+        let endpoints = outbox::parse_endpoints(schema.get("endpoints"))?;
         let mut collections: Vec<Collection> = Vec::new();
         for spec in specs {
-            let collection = parse_collection(spec, roots)?;
+            let collection = parse_collection(spec, roots, &endpoints)?;
             if collections.iter().any(|c| c.name == collection.name) {
                 return Err(format!("duplicate collection {}", collection.name));
             }
             collections.push(collection);
         }
-        Ok(Store { collections })
+        let mut store = Store {
+            collections,
+            roots: roots.clone(),
+            endpoints,
+            declared: Map::new(),
+            skipped: Map::new(),
+            context: Context::default(),
+            flying: Vec::new(),
+        };
+        store.reopen_declared();
+        Ok(store)
+    }
+
+    fn declared_path(&self) -> Option<PathBuf> {
+        let root = self.roots.get("support")?.as_str()?;
+        Some(Path::new(root).join(BUNDLE_DIR).join("declared.json"))
+    }
+
+    /// The collections bundles declared in earlier runs, so what waits is sent before any screen
+    /// opens, and also when the bundle that declared it is gone. Nothing here stops the store from
+    /// opening: what cannot be used is kept on disk and reported.
+    fn reopen_declared(&mut self) {
+        let Some(path) = self.declared_path() else { return };
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return,
+            Err(e) => {
+                self.skipped.insert("*", io_error("read", &path, e));
+                return;
+            }
+        };
+        let parsed = std::str::from_utf8(&bytes).map_err(|e| e.to_string()).and_then(json::parse);
+        let held = match parsed {
+            Ok(Value::Object(held)) => held,
+            Ok(_) | Err(_) => {
+                // The next declare writes a new list; the bad one stays for whoever looks.
+                let moved = fs::rename(&path, path.with_extension("bad"));
+                let note = if moved.is_ok() { "set aside" } else { "could not be set aside" };
+                self.skipped.insert("*", format!("{} is not readable; {note}", path.display()));
+                return;
+            }
+        };
+        for (name, entry) in held.iter() {
+            let spec = entry.get("spec").cloned().unwrap_or(Value::Null);
+            let taken = self.collections.iter().any(|c| c.name == name);
+            match parse_collection(&spec, &self.roots, &self.endpoints) {
+                Ok(c) if !taken && c.name == name => self.collections.push(c),
+                Ok(_) => {
+                    self.skipped.insert(name, "the app has a collection of that name");
+                }
+                Err(why) => {
+                    self.skipped.insert(name, why);
+                }
+            }
+        }
+        self.declared = held;
+    }
+
+    /// `{"op":"declare","bundle":B,"stamp":N,"collections":[…]}`. All of them or none. The newest
+    /// build's word counts: an older bundle (the copy in the app, after a pushed one) changes nothing.
+    fn declare(&mut self, req: &Value) -> Reply {
+        let bundle = text(req, "bundle")?;
+        if bundle.is_empty() {
+            return Err("bundle must be a name".to_string().into());
+        }
+        let stamp = count(req, "stamp")?.unwrap_or(0) as i64;
+        let Some(Value::Array(specs)) = req.get("collections") else {
+            return Err("collections must be an array".to_string().into());
+        };
+        let mut declared = self.declared.clone();
+        let mut fresh = Vec::new();
+        for spec in specs {
+            let (name, full) = bundle_spec(bundle, spec)?;
+            if fresh.iter().any(|c: &Collection| c.name == name) {
+                return Err(format!("duplicate collection {name}").into());
+            }
+            let held = self.declared.get(&name);
+            let held_stamp = held.and_then(|h| h.get("stamp")).and_then(Value::as_i64).unwrap_or(-1);
+            let open = self.collections.iter().any(|c| c.name == name);
+            if open && held.is_none() {
+                return Err(format!("the app has a collection {name}").into());
+            }
+            if open && (stamp < held_stamp || held.and_then(|h| h.get("spec")) == Some(&full)) {
+                continue;
+            }
+            let c = parse_collection(&full, &self.roots, &self.endpoints)?;
+            if let Some(now) = self.collections.iter().find(|c| c.name == name) {
+                if c.version < now.version {
+                    return Err(format!("collection {name}: version {} is below {}", c.version, now.version).into());
+                }
+            }
+            let mut entry = Map::new();
+            entry.insert("stamp", stamp);
+            entry.insert("spec", full);
+            declared.insert(name, entry);
+            fresh.push(c);
+        }
+        if !fresh.is_empty() {
+            let path = self.declared_path().ok_or_else(|| "no support root".to_string())?;
+            let dir = path.parent().unwrap_or(&path);
+            fs::create_dir_all(dir).map_err(|e| io_error("create", dir, e))?;
+            atomic_write(&path, Value::Object(declared.clone()).to_json().as_bytes())?;
+            self.declared = declared;
+            for mut c in fresh {
+                self.skipped.remove(&c.name);
+                match self.collections.iter_mut().find(|now| now.name == c.name) {
+                    Some(now) => {
+                        c.rev = now.rev + 1;
+                        *now = c;
+                    }
+                    None => self.collections.push(c),
+                }
+            }
+        }
+        Ok(body("collections", self.held()))
+    }
+
+    /// `{"op":"due","now":ms,"kick":bool}`: the requests to make now, and when to ask again.
+    fn due(&mut self, req: &Value) -> Reply {
+        let now = clock(req)?;
+        let kick = req.get("kick").and_then(Value::as_bool) == Some(true);
+        self.flying.retain(|f| f.3 > now && f.3 <= now + outbox::LEASE_MS);
+        let mut sends = Vec::new();
+        let mut changed = Vec::new();
+        let mut failed = Vec::new();
+        let mut next: Option<i64> = None;
+        let mut wake = |at: i64| next = Some(next.map_or(at, |n| n.min(at)));
+        for c in self.collections.iter_mut().filter(|c| c.send.is_some()) {
+            // One collection that cannot be read must not hold up the others.
+            let rows = match c.query(None) {
+                Ok(mut out) => out.remove("rows"),
+                Err(e) => {
+                    failed.push(Value::Str(format!("{}: {}", c.name, e.message)));
+                    continue;
+                }
+            };
+            let Some(Value::Array(rows)) = rows else { continue };
+            for row in rows {
+                let (Some(rule), Some(doc)) = (&c.send, row.as_object()) else { continue };
+                let Some(id) = doc.get("id").and_then(Value::as_str) else { continue };
+                let gen = outbox::generation(doc);
+                if let Some(f) = self.flying.iter().find(|f| f.0 == c.name && f.1 == id) {
+                    // A change made while the last one is on its way goes out right after it.
+                    wake(f.3);
+                    continue;
+                }
+                match outbox::due(rule, doc, &self.context, now, kick) {
+                    Due::Never => {}
+                    Due::At(at) => wake(at),
+                    Due::Send(_) if sends.len() >= SENDS => wake(now),
+                    Due::Send(mut send) => {
+                        send.insert("c", c.name.as_str());
+                        send.insert("id", id);
+                        sends.push(Value::Object(send));
+                        let lost = now + outbox::LEASE_MS;
+                        self.flying.push((c.name.clone(), id.to_string(), gen, lost));
+                        wake(lost);
+                    }
+                    Due::Stop(doc) => {
+                        let id = id.to_string();
+                        match c.save(&id, doc) {
+                            Ok(_) => changed.push(c.name.clone()),
+                            Err(e) => failed.push(Value::Str(format!("{} {id}: {e}", c.name))),
+                        }
+                    }
+                }
+            }
+        }
+        changed.dedup();
+        let mut out = body("sends", sends);
+        out.insert("next", next.map_or(Value::Null, Value::from));
+        out.insert("changed", id_list(changed));
+        if !failed.is_empty() {
+            out.insert("failed", Value::Array(failed));
+        }
+        Ok(out)
+    }
+
+    /// `{"op":"sent","c":C,"id":ID,"gen":G,"now":ms,"status":S,"answer":{…}}`: how a request ended.
+    fn sent(&mut self, req: &Value) -> Reply {
+        let now = clock(req)?;
+        let id = record_id(req)?.to_string();
+        let gen = req.get("gen").and_then(Value::as_i64).ok_or_else(|| "missing gen".to_string())?;
+        let status = req.get("status").and_then(Value::as_i64).ok_or_else(|| "missing status".to_string())?;
+        let name = text(req, "c")?.to_string();
+        let landed = |flying: &mut Vec<(String, String, i64, i64)>| flying.retain(|f| !(f.0 == name && f.1 == id && f.2 == gen));
+        let c = self.collection(req)?;
+        // Deleted, or set aside as unreadable, while the request was out.
+        let Loaded::Doc(Value::Object(doc)) = c.load(&id)? else {
+            landed(&mut self.flying);
+            return Ok(body("state", Value::Null));
+        };
+        let rule = c.send.as_ref().ok_or_else(|| format!("{name} is not sent"))?;
+        let mut next = outbox::sent(rule, &doc, gen, now, status, req.get("answer"));
+        if c.validate(&next).is_err() {
+            // An answer of the wrong shape is not stored; that it arrived still is.
+            next = outbox::sent(rule, &doc, gen, now, status, None);
+        }
+        let state = next.get(outbox::STATE).and_then(|s| s.get("state")).cloned();
+        // Not landed before it is written: on a full disk the record waits out its lease instead of
+        // being sent over and over.
+        let mut out = body("rev", c.save(&id, next)?);
+        landed(&mut self.flying);
+        out.insert("state", state.unwrap_or(Value::Null));
+        Ok(out)
     }
 
     /// Builds a store from a whole `open` request.
@@ -994,15 +1276,26 @@ impl Store {
 
     /// The `open` response: every collection's version, kind and access.
     pub fn describe(&self) -> Value {
+        let mut out = body("collections", self.held());
+        if !self.skipped.is_empty() {
+            out.insert("skipped", self.skipped.clone());
+        }
+        respond(Ok(out))
+    }
+
+    fn held(&self) -> Map {
         let mut collections = Map::new();
         for c in &self.collections {
             let mut info = Map::new();
             info.insert("version", c.version);
             info.insert("kind", c.kind.name());
             info.insert("access", c.access.as_str());
+            if c.send.is_some() {
+                info.insert("sends", true);
+            }
             collections.insert(c.name.as_str(), info);
         }
-        respond(Ok(body("collections", collections)))
+        collections
     }
 
     /// Runs one request and returns its response. `open` replaces this store when it succeeds.
@@ -1073,6 +1366,18 @@ impl Store {
         let op = text(req, "op")?;
         match op {
             "eval" => Ok(query::eval(req)?),
+            "declare" => self.declare(req),
+            "context" => {
+                self.context.account = account(req)?;
+                self.context.facts = match req.get("facts") {
+                    None | Some(Value::Null) => Map::new(),
+                    Some(Value::Object(facts)) => facts.clone(),
+                    Some(_) => return Err("facts must be an object".to_string().into()),
+                };
+                Ok(Map::new())
+            }
+            "due" => self.due(req),
+            "sent" => self.sent(req),
             "revs" => {
                 let mut revs = Map::new();
                 for c in &self.collections {
@@ -1087,7 +1392,17 @@ impl Store {
                 Ok(body("rev", c.bump()))
             }
             "get" | "put" | "patch" | "delete" | "ids" | "query" | "apply" => {
-                let c = self.collection(req)?;
+                let name = text(req, "c")?;
+                // Whose record this is, said with the write itself: `due` may not have run since they signed in.
+                if req.get("account").is_some() {
+                    self.context.account = account(req)?;
+                }
+                let ctx = &self.context;
+                let c = self
+                    .collections
+                    .iter_mut()
+                    .find(|c| c.name == name)
+                    .ok_or_else(|| format!("unknown collection {name}"))?;
                 c.require(op, Kind::Docs)?;
                 match op {
                     "apply" => {
@@ -1096,7 +1411,7 @@ impl Store {
                             Some(Value::Array(items)) => Ok(items.clone()),
                             Some(_) => Err(format!("{key} must be an array")),
                         };
-                        c.apply(&list("put")?, &list("delete")?)
+                        c.apply(&list("put")?, &list("delete")?, ctx)
                     }
                     "ids" => Ok(body("ids", id_list(c.list_ids()?))),
                     "query" => c.query(req.get("q")),
@@ -1109,9 +1424,10 @@ impl Store {
                             _ => return Err("doc must be an object".to_string().into()),
                         };
                         if op == "put" {
-                            Ok(body("rev", c.save(id, doc.clone())?))
+                            let doc = c.queued(id, doc.clone(), ctx)?;
+                            Ok(body("rev", c.save(id, doc)?))
                         } else {
-                            c.patch(id, doc)
+                            c.patch(id, doc, ctx)
                         }
                     }
                 }

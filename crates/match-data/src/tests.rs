@@ -9,15 +9,15 @@ use std::time::{Duration, SystemTime};
 
 // ---------------------------------------------------------------- helpers
 
-fn j(text: &str) -> Value {
+pub(crate) fn j(text: &str) -> Value {
     json::parse(text).unwrap_or_else(|e| panic!("test JSON {text}: {e}"))
 }
 
 /// A unique temporary directory, removed when dropped.
-struct Tmp(PathBuf);
+pub(crate) struct Tmp(PathBuf);
 
 impl Tmp {
-    fn new() -> Tmp {
+    pub(crate) fn new() -> Tmp {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let nanos = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
@@ -32,11 +32,11 @@ impl Tmp {
         Tmp(path)
     }
 
-    fn path(&self, relative: &str) -> PathBuf {
+    pub(crate) fn path(&self, relative: &str) -> PathBuf {
         self.0.join(relative)
     }
 
-    fn roots(&self) -> Value {
+    pub(crate) fn roots(&self) -> Value {
         let mut roots = Map::new();
         for name in ["documents", "support", "cache"] {
             roots.insert(name, self.path(name).to_str().unwrap());
@@ -44,13 +44,13 @@ impl Tmp {
         Value::Object(roots)
     }
 
-    fn write(&self, relative: &str, content: &str) {
+    pub(crate) fn write(&self, relative: &str, content: &str) {
         let path = self.path(relative);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, content).unwrap();
     }
 
-    fn read(&self, relative: &str) -> String {
+    pub(crate) fn read(&self, relative: &str) -> String {
         fs::read_to_string(self.path(relative)).unwrap()
     }
 

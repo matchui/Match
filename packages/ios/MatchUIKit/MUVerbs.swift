@@ -207,6 +207,16 @@ public enum MUVerbs {
         "link.open": { call in
             if let url = URL(string: call.str("url")) { openExternal(url) }
         },
+        // The dialler with the number in it; the system asks before it calls.
+        "phone.dial": { call in
+            let raw = call.str("number")
+            let number = (raw.hasPrefix("+") ? "+" : "") + raw.filter { $0.isASCII && $0.isNumber }
+            guard number.contains(where: \.isNumber), let url = URL(string: "tel:\(number)") else { return }
+            UIApplication.shared.open(url) { ok in
+                // A device that cannot call still shows whom to call.
+                if !ok, let host = call.presentingController?.view { presentToast(raw, on: host) }
+            }
+        },
         "share.sheet": { call in
             let url = URL(string: call.str("url")).flatMap { $0.scheme == nil ? nil : $0 }
             let items: [Any] = [url as Any?, call.str("text").isEmpty ? nil : call.str("text")].compactMap { $0 }

@@ -34,6 +34,8 @@ public struct MatchBundleMeta {
     public var requires = MatchRequires()
     /// The stored data the screen shows: binding name to query (`{from, where, order, …}`).
     public var data: [String: [String: Any]] = [:]
+    /// The collections the bundle brings along (`MatchData.declare`).
+    public var collections: [[String: Any]] = []
     /// The bundle's colours by scheme (`light`, `dark`) and tone name: what `MUTheme.bundle(_:)` takes.
     public var theme: [String: [String: String]] = [:]
 
@@ -56,6 +58,7 @@ public struct MatchBundleMeta {
         if let obj = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] {
             if let r = obj["requires"] as? [String: Any] { meta.requires = MatchRequires(json: r) }
             if let d = obj["data"] as? [String: Any] { meta.data = d.compactMapValues { $0 as? [String: Any] } }
+            if let c = obj["collections"] as? [[String: Any]] { meta.collections = c }
             if let t = obj["theme"] as? [String: Any] { meta.theme = t.compactMapValues { $0 as? [String: String] } }
         }
         return meta

@@ -56,6 +56,8 @@ object MatchData {
         val kind: String,
         /** What a bundle may do with it: `none`, `read` or `write`. The app's own code is not limited. */
         val access: String,
+        /** Whether its records are sent to the server ([MatchOutbox]). */
+        val sends: Boolean,
     )
 
     private val lock = Any()
@@ -63,6 +65,7 @@ object MatchData {
     private var held: Map<String, Collection> = emptyMap()
     private val drivers = HashMap<String, MatchDataDriver>()
     private var rev = 0L
+    private var account: (() -> String?)? = null
     private val listeners = CopyOnWriteArrayList<(String) -> Unit>()
     private val main by lazy { Handler(Looper.getMainLooper()) }
 
@@ -85,15 +88,36 @@ object MatchData {
         synchronized(lock) {
             this.engine = engine
             val res = call(JSONObject().put("op", "open").put("roots", JSONObject(roots as Map<*, *>)).put("schema", schema))
-            val next = HashMap<String, Collection>()
-            val all = res.optJSONObject("collections") ?: JSONObject()
-            for (name in all.keys()) {
-                val c = all.optJSONObject(name) ?: continue
-                next[name] = Collection(name, c.optInt("version", 1), c.optString("kind", "docs"), c.optString("access", "read"))
-            }
-            held = next
-            rev++
+            hold(res)
+            // What bundles declared in earlier runs is open again; one this app cannot use says why.
+            res.optJSONObject("skipped")?.let { Log.w("MatchData", "not opened: $it") }
         }
+    }
+
+    /**
+     * Opens the collections the bundle [id] brings along (its `collections`), all of them or none.
+     * Call it when a bundle is loaded, before its core gets its `host` config. An older build than the
+     * one that declared them changes nothing. Returns false, and says why in the log, when the store
+     * refuses: the bundle then sees it lacks the collection (`canData`) and draws without it.
+     */
+    fun declare(id: String, code: String): Boolean {
+        val collections = MatchBundleMeta.read(code).collections ?: return true
+        return runCatching {
+            val req = JSONObject().put("op", "declare").put("bundle", id)
+                .put("stamp", MatchBundleStore.builtStamp(code)).put("collections", JSONArray(collections))
+            synchronized(lock) { hold(call(req)) }
+        }.onFailure { Log.w("MatchData", "$id: its collections were not opened: ${it.message}") }.isSuccess
+    }
+
+    private fun hold(res: JSONObject) {
+        val next = HashMap<String, Collection>()
+        val all = res.optJSONObject("collections") ?: JSONObject()
+        for (name in all.keys()) {
+            val c = all.optJSONObject(name) ?: continue
+            next[name] = Collection(name, c.optInt("version", 1), c.optString("kind", "docs"), c.optString("access", "read"), c.optBoolean("sends"))
+        }
+        held = next
+        rev++
     }
 
     /** The driver holding the rows of the `native` collection [collection]. */
@@ -135,7 +159,7 @@ object MatchData {
     /** Stores [doc] as record [id], replacing it. */
     fun put(collection: String, id: String, doc: JSONObject) = write(collection) { c ->
         if (c.kind == "native") driver(collection).put(id, doc)
-        else call(JSONObject().put("op", "put").put("c", collection).put("id", id).put("doc", doc))
+        else call(signed(c, JSONObject().put("op", "put").put("c", collection).put("id", id).put("doc", doc)))
     }
 
     /** Merges [fields] into record [id] (a null field is removed); creates it when missing. */
@@ -143,7 +167,7 @@ object MatchData {
         if (c.kind == "native") {
             driver(collection).patch(id, fields)
         } else {
-            call(JSONObject().put("op", "patch").put("c", collection).put("id", id).put("doc", fields))
+            call(signed(c, JSONObject().put("op", "patch").put("c", collection).put("id", id).put("doc", fields)))
         }
     }
 
@@ -158,7 +182,7 @@ object MatchData {
      */
     fun apply(collection: String, puts: JSONArray, deletes: JSONArray) {
         try {
-            write(collection) { call(JSONObject().put("op", "apply").put("c", collection).put("put", puts).put("delete", deletes)) }
+            write(collection) { c -> call(signed(c, JSONObject().put("op", "apply").put("c", collection).put("put", puts).put("delete", deletes))) }
         } catch (e: MatchDataException) {
             touch(collection) // a disk error part way keeps what was written; show it
             throw e
@@ -172,6 +196,40 @@ object MatchData {
             rev++
         }
         announce(collection)
+    }
+
+    // sending (MatchOutbox)
+
+    /** Who is signed in ([MatchOutbox.install]): a record that is sent belongs to the account that wrote it. */
+    internal fun sendAs(account: () -> String?) = synchronized(lock) { this.account = account }
+
+    private fun signed(c: Collection, body: JSONObject): JSONObject =
+        if (c.sends) body.put("account", account?.invoke() ?: JSONObject.NULL) else body
+
+    /** The requests to make now (`sends`), and when to ask again (`next`, ms). [facts] are those of
+     *  this moment. */
+    internal fun due(facts: JSONObject, now: Long, kick: Boolean): JSONObject {
+        val res = synchronized(lock) {
+            call(JSONObject().put("op", "context").put("account", account?.invoke() ?: JSONObject.NULL).put("facts", facts))
+            call(JSONObject().put("op", "due").put("now", now).put("kick", kick))
+        }
+        res.optJSONArray("failed")?.let { Log.w("MatchData", "not sent: $it") }
+        res.optJSONArray("changed")?.let { names -> for (i in 0 until names.length()) changed(names.getString(i)) }
+        return res
+    }
+
+    /** How the request [send] ended: its [status] (0: the server was not reached) and its JSON [answer]. */
+    internal fun sent(send: JSONObject, status: Int, answer: JSONObject?, now: Long) {
+        val name = send.getString("c")
+        val req = JSONObject().put("op", "sent").put("c", name).put("id", send.getString("id")).put("gen", send.getLong("gen"))
+            .put("now", now).put("status", status).put("answer", answer ?: JSONObject.NULL)
+        synchronized(lock) { call(req) }
+        changed(name)
+    }
+
+    private fun changed(name: String) {
+        synchronized(lock) { rev++ }
+        announce(name)
     }
 
     // bundles

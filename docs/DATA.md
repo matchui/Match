@@ -12,6 +12,7 @@ alone.
 | The store | `crates/match-data` (Rust, no dependencies) | Files, ids, validation, migrations and queries, once for both apps. One JSON request in, one JSON answer out. |
 | `MatchData` | `packages/ios/MatchUIKit/MUData.swift`, `packages/android/.../match/MatchData.kt` | Opens the store, routes each collection to the store or to a native driver, says when a collection changed. |
 | Bindings | `data:` on a bundle, `useData` / `useDoc` in `packages/jsx/runtime` | The rows a screen shows, handed in as config `data` before the first render and again on every change. |
+| Sending | `send` on a collection, `MatchOutbox` (`MUOutbox.swift`, `MatchOutbox.kt`) | Records that go to the server: kept, retried and asked about by the store, with no screen open. A bundle can bring such collections along (`docs/HOT_FEATURES.md`). |
 | Verbs | `data.query`, `data.put`, `data.patch`, `data.delete` | Writes and one-off reads from a bundle. Each answers its `request()`. |
 
 ## A schema
