@@ -1520,7 +1520,7 @@ body {
   transform: translate(3px, 3px);
 }
 
-/* ── iOS 26 Liquid Glass (Glisse-inspired refraction, specular rim & depth) ── */
+/* ── iOS 26 Liquid Glass, without refraction: what Safari and Firefox draw (liquid-glass.js does the rest) ── */
 .match-root[data-platform="ios"] .m-glass {
   position: relative;
   background: linear-gradient(
@@ -1539,11 +1539,6 @@ body {
     inset 1px 0 1px rgba(255, 255, 255, 0.52),
     inset 0 -1.5px 2px rgba(255, 255, 255, 0.34),
     inset 0 0 18px rgba(255, 255, 255, 0.22);
-}
-@supports (backdrop-filter: url(#match-liquid-glass)) {
-  .match-root[data-platform="ios"] .m-glass {
-    backdrop-filter: url(#match-liquid-glass) blur(14px) saturate(200%) brightness(1.06);
-  }
 }
 .match-root[data-platform="ios"] .m-glass::after {
   content: "";
@@ -1946,8 +1941,51 @@ body {
   border: 1px solid rgba(255, 255, 255, .08) !important;
   box-shadow: none !important;
 }
+:where(.m-glass-dark) { position: relative; }
 .m-glass-dark::before,
 .m-glass-dark::after { display: none !important; }
+
+/* Live Liquid Glass (liquid-glass.js): the filter paints the whole material, so the plain look's fills,
+   edges and glows step aside. The border keeps its width, since it is part of the layout. */
+.match-root .m-liquid {
+  isolation: isolate;
+  background: none !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+.match-root .m-liquid::before,
+.match-root .m-liquid::after { display: none !important; }
+/* Layout containment keeps the reach below out of every scroller's content size. */
+.match-root .m-liquid > .m-liquid-layer {
+  position: absolute !important;
+  inset: var(--m-liquid-edge);
+  z-index: -1;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border-radius: inherit;
+  contain: layout;
+  pointer-events: none;
+}
+.m-liquid-layer::before,
+.m-liquid-layer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+/* Larger than the glass, so its edge can bend in what lies just outside. */
+.m-liquid-layer::before {
+  inset: var(--m-liquid-reach);
+  backdrop-filter: var(--m-liquid);
+}
+.m-liquid > .m-liquid-layer { box-shadow: var(--m-liquid-shadow); }
+.m-liquid-layer::after {
+  inset: -2px;
+  background: var(--m-liquid-light) 0 0 / 100% 100% no-repeat;
+}
 
 /* Surfaces by name, as both native renderers fill them (MUNodeView.applySurface, MatchRenderer surfaceFill):
    soft = the tone at 14%, inset = raised at 60%, solid = the tone, elevated = raised. Glass has its own rules. */
