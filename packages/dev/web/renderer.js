@@ -3,6 +3,7 @@
 
 import { createIcon } from './icons.js'
 import { largeTextMetrics } from './typography.js'
+import { applyLiquidGlass } from './liquid-glass.js'
 import { renderSlot } from './slots.js'
 
 const AVATAR_HUES = ['#E2725B', '#E9A23B', '#58B368', '#3FA7A0', '#4F8FE6', '#8F6FE0', '#D0609A']
@@ -252,7 +253,7 @@ function applyFitStack(root) {
     const cs = getComputedStyle(row)
     const avail = row.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)
     if (!(avail > 0)) continue
-    const kids = [...row.children].filter((k) => !k.classList.contains('m-spacer') && getComputedStyle(k).display !== 'none')
+    const kids = [...row.children].filter((k) => !k.matches('.m-spacer, .m-liquid-layer') && getComputedStyle(k).display !== 'none')
     if (kids.length < 2) continue
     let total = (parseFloat(cs.columnGap) || 0) * (kids.length - 1)
     for (const k of kids) {
@@ -654,92 +655,6 @@ function renderVectorImage(n, vector, ctx) {
   return wrap
 }
 
-let glassSvgInjected = false
-/** Physically-based Snell's-law convex-bevel SDF displacement + RGB chromatic aberration filter
- *  (inspired by ybouane/liquidglass), baked once to a data URI so all canvas artboards share it at 60fps. */
-function ensureLiquidGlassSvg() {
-  if (glassSvgInjected || typeof document === 'undefined') return
-  glassSvgInjected = true
-  const size = 128
-  const bevel = 0.24
-  let mapUrl = ''
-  try {
-    const c = document.createElement('canvas')
-    c.width = size
-    c.height = size
-    const g = c.getContext('2d')
-    if (g) {
-      const img = g.createImageData(size, size)
-      const d = img.data
-      const rad = 0.22
-      const half = 0.5 - rad
-      for (let y = 0; y < size; y++) {
-        const ny = (y + 0.5) / size - 0.5
-        for (let x = 0; x < size; x++) {
-          const nx = (x + 0.5) / size - 0.5
-          // Rounded-box SDF + gradient normal
-          const qx = Math.abs(nx) - half
-          const qy = Math.abs(ny) - half
-          const ox = Math.max(qx, 0)
-          const oy = Math.max(qy, 0)
-          const outside = Math.hypot(ox, oy)
-          const inside = Math.min(Math.max(qx, qy), 0)
-          const sdf = outside + inside - rad // <= 0 inside
-          const distFromEdge = Math.max(0, -sdf)
-          let dx = 0
-          let dy = 0
-          if (distFromEdge < bevel) {
-            // Convex squircle bevel profile (Snell's law refraction normal)
-            const t = 1 - distFromEdge / bevel
-            const slope = Math.pow(t, 1.65)
-            let gx = 0
-            let gy = 0
-            if (outside > 1e-5) {
-              gx = (ox / outside) * Math.sign(nx)
-              gy = (oy / outside) * Math.sign(ny)
-            } else if (qx > qy) {
-              gx = Math.sign(nx)
-            } else {
-              gy = Math.sign(ny)
-            }
-            dx = -gx * slope
-            dy = -gy * slope
-          }
-          const idx = (y * size + x) * 4
-          d[idx] = Math.max(0, Math.min(255, Math.round(128 + dx * 127)))
-          d[idx + 1] = Math.max(0, Math.min(255, Math.round(128 + dy * 127)))
-          d[idx + 2] = 128
-          d[idx + 3] = 255
-        }
-      }
-      g.putImageData(img, 0, 0)
-      mapUrl = c.toDataURL('image/png')
-    }
-  } catch {
-    mapUrl = ''
-  }
-  if (!mapUrl) return
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-  svg.setAttribute('aria-hidden', 'true')
-  svg.style.cssText = 'position:fixed;width:0;height:0;pointer-events:none;overflow:hidden'
-  svg.innerHTML = `
-    <defs>
-      <filter id="match-liquid-glass" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB">
-        <feImage href="${mapUrl}" result="lensMap" preserveAspectRatio="none"/>
-        <feDisplacementMap in="SourceGraphic" in2="lensMap" scale="22" xChannelSelector="R" yChannelSelector="G" result="dispR"/>
-        <feColorMatrix in="dispR" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="chanR"/>
-        <feDisplacementMap in="SourceGraphic" in2="lensMap" scale="19" xChannelSelector="R" yChannelSelector="G" result="dispG"/>
-        <feColorMatrix in="dispG" type="matrix" values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0" result="chanG"/>
-        <feDisplacementMap in="SourceGraphic" in2="lensMap" scale="16" xChannelSelector="R" yChannelSelector="G" result="dispB"/>
-        <feColorMatrix in="dispB" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0" result="chanB"/>
-        <feBlend in="chanR" in2="chanG" mode="screen" result="rg"/>
-        <feBlend in="rg" in2="chanB" mode="screen" result="rgb"/>
-      </filter>
-    </defs>
-  `
-  document.body?.appendChild(svg)
-}
-
 export function renderMatchScreen(
   screen,
   {
@@ -756,7 +671,6 @@ export function renderMatchScreen(
   },
 ) {
   ensureMenuCloseListener()
-  ensureLiquidGlassSvg()
   const fmt = createFormatter(catalog, locale)
   const measures = []
   const isAndroid = platform === 'android'
@@ -1722,6 +1636,7 @@ export function renderMatchScreen(
 
   container.append(root)
   applyFitStack(root)
+  for (const area of new Set([host, footContainer, overlayHost])) applyLiquidGlass(area)
   refitWhenImagesLoad(root)
   if (scaleText && isAndroid && document.fonts.status === 'loading') {
     document.fonts.ready.then(() => {
