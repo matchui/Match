@@ -13,6 +13,8 @@ interface MVPartSession {
     fun setConfig(key: String, json: String): Boolean
     fun update(factsJson: String): Boolean
     fun tap(action: String, arg: String): Boolean = false
+    fun event(json: String): Boolean = false
+    fun commandsJson(): String = "[]"
     fun screenJson(part: String): String
     fun close()
 }
@@ -44,6 +46,20 @@ open class MVJSXParts(
         if (handled) lastView = ""
         return handled && !jsx.fellBack
     }
+
+    /** Hands the bundle an event (a request's answer). True: it took it; draw again. */
+    fun event(json: String): Boolean {
+        val jsx = core ?: return false
+        val handled = jsx.event(json)
+        if (handled) lastView = ""
+        return handled && !jsx.fellBack
+    }
+
+    /** What the bundle queued since the last call, for `MatchVerbs.perform` after a tap or an event. */
+    fun commandsJson(): String = core?.commandsJson() ?: "[]"
+
+    /** The stored data changed: the core is updated again on the next draw, also with the same view. */
+    fun invalidate() { lastView = "" }
 
     private fun update(view: String): MVPartSession? {
         if (core == null || core?.fellBack == true) {

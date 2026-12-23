@@ -163,6 +163,7 @@ test('a bundle brings an SOS the app never heard of', opts, async () => {
     // Asked by a system alert first; cancelling keeps nothing.
     await phone.tap('ask');
     assert.equal(phone.screen.dialog.id, 'sos');
+    assert.deepEqual(phone.screen.dialog.actions.map((b) => b.label.v), ['Send SOS', 'Cancel'], 'an alert draws labels, not children');
     await phone.tap('no');
     assert.equal(phone.screen.dialog, undefined);
     assert.match(phone.words, /"SOS"/);

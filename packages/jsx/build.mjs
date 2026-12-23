@@ -181,14 +181,18 @@ const KEY_LITERAL = /['"`]([a-z][a-z0-9_]*\.[a-z0-9_]+)['"`]/g;
 function usedKeys(screenId, catalog) {
   const namespaces = new Set(Object.keys(catalog).map((k) => k.slice(0, k.indexOf('.'))));
   const files = [...screenFiles(screenId), ...sourceFiles(RUNTIME_DIR)];
+  const texts = files.map((f) => fs.readFileSync(f, 'utf8'));
+  // A bundle's own collection (`name: 'help.alerts'`) looks like a key of the namespace `help`.
+  const own = new Set(texts.flatMap((t) => [...t.matchAll(/\bname:\s*['"`]([a-z][a-z0-9_]*\.[a-z0-9_]+)['"`]/g)].map((m) => m[1]))
+    .filter((k) => k.startsWith(`${screenId}.`)));
   const keys = new Set();
   const unknown = [];
-  for (const f of files) {
-    const text = fs.readFileSync(f, 'utf8');
+  for (const [i, f] of files.entries()) {
+    const text = texts[i];
     for (const m of text.matchAll(KEY_LITERAL)) {
       const k = m[1];
       if (catalog[k]) keys.add(k);
-      else if (namespaces.has(k.slice(0, k.indexOf('.')))) unknown.push(`${path.relative(ROOT, f)}: ${k}`);
+      else if (!own.has(k) && namespaces.has(k.slice(0, k.indexOf('.')))) unknown.push(`${path.relative(ROOT, f)}: ${k}`);
     }
   }
   if (unknown.length) {

@@ -270,6 +270,7 @@ class MVSlideView(host: MVNodeView) : View(host.context) {
 class MVInputContent(host: MVNodeView) : MVContent(host) {
     private var kind = "text"
     private var field: EditText? = null
+    private var fieldKind: String? = null
     private var seek: android.widget.SeekBar? = null
     private var slide: MVSlideView? = null
     private var progress: android.widget.ProgressBar? = null
@@ -360,15 +361,20 @@ class MVInputContent(host: MVNodeView) : MVContent(host) {
             })
         }
         val multiline = kind == "multiline"
-        f.inputType = when (kind) {
-            "email" -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
-            "password" -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            "number" -> InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            "multiline" -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-            else -> InputType.TYPE_CLASS_TEXT
+        // Once per kind: each of these swaps the field's transformation, which puts the cursor back at the
+        // start, and `isSingleLine` after `inputType` would show a password in plain text.
+        if (fieldKind != kind) {
+            fieldKind = kind
+            f.isSingleLine = !multiline
+            f.inputType = when (kind) {
+                "email" -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+                "password" -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                "number" -> InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+                "multiline" -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                else -> InputType.TYPE_CLASS_TEXT
+            }
         }
         f.imeOptions = if (kind == "search") EditorInfo.IME_ACTION_SEARCH else EditorInfo.IME_ACTION_DONE
-        f.isSingleLine = !multiline
         f.minLines = 1
         if (multiline) { f.maxLines = 6; f.gravity = android.view.Gravity.TOP or android.view.Gravity.START }
         else { f.maxLines = 1; f.gravity = android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.START }

@@ -1009,6 +1009,17 @@ function renderChoiceItems(items: ChoiceItemSpec[] | undefined): ChoiceItemWire[
   return out;
 }
 
+/** A system alert draws labels only: `<Button>{lit('Send')}</Button>` gives its one text as the label. */
+function labelActions(actions: MatchNodeWire[]): MatchNodeWire[] {
+  for (const a of actions as Record<string, any>[]) {
+    if (a.t !== 'button' || a.label || a.c?.length !== 1 || a.c[0].t !== 'text') continue;
+    const { t: _t, id: _id, ...text } = a.c[0];
+    a.label = text;
+    delete a.c;
+  }
+  return actions;
+}
+
 function renderDialog(val: Child, ctx: RenderContext): MatchDialogWire | undefined {
   const v = resolveVNode(val, ctx);
   if (!v || typeof v !== 'object') return undefined;
@@ -1021,7 +1032,7 @@ function renderDialog(val: Child, ctx: RenderContext): MatchDialogWire | undefin
   const wire: MatchDialogWire = {
     id: p.id,
     title: renderTextProp(p.title, 'title')!,
-    actions,
+    actions: labelActions(actions),
     dismiss,
   };
   if (p.body !== undefined && p.body !== null) {
@@ -1303,7 +1314,7 @@ function renderIntrinsic(
             const asWire: Record<string, any> = {
               id: base.id ? `${base.id}:as` : 'as',
               title: renderTextProp(v.title, 'title')!,
-              actions: acts,
+              actions: labelActions(acts),
               dismiss: '',
             };
             if (v.body !== undefined && v.body !== null) {
