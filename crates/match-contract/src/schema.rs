@@ -235,17 +235,121 @@ pub fn read_texts(json: &str) -> Result<Vec<String>, String> {
 pub struct Name {
     pub name: &'static str,
     pub fields: &'static [&'static str],
+    /// The fields a sender may leave out. Every other field is always sent.
+    pub optional: &'static [&'static str],
     pub doc: &'static str,
 }
 
 impl Name {
     pub const fn new(name: &'static str, fields: &'static [&'static str], doc: &'static str) -> Name {
-        Name { name, fields, doc }
+        Name { name, fields, optional: &[], doc }
+    }
+    pub const fn optional(self, optional: &'static [&'static str]) -> Name {
+        Name { optional, ..self }
     }
 }
 
 pub fn find(table: &'static [Name], name: &str) -> Option<&'static Name> {
     table.iter().find(|n| n.name == name)
+}
+
+// --- Unions: what a core tells its host outside a screen ------------------------
+
+/// A closed set of messages a core sends its host, told apart by the word in `tag`
+/// (`{"e":"gps","accuracy":"high"}`). codegen writes a Swift enum and a Kotlin sealed
+/// interface from it, so an app that does not handle a message, or a word, does not build.
+pub struct Union {
+    pub name: &'static str,
+    pub tag: &'static str,
+    pub cases: &'static [Case],
+    pub doc: &'static str,
+}
+
+/// One message of a [`Union`]. Field types: `double`, `int`, `bool`, `string`, an enum's
+/// name (a closed set of words), a `[Record]` list, or another union's name with an empty
+/// `wire`: that union is read from the same object.
+pub struct Case {
+    pub name: &'static str,
+    pub fields: &'static [Field],
+    pub doc: &'static str,
+}
+
+impl Case {
+    pub const fn new(name: &'static str, fields: &'static [Field], doc: &'static str) -> Case {
+        Case { name, fields, doc }
+    }
+}
+
+/// The object a list field holds.
+pub struct Record {
+    pub name: &'static str,
+    pub fields: &'static [Field],
+    pub doc: &'static str,
+}
+
+/// Everything a core's messages are made of.
+pub struct Messages {
+    pub enums: &'static [EnumDef],
+    pub records: &'static [Record],
+    pub unions: &'static [Union],
+}
+
+impl Messages {
+    /// Whether `v` is a declared message of `union`: a known word in the tag, every required
+    /// field with its type, only words of the enum, and no field the declaration lacks.
+    pub fn check(&self, union: &str, v: &Json) -> Result<(), String> {
+        let mut known = Vec::new();
+        self.check_into(union, v, &mut known)?;
+        let Json::Obj(all) = v else { return Err(format!("{union}: not an object")) };
+        for (k, _) in all {
+            if !known.contains(&k.as_str()) {
+                return Err(format!("{union}: field `{k}` is not declared"));
+            }
+        }
+        Ok(())
+    }
+
+    fn check_into<'a>(&'a self, union: &str, v: &Json, known: &mut Vec<&'a str>) -> Result<(), String> {
+        let u = self.unions.iter().find(|u| u.name == union).ok_or_else(|| format!("no union {union}"))?;
+        known.push(u.tag);
+        let word = v.str(u.tag).ok_or_else(|| format!("{union}: no `{}`", u.tag))?;
+        let c = u.cases.iter().find(|c| c.name == word).ok_or_else(|| format!("{union}: `{word}` is not declared"))?;
+        for f in c.fields {
+            if f.wire.is_empty() {
+                self.check_into(f.ty, v, known)?;
+                continue;
+            }
+            known.push(f.wire);
+            self.check_field(f, v.get(f.wire), &format!("{union} {word}.{}", f.wire))?;
+        }
+        Ok(())
+    }
+
+    fn check_field(&self, f: &Field, v: Option<&Json>, at: &str) -> Result<(), String> {
+        let v = match v {
+            None | Some(Json::Null) if f.optional => return Ok(()),
+            None | Some(Json::Null) => return Err(format!("{at} is missing")),
+            Some(v) => v,
+        };
+        let ok = match (f.ty, v) {
+            ("double", Json::Num(n)) => n.is_finite() || f.optional,
+            ("int", Json::Num(n)) => n.is_finite() && *n == (*n as i64) as f64,
+            ("bool", Json::Bool(_)) | ("string", Json::Str(_)) => true,
+            (ty, Json::Arr(items)) if ty.starts_with('[') => {
+                let name = ty.trim_matches(|c| c == '[' || c == ']');
+                let r = self.records.iter().find(|r| r.name == name).ok_or_else(|| format!("{at}: no record {name}"))?;
+                for item in items {
+                    for f in r.fields {
+                        self.check_field(f, item.get(f.wire), &format!("{at}[].{}", f.wire))?;
+                    }
+                }
+                true
+            }
+            (ty, Json::Str(word)) => self.enums.iter().any(|e| e.name == ty && e.values.contains(&word.as_str())),
+            _ => false,
+        };
+        if ok { Ok(()) } else { Err(format!("{at}: {v:?} is not a {}", f.ty)) }
+    }
 }
 
 // --- Nodes ---------------------------------------------------------------------
@@ -262,11 +366,13 @@ pub struct Field {
     pub optional: bool,
 }
 
-const fn req(wire: &'static str, name: &'static str, ty: &'static str) -> Field {
+/// A field that is always sent.
+pub const fn req(wire: &'static str, name: &'static str, ty: &'static str) -> Field {
     Field { wire, name, ty, optional: false }
 }
 
-const fn opt(wire: &'static str, name: &'static str, ty: &'static str) -> Field {
+/// A field that may be missing or null.
+pub const fn opt(wire: &'static str, name: &'static str, ty: &'static str) -> Field {
     Field { wire, name, ty, optional: true }
 }
 
@@ -601,10 +707,65 @@ impl SchemaWriter {
             w.key("fields");
             w.strs(n.fields);
             w.out.push(',');
+            if !n.optional.is_empty() {
+                w.key("optional");
+                w.strs(n.optional);
+                w.out.push(',');
+            }
             w.key("doc");
             w.s(n.doc);
             w.out.push('}');
         });
+    }
+    /// The `messages` section (leaving out the section key).
+    pub fn messages(&mut self, m: &Messages) {
+        fn row(w: &mut SchemaWriter, name: &str, doc: &str, fields: &[Field]) {
+            w.out.push('{');
+            w.key("name");
+            w.s(name);
+            w.out.push(',');
+            w.key("fields");
+            w.fields(fields);
+            w.out.push(',');
+            w.key("doc");
+            w.s(doc);
+            w.out.push('}');
+        }
+        self.out.push('{');
+        self.key("enums");
+        self.list(m.enums, |w, e| {
+            w.out.push('{');
+            w.key("name");
+            w.s(e.name);
+            w.out.push(',');
+            w.key("values");
+            w.strs(e.values);
+            w.out.push(',');
+            w.key("doc");
+            w.s(e.doc);
+            w.out.push('}');
+        });
+        self.out.push(',');
+        self.key("records");
+        self.list(m.records, |w, r| row(w, r.name, r.doc, r.fields));
+        self.out.push(',');
+        self.key("unions");
+        self.list(m.unions, |w, u| {
+            w.out.push('{');
+            w.key("name");
+            w.s(u.name);
+            w.out.push(',');
+            w.key("tag");
+            w.s(u.tag);
+            w.out.push(',');
+            w.key("doc");
+            w.s(u.doc);
+            w.out.push(',');
+            w.key("cases");
+            w.list(u.cases, |w, c| row(w, c.name, c.doc, c.fields));
+            w.out.push('}');
+        });
+        self.out.push('}');
     }
     pub fn facts<F>(&mut self, v: &[Fact<F>]) {
         self.list(v, |w, f| {

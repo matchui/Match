@@ -325,6 +325,10 @@ function swiftConfigStruct(name, rows) {
   return lines.join('\n')
 }
 
+// Queued by the runtime's own helpers (haptic, share) and performed by the engine; a name with a dot is an
+// app-wide verb. A screen's reader passes over these and reports any other command it does not know.
+const ENGINE_COMMANDS = ['haptic', 'share', ...(schema.hostCommands ?? []).map((c) => c.name)]
+
 function swiftCmdEnum(name, rows, doc) {
   const lines = [
     swiftDoc(doc) + `enum ${name}: Equatable, Sendable {`,
@@ -340,30 +344,228 @@ function swiftCmdEnum(name, rows, doc) {
   }
   lines.push('')
   lines.push(`    static func parseAll(_ data: Data) -> [${name}] {`)
-  lines.push('        guard let arr = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return [] }')
-  lines.push('        func str(_ d: [String: Any], _ k: String) -> String {')
-  lines.push('            if let s = d[k] as? String { return s }')
-  lines.push('            if let b = d[k] as? Bool { return b ? "true" : "false" }')
-  lines.push('            if let n = d[k] as? NSNumber { return n.stringValue }')
-  lines.push('            return ""')
+  lines.push('        guard let arr = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else {')
+  lines.push(`            MatchContract.report("${name}: the queue is not a list of commands")`)
+  lines.push('            return []')
   lines.push('        }')
+  const swiftStr = (fn, last) => {
+    lines.push(`        func ${fn}(_ d: [String: Any], _ k: String) -> String {`)
+    lines.push('            if let s = d[k] as? String { return s }')
+    lines.push('            if let b = d[k] as? Bool { return b ? "true" : "false" }')
+    lines.push('            if let n = d[k] as? NSNumber { return n.stringValue }')
+    lines.push(...last, '            return ""')
+    lines.push('        }')
+  }
+  if (rows.some((r) => (r.fields ?? []).some((f) => !r.optional?.includes(f)))) {
+    swiftStr('str', [`            MatchContract.report("${name}: \\(d["c"] ?? "") has no \\(k)")`])
+  }
+  if (rows.some((r) => r.optional?.length)) swiftStr('optional', [])
   lines.push('        return arr.compactMap { d in')
   lines.push('            switch d["c"] as? String {')
   for (const r of rows) {
     const fields = r.fields ?? []
     if (fields.length) {
-      lines.push(`            case "${r.name}": return .${swiftCase(r.name)}(${fields.map((f) => `${swiftKey(camel(f))}: str(d, "${f}")`).join(', ')})`)
+      lines.push(`            case "${r.name}": return .${swiftCase(r.name)}(${fields.map((f) => `${swiftKey(camel(f))}: ${r.optional?.includes(f) ? 'optional' : 'str'}(d, "${f}")`).join(', ')})`)
     } else {
       lines.push(`            case "${r.name}": return .${swiftCase(r.name)}`)
     }
   }
-  lines.push('            default: return nil')
+  lines.push('            case let other:')
+  lines.push(`                MatchContract.unknown("${name}", other)`)
+  lines.push('                return nil')
   lines.push('            }')
   lines.push('        }')
   lines.push('    }')
   lines.push('}')
   return lines.join('\n')
 }
+
+const SWIFT_CONTRACT = `/// Where a reader below reports what it could not read: a command, an effect, a field or a word this
+/// app does not know. Nothing is dropped in silence; the app says so on screen in a debug build and
+/// logs it in a release (docs/CONTRACTS.md).
+enum MatchContract {
+    nonisolated(unsafe) static var onProblem: (String) -> Void = { NSLog("Match contract: %@", $0) }
+
+    static func report(_ problem: String) { onProblem(problem) }
+
+    fileprivate static func unknown(_ reader: String, _ command: String?) {
+        guard let command, !command.contains("."), ![${ENGINE_COMMANDS.map((c) => JSON.stringify(c)).join(', ')}].contains(command) else { return }
+        report("\\(reader): this app does not know the command \\(command)")
+    }
+}`
+
+// --- Messages: the unions a core sends its host (`Messages`, match-contract) ---
+
+const messages = schema.messages ?? { enums: [], records: [], unions: [] }
+const messageEnums = new Set(messages.enums.map((e) => e.name))
+const messageUnions = new Set(messages.unions.map((u) => u.name))
+const SCALARS = { double: ['Double', 'Double', 'double'], int: ['Int', 'Int', 'int'], bool: ['Bool', 'Boolean', 'bool'], string: ['String', 'String', 'string'] }
+
+function messageType(f, kotlin) {
+  const list = /^\[(\w+)\]$/.exec(f.type)
+  if (list) return kotlin ? `List<${list[1]}>` : `[${list[1]}]`
+  if (SCALARS[f.type]) return SCALARS[f.type][kotlin ? 1 : 0]
+  if (messageEnums.has(f.type) || messageUnions.has(f.type)) return f.type
+  throw new Error(`messages: unknown type ${f.type}`)
+}
+
+function swiftMessages() {
+  const out = []
+  if (!messages.unions.length) return out
+  for (const e of messages.enums) out.push(swiftStringEnum(e.name, e.values, e.doc), '')
+  // Reads one object, reporting what is missing or not what the core declares.
+  const read = (f) => {
+    const list = /^\[(\w+)\]$/.exec(f.type)
+    const opt = f.optional ? 'optional' : 'required'
+    if (list) return `r.${opt}("${f.wire}", { r.list($0, "${f.wire}", ${list[1]}.init) })`
+    if (messageUnions.has(f.type)) return `${f.type}.decode(o)`
+    if (messageEnums.has(f.type)) return `r.${opt}("${f.wire}", { ($0 as? String).flatMap(${f.type}.init(rawValue:)) })`
+    return `r.${opt}("${f.wire}", MatchReader.${SCALARS[f.type][2]})`
+  }
+  const init = (name, fields, pad) => {
+    const lines = []
+    for (const f of fields) lines.push(`${pad}let ${swiftKey(f.name)}: ${messageType(f, false)}${f.optional ? '?' : ''}`)
+    lines.push('', `${pad}fileprivate init?(_ o: [String: Any], _ at: String) {`, `${pad}    let r = MatchReader(o, at)`)
+    const required = fields.filter((f) => !f.optional)
+    if (required.length) lines.push(`${pad}    guard ${required.map((f) => `let ${swiftKey(f.name)} = ${read(f)}`).join(`,\n${pad}          `)} else { return nil }`)
+    for (const f of required) lines.push(`${pad}    self.${f.name} = ${swiftKey(f.name)}`)
+    for (const f of fields.filter((x) => x.optional)) lines.push(`${pad}    self.${f.name} = ${read(f)}`)
+    lines.push(`${pad}}`)
+    return lines
+  }
+  for (const rec of messages.records) {
+    out.push(`${swiftDoc(rec.doc)}struct ${rec.name}: Equatable, Sendable {`, ...init(rec.name, rec.fields, '    '), '}', '')
+  }
+  for (const u of messages.unions) {
+    out.push(`${swiftDoc(u.doc)}enum ${u.name}: Equatable, Sendable {`)
+    for (const c of u.cases) {
+      out.push(`    /// ${c.doc}`)
+      out.push(`    case ${swiftCase(c.name)}${c.fields.length ? `(${pascal(c.name)})` : ''}`)
+    }
+    for (const c of u.cases.filter((x) => x.fields.length)) {
+      out.push('', `    struct ${pascal(c.name)}: Equatable, Sendable {`, ...init(c.name, c.fields, '        '), '    }')
+    }
+    out.push('', '    /// Nil when the message is not one this app knows (reported to `MatchContract`).')
+    out.push(`    static func decode(_ o: [String: Any]) -> ${u.name}? {`)
+    out.push(`        switch o["${u.tag}"] as? String {`)
+    for (const c of u.cases) {
+      out.push(c.fields.length
+        ? `        case "${c.name}": return ${pascal(c.name)}(o, "${u.name} ${c.name}").map { .${swiftCase(c.name)}($0) }`
+        : `        case "${c.name}": return .${swiftCase(c.name)}`)
+    }
+    out.push('        case let other:', `            MatchContract.report("${u.name}: \\(other ?? "a message with no ${u.tag}") is not declared")`, '            return nil', '        }', '    }', '}', '')
+  }
+  out.push(`private struct MatchReader {
+    let o: [String: Any]
+    let at: String
+    init(_ o: [String: Any], _ at: String) { self.o = o; self.at = at }
+
+    static func double(_ v: Any) -> Double? { (v as? NSNumber).flatMap { isBool($0) ? nil : $0.doubleValue } }
+    private static func isBool(_ n: NSNumber) -> Bool { CFGetTypeID(n) == CFBooleanGetTypeID() }
+    static func int(_ v: Any) -> Int? { double(v).flatMap { Int(exactly: $0) } }
+    static func bool(_ v: Any) -> Bool? { (v as? NSNumber).flatMap { isBool($0) ? $0.boolValue : nil } }
+    static func string(_ v: Any) -> String? { v as? String }
+
+    func required<T>(_ key: String, _ read: (Any) -> T?) -> T? {
+        guard let v = o[key], !(v is NSNull) else { MatchContract.report("\\(at) has no \\(key)"); return nil }
+        return value(key, v, read)
+    }
+    func optional<T>(_ key: String, _ read: (Any) -> T?) -> T? {
+        guard let v = o[key], !(v is NSNull) else { return nil }
+        return value(key, v, read)
+    }
+    private func value<T>(_ key: String, _ v: Any, _ read: (Any) -> T?) -> T? {
+        guard let x = read(v) else { MatchContract.report("\\(at): \\(key) cannot be \\(v)"); return nil }
+        return x
+    }
+    func list<T>(_ v: Any, _ key: String, _ item: ([String: Any], String) -> T?) -> [T]? {
+        (v as? [[String: Any]])?.compactMap { item($0, "\\(at) \\(key)") }
+    }
+}`, '')
+  return out
+}
+
+function kotlinMessages() {
+  const out = []
+  if (!messages.unions.length) return out
+  for (const e of messages.enums) {
+    out.push(`/** ${e.doc} */`, `enum class ${e.name}(val wire: String) {`)
+    e.values.forEach((v, i) => out.push(`    ${pascal(v.replace(/([A-Z])/g, '_$1'))}("${v}")${i === e.values.length - 1 ? ';' : ','}`))
+    out.push('', '    companion object {', `        fun of(wire: String): ${e.name}? = entries.firstOrNull { it.wire == wire }`, '    }', '}', '')
+  }
+  const read = (f) => {
+    const list = /^\[(\w+)\]$/.exec(f.type)
+    const opt = f.optional ? 'optional' : 'required'
+    if (list) return `r.${opt}("${f.wire}") { v -> r.list(v, "${f.wire}", ${list[1]}::read) }`
+    if (messageUnions.has(f.type)) return `${f.type}.decode(o)`
+    if (messageEnums.has(f.type)) return `r.${opt}("${f.wire}") { v -> MatchReader.string(v)?.let(${f.type}::of) }`
+    return `r.${opt}("${f.wire}", MatchReader::${SCALARS[f.type][2]})`
+  }
+  const cls = (name, fields, pad, base, fn) => [
+    `${pad}data class ${name}(`,
+    ...fields.map((f) => `${pad}    val ${f.name}: ${messageType(f, true)}${f.optional ? '?' : ''},`),
+    `${pad})${base} {`,
+    `${pad}    internal companion object {`,
+    `${pad}        fun read(o: JsonObject, at: String): ${name}? {`,
+    `${pad}            val r = MatchReader(o, at)`,
+    `${pad}            return ${name}(`,
+    ...fields.map((f) => `${pad}                ${f.name} = ${read(f)}${f.optional ? '' : ' ?: return null'},`),
+    `${pad}            )`, `${pad}        }`, `${pad}    }`, `${pad}}`,
+  ]
+  for (const rec of messages.records) out.push(`/** ${rec.doc} */`, ...cls(rec.name, rec.fields, '', ''), '')
+  for (const u of messages.unions) {
+    out.push(`/** ${u.doc} */`, `sealed interface ${u.name} {`)
+    for (const c of u.cases) {
+      out.push(`    /** ${c.doc} */`)
+      if (c.fields.length) out.push(...cls(pascal(c.name), c.fields, '    ', ` : ${u.name}`))
+      else out.push(`    data object ${pascal(c.name)} : ${u.name}`)
+    }
+    out.push('', '    companion object {', '        /** Null when the message is not one this app knows (reported to [MatchContract]). */')
+    out.push(`        fun decode(o: JsonObject): ${u.name}? = when (val name = o.str("${u.tag}")) {`)
+    for (const c of u.cases) out.push(`            "${c.name}" -> ${pascal(c.name)}${c.fields.length ? `.read(o, "${u.name} ${c.name}")` : ''}`)
+    out.push('            else -> {', `                MatchContract.report("${u.name}: \${name ?: "a message with no ${u.tag}"} is not declared")`, '                null', '            }', '        }', '    }', '}', '')
+  }
+  out.push(`internal class MatchReader(private val o: JsonObject, private val at: String) {
+    fun <T : Any> required(key: String, read: (JsonElement) -> T?): T? {
+        val v = o[key]
+        if (v == null || v is JsonNull) { MatchContract.report("$at has no $key"); return null }
+        return value(key, v, read)
+    }
+    fun <T : Any> optional(key: String, read: (JsonElement) -> T?): T? {
+        val v = o[key]
+        return if (v == null || v is JsonNull) null else value(key, v, read)
+    }
+    private fun <T : Any> value(key: String, v: JsonElement, read: (JsonElement) -> T?): T? =
+        read(v) ?: run { MatchContract.report("$at: $key cannot be $v"); null }
+    fun <T : Any> list(v: JsonElement, key: String, item: (JsonObject, String) -> T?): List<T>? =
+        (v as? JsonArray)?.mapNotNull { x -> (x as? JsonObject)?.let { item(it, "$at $key") } }
+
+    companion object {
+        private fun literal(v: JsonElement) = (v as? JsonPrimitive)?.takeIf { !it.isString }?.content
+        fun double(v: JsonElement): Double? = literal(v)?.toDoubleOrNull()
+        fun int(v: JsonElement): Int? = double(v)?.let { d -> d.toInt().takeIf { it.toDouble() == d } }
+        fun bool(v: JsonElement): Boolean? = literal(v)?.toBooleanStrictOrNull()
+        fun string(v: JsonElement): String? = (v as? JsonPrimitive)?.takeIf { it.isString }?.content
+    }
+}`, '')
+  return out
+}
+
+const KOTLIN_CONTRACT = `/**
+ * Where a reader below reports what it could not read: a command, an effect, a field or a word this
+ * app does not know. Nothing is dropped in silence; the app says so on screen in a debug build and
+ * logs it in a release (docs/CONTRACTS.md).
+ */
+object MatchContract {
+    @Volatile var onProblem: (String) -> Unit = { System.err.println("Match contract: $it") }
+
+    fun report(problem: String) = onProblem(problem)
+
+    internal fun unknown(reader: String, command: String?) {
+        if (command == null || '.' in command || command in setOf(${ENGINE_COMMANDS.map((c) => JSON.stringify(c)).join(', ')})) return
+        report("$reader: this app does not know the command $command")
+    }
+}`
 
 function renderSwift() {
   const out = []
@@ -616,6 +818,7 @@ function renderSwift() {
   out.push('    }')
   out.push('}')
   out.push('')
+  out.push(SWIFT_CONTRACT, '', ...swiftMessages())
   out.push(swiftCmdEnum('MatchHostCmd', schema.hostCommands, 'Commands any screen may queue that MatchHostView performs itself (`HOST_COMMANDS`, ui.rs).'))
   out.push('')
   out.push('/// A Match screen\'s typed binding: its session id, its command parser and its config type.')
@@ -890,20 +1093,33 @@ function kotlinCmdSealed(name, rows, doc) {
   lines.push('')
   lines.push('    companion object {')
   lines.push(`        fun parseAll(json: String): List<${name}> {`)
-  lines.push('            val arr = runCatching { Json.parseToJsonElement(json) as? JsonArray }.getOrNull() ?: return emptyList()')
-  lines.push('            fun field(o: JsonObject, k: String): String = (o[k] as? JsonPrimitive)?.content.orEmpty()')
+  lines.push('            if (json.isBlank()) return emptyList()')
+  lines.push('            val arr = runCatching { Json.parseToJsonElement(json) as? JsonArray }.getOrNull() ?: run {')
+  lines.push(`                MatchContract.report("${name}: the queue is not a list of commands")`)
+  lines.push('                return emptyList()')
+  lines.push('            }')
+  if (rows.some((r) => r.optional?.length)) lines.push('            fun optional(o: JsonObject, k: String): String = (o[k] as? JsonPrimitive)?.content.orEmpty()')
+  if (rows.some((r) => (r.fields ?? []).some((f) => !r.optional?.includes(f)))) {
+    lines.push('            fun field(o: JsonObject, k: String): String = (o[k] as? JsonPrimitive)?.content ?: run {')
+    lines.push(`                MatchContract.report("${name}: \${o.str("c")} has no $k")`)
+    lines.push('                ""')
+    lines.push('            }')
+  }
   lines.push('            return arr.mapNotNull { el ->')
   lines.push('                val o = el as? JsonObject ?: return@mapNotNull null')
-  lines.push('                when (o.str("c")) {')
+  lines.push('                when (val name = o.str("c")) {')
   for (const r of rows) {
     const fields = r.fields ?? []
     if (fields.length) {
-      lines.push(`                    "${r.name}" -> ${pascal(r.name)}(${fields.map((f) => `${camel(f)} = field(o, "${f}")`).join(', ')})`)
+      lines.push(`                    "${r.name}" -> ${pascal(r.name)}(${fields.map((f) => `${camel(f)} = ${r.optional?.includes(f) ? 'optional' : 'field'}(o, "${f}")`).join(', ')})`)
     } else {
       lines.push(`                    "${r.name}" -> ${pascal(r.name)}`)
     }
   }
-  lines.push('                    else -> null')
+  lines.push('                    else -> {')
+  lines.push(`                        MatchContract.unknown("${name}", name)`)
+  lines.push('                        null')
+  lines.push('                    }')
   lines.push('                }')
   lines.push('            }')
   lines.push('        }')
@@ -1219,6 +1435,7 @@ function renderKotlin() {
   out.push('    override fun entries(): Map<String, String> = emptyMap()')
   out.push('}')
   out.push('')
+  out.push(KOTLIN_CONTRACT, '', ...kotlinMessages())
   out.push(kotlinCmdSealed('MatchHostCmd', schema.hostCommands, 'Commands any screen may queue that MatchView performs itself (`HOST_COMMANDS`, ui.rs).'))
   out.push('')
   out.push('/** A Match screen\'s typed binding: its session id, its command parser and (K) its config type. */')

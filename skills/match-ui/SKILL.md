@@ -48,6 +48,7 @@ A native app build takes minutes. A Match screen needs none of them while you bu
 | Native PNGs, one screen | `node match/packages/dev/match-dev.mjs shot <screen> [--case a,b --locale th --dark --big --width 320 --ios\|--android]` |
 | Native parity, whole batch | `node match/packages/dev/match-dev.mjs verify <ids\|--all>` (gated on `fast`) |
 | Contact sheets before hand-back | `node match/packages/dev/match-dev.mjs review <screen>` |
+| Screens, core and apps agree | `node match/bin/match.mjs prove` (`--fast` in the commit hook; `match/docs/CONTRACTS.md`) |
 | Icon tables in sync | `node match/packages/dev/match-dev.mjs check-icons` |
 
 What each stage does:
@@ -155,5 +156,6 @@ Match is the source of truth. An app that vendors Match files (iOS `Packages/Mat
 ## Tests (few, essential)
 
 - The golden vectors are the screen test. Don't add per-node asserts.
+- What a screen sends, and what each app reads, is checked by `match prove`: type `emit` as `Emit<'<screen>'>`, never call `emitCommand(` directly.
 - Unit-test only hard logic that fails silently, such as formatting, money or privacy rules. Put it in the core.
-- Before shipping, once: the core's tests, `node match/packages/codegen/build.mjs check`, the app's lints, and native compiles only for the platforms whose code changed.
+- Before shipping, once: the core's tests, `node match/bin/match.mjs prove`, `node match/packages/codegen/build.mjs check`, the app's lints, and native compiles only for the platforms whose code changed.

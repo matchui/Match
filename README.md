@@ -36,6 +36,7 @@ Match/
 │   ├── ARCHITECTURE.md        # The pieces, the design rules, what belongs in Match
 │   ├── ADOPTION.md            # App layout, linking, commands, hosting screens on iOS and Android
 │   ├── JSX.md                 # Writing screens: hooks, keys, taps, decoders, strings, props, kit
+│   ├── CONTRACTS.md           # Typed commands and messages, `match prove`
 │   ├── NATIVE_UX.md           # Chrome ownership, alerts, popups, glass per platform, navigation
 │   ├── DEV_SERVER.md          # Live reload, feedback inbox, OTA + patch tier, render service
 │   ├── OTA_TARGETING.md       # requires, pinned builds, revoking a build

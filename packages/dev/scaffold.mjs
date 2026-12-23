@@ -69,16 +69,20 @@ function jsxTemplate(spec, factsImport, hasReady) {
   const titleKey = spec.titleKey || 'common.title'
   const tap = spec.taps && spec.taps.length ? spec.taps[0].name : `${id}_primary`
   const cmd = spec.commands && spec.commands.length ? spec.commands[0].name : `${id}_done`
+  const fields = spec.commands?.[0]?.fields ?? spec.commands?.[0]?.args ?? []
+  const cmdFields = fields.length ? `, { ${fields.map((f) => `${f}: ''`).join(', ')} }` : ''
   return `// Match JSX bundle for \`${id}\`; its contract lives in the shared Match schema.
 
-import type { ScreenFacts } from '${factsImport}';
+import type { Emit, ScreenFacts } from '${factsImport}';
 import { createMatchBundle, emitCommand, keyText, useAction } from 'match-jsx';
 import { Button, Card, Screen, Text } from 'match-jsx/components';
 
 export type ${pascal}Facts = ScreenFacts<'${id}'>;
+/** Checked against the schema: a command it does not declare, or a missing field, does not compile. */
+const emit: Emit<'${id}'> = emitCommand;
 
 function ${pascal}({ facts }: { facts: ${pascal}Facts }) {
-  useAction('${tap}', () => emitCommand('${cmd}'));
+  useAction('${tap}', () => emit('${cmd}'${cmdFields}));
 ${hasReady ? `  if (!facts.ready) {
     return (
       <Screen>

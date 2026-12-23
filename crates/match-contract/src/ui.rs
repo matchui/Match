@@ -34,7 +34,7 @@ pub const INPUT_KINDS: &[&str] = &["text", "multiline", "search", "email", "pass
 /// MatchView) perform themselves, before the screen's own `onCommand` sees
 /// the rest: no screen host writes code for them.
 pub const HOST_COMMANDS: &[crate::schema::Name] = &[
-    crate::schema::Name::new("toast", &["k", "v"], "show a short message: catalog key k and/or literal v"),
+    crate::schema::Name::new("toast", &["k", "v"], "show a short message: catalog key k and/or literal v").optional(&["k", "v"]),
     crate::schema::Name::new("clear_error", &[], "the host's message (fact errorText) was dismissed: the host clears it"),
 ];
 
