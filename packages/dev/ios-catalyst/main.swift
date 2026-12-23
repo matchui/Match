@@ -227,6 +227,8 @@ final class CatalystScreenView: UIView {
     var window: UIWindow
     var lastSeq = -1
     var lastUse = Date()
+    /// the request file read last: every request is a new file, so an unchanged one is not read (and decoded) again
+    var lastFile = ""
 
     init(dir: URL, window: UIWindow) {
         self.dir = dir
@@ -235,7 +237,15 @@ final class CatalystScreenView: UIView {
 
     func poll() {
         let req = dir.appendingPathComponent("req.json")
+        var info = stat()
+        guard stat(req.path, &info) == 0 else { return }
+        let file = "\(info.st_ino) \(info.st_mtimespec.tv_sec) \(info.st_mtimespec.tv_nsec)"
+        guard file != lastFile else {
+            if Date().timeIntervalSince(lastUse) > 7200 { exit(0) }
+            return
+        }
         guard let data = try? Data(contentsOf: req) else { return }
+        lastFile = file
         let r: CatalystRequest
         do {
             r = try JSONDecoder().decode(CatalystRequest.self, from: data)
@@ -246,10 +256,7 @@ final class CatalystScreenView: UIView {
             }
             return
         }
-        guard r.seq != lastSeq else {
-            if Date().timeIntervalSince(lastUse) > 7200 { exit(0) }
-            return
-        }
+        guard r.seq != lastSeq else { return }
         lastSeq = r.seq
         lastUse = Date()
         Task { await render(r) }
