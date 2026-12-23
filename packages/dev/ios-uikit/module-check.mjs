@@ -22,6 +22,15 @@ const fail = (what, r) => { console.error(what + '\n' + (r ? r.stdout + r.stderr
 let r = sh('xcrun', ['swiftc', '-O', '-wmo', '-parse-as-library', '-emit-module', '-emit-library', '-module-name', 'MatchUIKit', ...flags, ...sources, '-o', 'libMatchUIKit.dylib'])
 if (r.status !== 0) fail('module does not build', r)
 if (/swiftui/i.test(sh('otool', ['-L', 'libMatchUIKit.dylib']).stdout)) fail('module links SwiftUI')
+// Apple asks every app whose code names one of these to explain it (NS…UsageDescription), used or not: they live in
+// targets an app adds when it needs them (MatchCamera), never in the engine.
+const asks = sh('nm', ['-u', 'libMatchUIKit.dylib']).stdout.match(/AVCapture\w*|AVAudioRecorder|CLLocationManager|PHPhotoLibrary|PHAsset|UIImagePickerController|CNContactStore|EKEventStore|SFSpeech\w*|CMMotion\w*|LAContext|CBCentralManager|ATTrackingManager/g)
+if (asks) fail('the engine names what an app must ask people for: ' + [...new Set(asks)].join(', '))
+r = sh('xcrun', ['swiftc', '-parse-as-library', '-emit-module', '-emit-library', '-module-name', 'MatchCamera', ...flags, path.join(ios, 'MatchCamera/MatchCamera.swift'), '-o', 'libMatchCamera.dylib'])
+if (r.status !== 0) fail('MatchCamera does not build', r)
+fs.writeFileSync(path.join(work, 'camera.swift'), 'import MatchCamera\nimport MatchUIKit\n@MainActor func install() { MUCamera.view = MatchCamera.view }\n')
+r = sh('xcrun', ['swiftc', '-parse-as-library', '-typecheck', ...flags, '-I', '.', 'camera.swift'])
+if (r.status !== 0) fail('MatchCamera does not fit MUCamera.view', r)
 r = sh('xcrun', ['swiftc', ...flags, '-I', '.', '-L', '.', '-lMatchUIKit', path.join(here, 'module-check/main.swift'), '-o', 'client'])
 if (r.status !== 0) fail('client does not compile against the public API', r)
 r = sh('./client', [], { env: { ...process.env, DYLD_LIBRARY_PATH: work } })
@@ -31,5 +40,5 @@ if (r.status !== 0 || !want.every((w) => r.stdout.includes(w))) fail('client out
 const swiftuiSrcs = fs.readdirSync(path.join(ios, 'MatchUIKitSwiftUI')).filter((f) => f.endsWith('.swift')).map((f) => path.join(ios, 'MatchUIKitSwiftUI', f))
 r = sh('xcrun', ['swiftc', '-parse-as-library', '-typecheck', '-module-name', 'MatchUIKitSwiftUI', ...flags, '-I', '.', ...swiftuiSrcs])
 if (r.status !== 0) fail('MatchUIKitSwiftUI does not compile against the public API', r)
-console.log('module ok: public API compiles from another module, resolver and theme reach the labels, no SwiftUI linked; the SwiftUI bridge compiles on top')
+console.log('module ok: public API compiles from another module, resolver and theme reach the labels, no SwiftUI linked, nothing to ask people for; the SwiftUI bridge compiles on top')
 fs.rmSync(work, { recursive: true, force: true })

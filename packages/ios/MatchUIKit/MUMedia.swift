@@ -3,7 +3,6 @@ import UIKit
 import MatchCore
 #endif
 import MapKit
-import AVFoundation
 
 // MARK: - URL image
 
@@ -249,85 +248,16 @@ final class MUMapContent: MUBoxContent, MKMapViewDelegate {
     }
 }
 
-final class MUCameraPreview: UIView {
-    private let session = AVCaptureSession()
-    private let previewLayer = AVCaptureVideoPreviewLayer()
-    private var configured = false
-    private var currentPosition: AVCaptureDevice.Position = .back
-    private nonisolated(unsafe) var activeDevice: AVCaptureDevice?
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        backgroundColor = .black
-        previewLayer.videoGravity = .resizeAspectFill
-        previewLayer.session = session
-        layer.addSublayer(previewLayer)
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        previewLayer.frame = bounds
-    }
-
-    func configure(position: AVCaptureDevice.Position, torch: Bool) {
-        if !configured || currentPosition != position {
-            configured = true
-            currentPosition = position
-            let status = AVCaptureDevice.authorizationStatus(for: .video)
-            if status == .authorized {
-                startSession(position: position, torch: torch)
-            } else if status == .notDetermined {
-                AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
-                    guard granted else { return }
-                    DispatchQueue.main.async { self?.startSession(position: position, torch: torch) }
-                }
-            }
-        } else {
-            setTorch(torch)
-        }
-    }
-
-    private func startSession(position: AVCaptureDevice.Position, torch: Bool) {
-        let session = session
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            session.beginConfiguration()
-            session.sessionPreset = .high
-            for inp in session.inputs { session.removeInput(inp) }
-            let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position) ?? AVCaptureDevice.default(for: .video)
-            self?.activeDevice = device
-            if let device, let input = try? AVCaptureDeviceInput(device: device), session.canAddInput(input) { session.addInput(input) }
-            session.commitConfiguration()
-            if !session.isRunning { session.startRunning() }
-            self?.setTorch(torch)
-        }
-    }
-
-    private nonisolated func setTorch(_ on: Bool) {
-        guard let device = activeDevice, device.hasTorch else { return }
-        do {
-            try device.lockForConfiguration()
-            device.torchMode = on ? .on : .off
-            device.unlockForConfiguration()
-        } catch {}
-    }
-
-    deinit {
-        if session.isRunning {
-            let s = session
-            DispatchQueue.global(qos: .utility).async { s.stopRunning() }
-        }
-    }
+/// What draws `<Camera>`. The engine has no camera of its own: Apple asks every app whose code names the camera to explain
+/// it (NSCameraUsageDescription), used or not. An app that shows one adds the MatchCamera target and sets, at launch,
+/// `MUCamera.view = MatchCamera.view` (docs/ADOPTION.md, "Camera").
+@MainActor public enum MUCamera {
+    /// The live preview: `current` is the view it gave before (nil the first time), then the front camera, the torch.
+    public static var view: ((_ current: UIView?, _ front: Bool, _ torch: Bool) -> UIView)?
 }
 
 final class MUCameraContent: MUBoxContent {
-    private let preview = MUCameraPreview()
-
-    override init(host: MUNodeView) {
-        super.init(host: host)
-        host.addSubview(preview)
-    }
+    private var preview: UIView?
 
     override var view: UIView? { preview }
     override var defaultHeight: CGFloat { 280 }
@@ -337,7 +267,20 @@ final class MUCameraContent: MUBoxContent {
         guard case .slot(let s) = node.kind else { return }
         box = s.box
         let p = s.props ?? [:]
-        preview.configure(position: p["facing"] == "front" ? .front : .back, torch: p["torch"] == "1")
+        let next: UIView
+        if let make = MUCamera.view {
+            next = make(preview, p["facing"] == "front", p["torch"] == "1")
+        } else {
+            next = preview ?? UIView()
+            next.backgroundColor = .black
+            #if DEBUG
+            if preview == nil { print("Match: this screen has a <Camera>, and the app has none: add the MatchCamera target and set MUCamera.view = MatchCamera.view") }
+            #endif
+        }
+        guard next !== preview else { return }
+        preview?.removeFromSuperview()
+        preview = next
+        host.addSubview(next)
     }
 }
 

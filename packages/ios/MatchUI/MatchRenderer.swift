@@ -2,7 +2,6 @@ import SwiftUI
 import Charts
 import PhotosUI
 import MapKit
-import AVFoundation
 
 // Pure SwiftUI renderer for Match UI's orthogonal primitives (P0–P10).
 
@@ -1835,94 +1834,26 @@ private struct MatchHoldButton: View {
     }
 }
 
-private final class MatchCameraPreviewUIView: UIView {
-    private let session = AVCaptureSession()
-    private let previewLayer = AVCaptureVideoPreviewLayer()
-    private var configured = false
-    private var currentPosition: AVCaptureDevice.Position = .back
-    private var activeDevice: AVCaptureDevice?
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        backgroundColor = .black
-        previewLayer.videoGravity = .resizeAspectFill
-        previewLayer.session = session
-        layer.addSublayer(previewLayer)
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        previewLayer.frame = bounds
-    }
-
-    func configure(position: AVCaptureDevice.Position, torch: Bool) {
-        if !configured || currentPosition != position {
-            configured = true
-            currentPosition = position
-            let status = AVCaptureDevice.authorizationStatus(for: .video)
-            if status == .authorized {
-                startSession(position: position, torch: torch)
-            } else if status == .notDetermined {
-                AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
-                    guard granted else { return }
-                    DispatchQueue.main.async { self?.startSession(position: position, torch: torch) }
-                }
-            }
-        } else {
-            setTorch(torch)
-        }
-    }
-
-    private func startSession(position: AVCaptureDevice.Position, torch: Bool) {
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let self else { return }
-            self.session.beginConfiguration()
-            self.session.sessionPreset = .high
-            for inp in self.session.inputs { self.session.removeInput(inp) }
-            let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position)
-                ?? AVCaptureDevice.default(for: .video)
-            self.activeDevice = device
-            if let device, let input = try? AVCaptureDeviceInput(device: device), self.session.canAddInput(input) {
-                self.session.addInput(input)
-            }
-            self.session.commitConfiguration()
-            if !self.session.isRunning { self.session.startRunning() }
-            self.setTorch(torch)
-        }
-    }
-
-    private func setTorch(_ on: Bool) {
-        guard let device = activeDevice, device.hasTorch else { return }
-        do {
-            try device.lockForConfiguration()
-            device.torchMode = on ? .on : .off
-            device.unlockForConfiguration()
-        } catch {}
-    }
-
-    deinit {
-        if session.isRunning {
-            let s = session
-            DispatchQueue.global(qos: .utility).async { s.stopRunning() }
-        }
-    }
+/// What draws `<Camera>` in this renderer: none unless the app adds the MatchCamera target and sets, at launch,
+/// `MatchCameraSlot.view = MatchCamera.view` (the camera asks for NSCameraUsageDescription, used or not).
+@MainActor public enum MatchCameraSlot {
+    public static var view: ((_ current: UIView?, _ front: Bool, _ torch: Bool) -> UIView)?
 }
 
 private struct MatchCameraView: UIViewRepresentable {
     let slot: MatchSlot
 
-    func makeUIView(context: Context) -> MatchCameraPreviewUIView {
-        MatchCameraPreviewUIView()
+    private func draw(_ current: UIView?) -> UIView {
+        let p = slot.props ?? [:]
+        if let make = MatchCameraSlot.view { return make(current, p["facing"] == "front", p["torch"] == "1") }
+        let none = current ?? UIView()
+        none.backgroundColor = .black
+        return none
     }
 
-    func updateUIView(_ uiView: MatchCameraPreviewUIView, context: Context) {
-        let p = slot.props ?? [:]
-        let pos: AVCaptureDevice.Position = p["facing"] == "front" ? .front : .back
-        let torch = p["torch"] == "1"
-        uiView.configure(position: pos, torch: torch)
-    }
+    func makeUIView(context: Context) -> UIView { draw(nil) }
+
+    func updateUIView(_ uiView: UIView, context: Context) { _ = draw(uiView) }
 }
 
 private struct MatchMapPin: Decodable {

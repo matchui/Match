@@ -11,6 +11,7 @@ let package = Package(
         .library(name: "MatchUIKit", targets: ["MatchUIKit"]),
         .library(name: "MatchUIKitSwiftUI", targets: ["MatchUIKitSwiftUI"]),
         .library(name: "MatchStore", targets: ["MatchStore"]),
+        .library(name: "MatchCamera", targets: ["MatchCamera"]),
         .library(name: "MatchWidgetKit", targets: ["MatchWidgetKit"]),
     ],
     targets: [
@@ -43,6 +44,12 @@ let package = Package(
             name: "MatchStore",
             dependencies: ["MatchUIKit"],
             path: "MatchStore",
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
+        // The live camera behind <Camera>: only for an app that shows one (it needs NSCameraUsageDescription).
+        .target(
+            name: "MatchCamera",
+            path: "MatchCamera",
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         // Extension-safe SwiftUI + WidgetKit renderer (zero UIApplication references).
