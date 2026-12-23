@@ -150,6 +150,9 @@ node match/bin/match.mjs dev fast --all --matrix
 node match/bin/match.mjs dump --all --check
 node match/bin/match.mjs dump --all --write
 
+# Screens, core and both apps agree (CONTRACTS.md); --fast for the commit hook
+node match/bin/match.mjs prove
+
 # Other commands
 node match/bin/match.mjs facts --check       # TypeScript screen facts in sync with the schema
 node match/bin/match.mjs lint-vectors        # saved trees and localized text
@@ -162,6 +165,14 @@ node match/bin/match.mjs render-service      # native pictures for other machine
 
 The host feeds facts, draws the OS chrome the screen declares, fills slots and performs commands.
 Who owns which piece of UI, and the rules for alerts, popups and glass: [NATIVE_UX.md](NATIVE_UX.md).
+
+### Turn on contract checks
+
+Do this when the first screen is hosted; [CONTRACTS.md](CONTRACTS.md) has the details.
+
+1. Set `MatchContract.onProblem` once at launch in each app: show the problem on screen in a debug build, log it in a release.
+2. Add a `contracts` section to `match.config.json` with the folders that hold the hosts.
+3. Run `match prove --fast` in the commit hook and `match prove` before shipping.
 
 ### Before writing native code
 
@@ -298,7 +309,7 @@ The fixture app `apps/extend` in MatchApps is the smallest working example of 1 
 An app with years of native screens moves its shell first and its pages later. onlyTrails is the worked example (`OnlyTrails/Shell/` in that repo, switched on with `ot_shell_uikit`):
 
 - **The tabs are a JSX screen with no body** (`app_shell`): names, icons and which one is open. Each tab's page is the app's own controller, from `MUAppHostController(…, tabRoot: { key in … })`; that tab gets no navigation controller around it, so a page keeps its own navigation.
-- **The app owns the selection.** A tap on a tab runs the screen's `onTab`, which emits a command (`emitCommand('tab', { tab })`); the app handles it in `host.model.onCommand` and answers with new facts (`host.model.update(factsJson:)`). Anything else in the app that opens a tab sets the same state.
+- **The app owns the selection.** A tap on a tab runs the screen's `onTab`, which emits a command (`emit('tab', { tab })`, typed `Emit<'<screen>'>`); the app handles it in `host.model.onCommand` and answers with new facts (`host.model.update(factsJson:)`). Anything else in the app that opens a tab sets the same state.
 - **What only the app knows goes on the real tab bar:** `host.tabs` is the `UITabBarController` (a bottom accessory for a player, `setTabBarHidden` under a full-screen page).
 - **The app keeps its own application delegate** (push, analytics): `MUApp.run(delegate: MyDelegate.self) { … }`, the delegate answering `MUApp.sceneConfiguration(for:)`. Links and handed-over web pages arrive at `MUApp.openURL` and `MUApp.continueActivity`, at launch and while running. A scene restored from a launch under another host (SwiftUI's lifecycle included) is adopted by Match's scene delegate, so moving between hosts never shows a black window.
 - **The host's theme** (`theme:`) decides the tab icons: map the screen's icon names to the symbols the app used before.

@@ -15,7 +15,7 @@
 
 ```
 Match/
-├── bin/match.mjs              # CLI: jsx, codegen, regen, facts, dev, dump, lint-vectors, ux-audit, render-service, export-icons, setup
+├── bin/match.mjs              # CLI: jsx, codegen, regen, facts, prove, dev, dump, lint-vectors, ux-audit, render-service, export-icons, setup
 ├── packages/
 │   ├── config/                # @matchui/config — match.config.json discovery
 │   ├── jsx/                   # @matchui/jsx — JSX runtime, components, decoders, compiler
@@ -56,6 +56,7 @@ See [docs/ADOPTION.md](docs/ADOPTION.md) for the app layout, linking Match (syml
 node match/bin/match.mjs jsx             # compile JSX screens -> bundles + manifest + catalog.d.ts
 node match/bin/match.mjs codegen         # emit Swift/Kotlin schema types
 node match/bin/match.mjs facts           # emit TypeScript screen facts, --check verifies drift
+node match/bin/match.mjs prove           # screens, core and both apps agree (docs/CONTRACTS.md)
 node match/bin/match.mjs lint-vectors    # check saved screen trees and localized text
 node match/bin/match.mjs dev fast --all  # headless render + layout/i18n/icon audit
 node scripts/match-live-reload.mjs       # live reload on real devices + feedback inbox (docs/DEV_SERVER.md)
@@ -92,7 +93,7 @@ node --test packages/server/test/index.test.js
 
 ## Agent Skill
 
-`skills/match-ui/SKILL.md` teaches a coding agent the Match loop: scaffold, `fast` audit, native parity, goldens,
+`skills/match-ui/SKILL.md` teaches a coding agent the Match loop: scaffold, `fast` audit, native parity, goldens, typed commands and `match prove`,
 and live reload with shake feedback on a real device. Link it into the app and keep app specifics in the app's
 `docs/MATCH_APP.md`:
 

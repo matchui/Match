@@ -33,7 +33,8 @@ pass, and a bundle that throws is quarantined. Phones refresh the manifest in th
   \`%@\` takes a string, \`num()\`, \`{k}\` or \`{text}\`, never a bare number (that crashes iOS
   \`String(format:)\`); \`%d\` takes a number. Numbers with units use \`num(value, decimals, unit)\` and
   the \`match-jsx/format\` helpers, never a literal "km".
-- **Taps are closures.** \`onTap={() => emitCommand('open_trail', { id })}\` becomes the wire action
+- **Commands are typed.** `const emit: Emit<'<screen>'> = emitCommand` (type from the generated `facts.d.ts`), then `emit(...)`. `match prove` refuses a direct `emitCommand(`: [CONTRACTS.md](CONTRACTS.md).
+- **Taps are closures.** \`onTap={() => emit('open_trail', { id })}\` becomes the wire action
   \`@<nodeId>\` (\`@<scope>#n\` without an id). The closure holds its data, so a host cannot forge the
   argument. \`useAction(name, fn)\` is for actions a host or fixture taps by name; return \`false\` to
   refuse a tap. A \`key\` becomes the node's wire \`id\` when it has none.

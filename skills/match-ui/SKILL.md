@@ -1,6 +1,6 @@
 ---
 name: match-ui
-description: Write, test and iterate on a Match screen (a Match JSX bundle drawn natively by the iOS UIKit engine and the Android views engine), check iOS/Android/web parity, and drive real devices with live reload and shake feedback. Use when adding or changing a Match screen, moving a twin iOS/Android feature to Match, previewing a screen on the real renderers, checking parity, or iterating on a phone without rebuilding.
+description: Write, test and iterate on a Match screen (a Match JSX bundle drawn natively by the iOS UIKit engine and the Android views engine), check iOS/Android/web parity, and drive real devices with live reload and shake feedback. Use when adding or changing a Match screen, moving a twin iOS/Android feature to Match, previewing a screen on the real renderers, checking parity, adding or changing a command or a core's message to the apps, fixing a `match prove` failure, or iterating on a phone without rebuilding.
 ---
 
 # Match screens: write, test, iterate fast
@@ -99,10 +99,50 @@ Once a DEBUG build is on the phone, screen changes need no more builds:
    - **Fixtures**: one case `{name, part, facts, taps}` per state a person can be in: empty, normal, error, edge values.
    - **Guards**: a tap handler returns `false` to refuse a tap (fixtures mark it `"refused"`). Controls that share one action are told apart by `arg`.
 2. Iterate with `fast` (then `shot`) until all three renderers look right.
-3. Codegen and goldens, deliberately: `node match/packages/codegen/regen.mjs`, then `jsx-dump <id> --write`.
-4. Host:
+3. Commands: declare each one with its fields in the schema, and send it through a typed `emit` (see "Commands and messages" below).
+4. Codegen and goldens, deliberately: `node match/packages/codegen/regen.mjs`, then `jsx-dump <id> --write`.
+5. Host:
    - The host only feeds facts and performs commands. Delete the old twin views.
    - Give the host a scroll container whenever its content can outgrow the container, as in a medium-detent sheet.
+
+## Commands and messages: screens, core and apps must agree
+
+Most silent bugs live between the sides: a core sends `mode`, an app reads `to`, and nothing happens. Everything one side sends another is declared once, and `match prove` checks every side against it. Full reference: `match/docs/CONTRACTS.md`.
+
+**To add or change a command (screen to app):**
+1. Declare it in the schema under the screen's `<prefix>Commands`: `{"name": "claim", "fields": ["event_id"], "doc": "…"}`. A field that may be left out goes in `optional` too.
+2. Run `node match/bin/match.mjs facts` and `node match/packages/codegen/build.mjs`.
+3. Send it with `const emit: Emit<'race'> = emitCommand`, then `emit('claim', { event_id })`. Pass `emit: Emit<'race'>` to components. Never call `emitCommand(` directly or type `emit` by hand.
+4. Handle it on **both** platforms. If one can never receive it, add it to the app's unhandled list with the reason. "Not done yet" is not a reason: handle it.
+5. A bundle that sends a new command to apps already in the stores needs `requires` (`match/docs/OTA_TARGETING.md`): an older app reports the command and does nothing.
+
+**To add or change a message (core to app):**
+1. Declare it in the core's `Messages` table in Rust, with the words each field may hold as an enum. Regenerate the schema from the core, then the types.
+2. Handle the new case in both apps' exhaustive switches. The build fails until you do; that is the point.
+3. Changed what the core promises? Add or change a rule in the app's random-event tests.
+
+**Never bring the silence back:**
+- No `default:` or `else ->` in a switch over a core's messages.
+- No fallback for a missing or unknown value (`?? 0`, `?: "balanced"`) where a message or command is read. Let the reader report it.
+- When something cannot be read, keep the safe behaviour (GPS stays on, the recording goes on) **and** report it.
+- A debug build shows contract problems on screen. Treat one as a bug, not as noise.
+
+**When `match prove` fails:**
+
+| Check | What to do |
+|---|---|
+| `types` | A command is misspelled, lacks a field or sends an undeclared one, or an `emit` is untyped. Fix the screen, or the schema if the declaration is wrong. |
+| `generated` | Run the two generators from step 2 above. |
+| `recorded` | A golden holds a command the schema does not declare that way. Fix the wrong side; never bless the golden to get past it. |
+| `hosts` | An app does not handle a command. Handle it, or list it with a true reason. "Is handled now": remove it from the list. |
+| `exhaustive` | Replace the catch-all with the named cases. |
+| `swift`, `kotlin` | The generated reader accepted something incomplete without a word. This is a bug in Match's codegen: fix it in Match. |
+| `rules` | The core broke a promise. See below. |
+| `NOT RUN` | A tool is missing. The check did **not** pass: say so when you report. |
+
+**A failing rule prints the shortest sequence of events that breaks it.** Follow that sequence through the core by hand to the cause, and fix the core. Loosen a rule only when the rule itself is wrong, and write the reason next to it. Then run many more cases than the default (`PROPTEST_CASES=2000`): one fix often uncovers the next failure.
+
+**`prove` does not cover** how a screen looks, whether a handler does the right thing, or whether a reason in the unhandled list is still true. Look at the screen and try it on a device for those.
 
 ## Layout rules all three renderers share
 
@@ -156,6 +196,6 @@ Match is the source of truth. An app that vendors Match files (iOS `Packages/Mat
 ## Tests (few, essential)
 
 - The golden vectors are the screen test. Don't add per-node asserts.
-- What a screen sends, and what each app reads, is checked by `match prove`: type `emit` as `Emit<'<screen>'>`, never call `emitCommand(` directly.
+- What a screen sends, and what each app reads, is checked by `match prove`: see "Commands and messages" above.
 - Unit-test only hard logic that fails silently, such as formatting, money or privacy rules. Put it in the core.
 - Before shipping, once: the core's tests, `node match/bin/match.mjs prove`, `node match/packages/codegen/build.mjs check`, the app's lints, and native compiles only for the platforms whose code changed.
