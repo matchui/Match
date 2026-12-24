@@ -48,6 +48,15 @@ test('the copy follows the repository: changed, new and deleted files', () => {
   assert.equal(fs.statSync(path.join(dir, 'good.mjs')).mtimeMs, kept, 'an unchanged file is not written again')
 })
 
+test('a linked folder is linked once, and never emptied', () => {
+  const root = repo(), dir = root + '-copy'
+  const modules = fs.mkdtempSync(path.join(os.tmpdir(), 'match-break-modules-'))
+  fs.writeFileSync(path.join(modules, 'kept'), '')
+  fs.symlinkSync(modules, path.join(root, 'modules')) // not ignored: git lists the link as a file
+  for (let i = 0; i < 2; i++) { sync(root, dir, ['.']); sync(root, dir, ['.'], ['modules']) }
+  assert.ok(fs.existsSync(path.join(dir, 'modules/kept')) && fs.existsSync(path.join(modules, 'kept')))
+})
+
 test('a break that is out of date, does nothing or names no check is reported', () => {
   const read = (f) => (f === 'a' ? 'one two two' : null)
   const b = (o) => ({ name: 'x', file: 'a', from: 'one', to: '1', caught: 'c', ...o })

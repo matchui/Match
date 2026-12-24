@@ -15,6 +15,7 @@
 //   kotlin      the same, through the generated Kotlin reader
 //   rules       the app's own rules (match.config.json `contracts.rules`): random event sequences
 //   proofs      the app's Kani proofs (`contracts.proofs`): every input there is, not a sample
+//   api         the JSON between the server and the apps (`contracts.api`, api-contract.mjs)
 //   breaks      the breaks of `match break` still fit the code (running them is that command's work)
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -23,6 +24,7 @@ import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { isMain, loadMatchConfig } from '../config/index.mjs'
+import { checkApi } from './api-contract.mjs'
 import { loadBreaks, problems, reader } from './break.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -416,6 +418,8 @@ export const CHECKS = {
     }
     return { issues, note: notes.join(', ') }
   },
+
+  async api(ctx) { return checkApi({ root: ctx.root, config: ctx.contracts.api }) },
 
   async breaks(ctx) {
     if (!ctx.contracts.breaks) return { skipped: 'no contracts.breaks in match.config.json' }

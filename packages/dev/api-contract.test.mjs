@@ -167,7 +167,7 @@ test('the whole check, with the real compilers when they are here', async (t) =>
   assert.match((await checkApi({ root, config, fast: true })).issues.join(), /shipped\.json is missing/)
   assert.deepEqual((await checkApi({ root, config, shipped: 'ios 1.2, android 3' })).issues, [])
   // A closed list of words needs a reason, and a reason nobody needs has to go.
-  const closed = raw(); closed.allow = { 'swift Nothing': 'an old reason' }
+  const closed = /** @type {any} */ (raw()); closed.allow = { 'swift Nothing': 'an old reason' }
   put('schema.json', JSON.stringify(closed))
   const lines = (await checkApi({ root, config, fast: true })).issues.join('\n')
   assert.match(lines, /swift Level is read as a closed list/)

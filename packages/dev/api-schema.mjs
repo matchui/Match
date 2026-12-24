@@ -148,6 +148,7 @@ export function samplesOf(schema, type) {
   }
   const cyclic = (t, stack) => t.kind === 'ref' && stack.includes(t.name)
   const full = make(type, [], [])
+  /** @type {{ at: string, value: any, valid?: boolean, future?: string }[]} */
   const out = [{ at: 'everything present', value: full, valid: true }]
   const edit = (where, change) => {
     if (!where.length) return change(structuredClone(full))

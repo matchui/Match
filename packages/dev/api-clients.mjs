@@ -76,7 +76,7 @@ export function parseSwift(texts) {
   const swiftEnum = (name, body, flat) => ({ kind: 'words', name, words: enumCases(flat).map((c) => c[1]), open: /init\s*\(\s*from\b/.test(body) })
   const swiftStruct = (name, body, flat) => {
     const keys = /enum\s+CodingKeys\b[^{]*\{/.exec(body)
-    const wire = keys && new Map(enumCases(body.slice(keys.index + keys[0].length, closing(body, keys.index + keys[0].length - 1) - 1)))
+    const wire = keys && new Map(/** @type {[string, string][]} */ (enumCases(body.slice(keys.index + keys[0].length, closing(body, keys.index + keys[0].length - 1) - 1))))
     const reader = /\binit\s*\(\s*from\b[^{]*\{/.exec(body)
     const own = reader && body.slice(reader.index, closing(body, reader.index + reader[0].length - 1))
     const fields = new Map()
@@ -261,7 +261,7 @@ const fits = (from, to) => from === to || to === 'any' || from === 'any' || (to 
  * answers: `onUnknown(key, text)` is a field this answer never has, wrong only when no other has it either.
  * `seen` keeps pairs from being done twice.
  */
-export function compare(schema, client, type, expression, { reads, report, onField = () => {}, onUnknown = report, onWords = () => {}, seen = new Set() }) {
+export function compare(schema, client, type, expression, { reads, report, onField = (..._) => {}, onUnknown = report, onWords = (..._) => {}, seen = new Set() }) {
   const visit = (t, given, at, covers) => {
     let c = given
     if (c.kind === 'ref') { c = client.find(given); if (!c) { report(at, `reads ${given.name}, which is in none of the files given`); return } }

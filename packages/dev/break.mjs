@@ -10,6 +10,7 @@
 //
 //   {
 //     "copy": ["rust", "Shared"],              what the checks need (tracked files, submodules too)
+//                                              (a check may have a "copy" of its own)
 //     "link": ["web/node_modules"],            linked, not copied
 //     "checks": { "session": { "cwd": "rust", "run": ["cargo", "test", "--test", "session_rules"], "env": {} } },
 //     "breaks": [{ "name": "a resume forgets the GPS", "file": "rust/src/a.rs", "from": "text", "to": "text", "caught": "session" }]
@@ -84,12 +85,14 @@ export function sync(root, dir, copy, link = []) {
   }
   const list = path.join(dir, '.match-break-files')
   const before = fs.existsSync(list) ? fs.readFileSync(list, 'utf8').split('\n').filter(Boolean) : []
-  const now = new Set(files)
-  for (const f of before) if (!now.has(f)) fs.rmSync(path.join(dir, f), { force: true })
+  const now = new Set(files.filter((f) => !link.includes(f)))
+  for (const f of before) if (!now.has(f) && !link.includes(f) && fs.lstatSync(path.join(dir, f), { throwIfNoEntry: false })) fs.unlinkSync(path.join(dir, f))
   for (const f of now) {
     const from = path.join(root, f), to = path.join(dir, f)
     if (fs.lstatSync(from).isSymbolicLink()) {
-      fs.rmSync(to, { force: true }); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.symlinkSync(fs.readlinkSync(from), to)
+      // unlink, never rm: only the link goes, not what it points to.
+      if (fs.lstatSync(to, { throwIfNoEntry: false })) fs.unlinkSync(to)
+      fs.mkdirSync(path.dirname(to), { recursive: true }); fs.symlinkSync(fs.readlinkSync(from), to)
       continue
     }
     if (fs.existsSync(to) && fs.readFileSync(to).equals(fs.readFileSync(from))) continue
@@ -121,7 +124,7 @@ export async function breakAll({ root, cache, list, jobs = 3, onResult = (_resul
     }
     fs.writeFileSync(lock, String(process.pid))
     try {
-      sync(root, dir, list.copy, list.link)
+      sync(root, dir, check.copy ?? list.copy, list.link)
       const clean = await run(check, dir)
       if (clean.failed || clean.status !== 0) return say({ name: '(untouched)', check: name, issue: `the check fails before anything is broken:\n${clean.failed ?? clean.output.trim().slice(-1500)}` })
       for (const b of list.breaks.filter((x) => x.caught === name)) {
