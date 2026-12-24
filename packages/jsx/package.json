@@ -8,6 +8,7 @@
     "./components": "./runtime/components.ts",
     "./decode": "./runtime/decode.ts",
     "./format": "./runtime/format.ts",
+    "./experiments": "./runtime/experiments.ts",
     "./types": "./runtime/types.ts"
   },
   "bin": {

@@ -337,6 +337,7 @@ const matchJsxResolvePlugin = {
       if (sub === '/kit') return { path: path.join(RUNTIME_DIR, '..', 'kit', 'index.tsx') };
       if (sub === '/format') return { path: path.join(RUNTIME_DIR, 'format.ts') };
       if (sub === '/types') return { path: path.join(RUNTIME_DIR, 'types.ts') };
+      if (sub === '/experiments') return { path: path.join(RUNTIME_DIR, 'experiments.ts') };
       if (sub === '/decode') return { path: path.join(RUNTIME_DIR, 'decode.ts') };
       return null;
     });
