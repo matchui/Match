@@ -7,4 +7,5 @@ extern crate alloc;
 pub mod json;
 pub mod schema;
 pub mod session;
+pub mod stored;
 pub mod ui;
