@@ -154,12 +154,14 @@ export function renderJsxFixture(id, fixtureText, only = [], env) {
   return `{"screen":${JSON.stringify(id)},"cases":[\n${cases.join(',\n')}\n]}\n`
 }
 
+/** @param {string} id @param {{ cases?: string[], fixture?: string, env?: Record<string, any> }} [options] */
 export function renderJsxScreen(id, { cases = [], fixture, env } = {}) {
   ensureBundles([id])
   const fixturePath = fixture || path.join(fixturesDir, `${id}.json`)
   return renderJsxFixture(id, fs.readFileSync(fixturePath, 'utf8'), cases, env)
 }
 
+/** @param {string} id @param {{ cases?: string[], fixture?: string, env?: Record<string, any> }} [options] */
 export function checkJsxScreen(id, { cases = [], fixture } = {}) {
   const rendered = renderJsxScreen(id, { cases, fixture })
   const golden = path.join(vectorsDir, `${id}.json`)
@@ -171,6 +173,7 @@ export function checkJsxScreen(id, { cases = [], fixture } = {}) {
   }
 }
 
+/** @param {string[]} ids @param {{ cases?: string[], fixture?: string, env?: Record<string, any> }} [options] */
 export function renderJsxBatch(ids, { cases = [], env } = {}) {
   ensureBundles(ids)
   const out = {}

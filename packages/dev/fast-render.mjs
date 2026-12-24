@@ -244,7 +244,7 @@ function startStaticServer() {
   })
   return new Promise((resolve) => {
     server.listen(0, '127.0.0.1', () => {
-      resolve({ server, port: server.address().port })
+      resolve({ server, port: /** @type {import('node:net').AddressInfo} */ (server.address()).port })
     })
   })
 }
@@ -252,6 +252,7 @@ function startStaticServer() {
 /**
  * Render a batch of Match UI screens headlessly via the shared web render engine.
  * items: [{ name, screenId?, caseName?, screen, locale?, rtl?, theme?, big?, width?, platform?, slotMode? }]
+ * @param {any[]} items @param {{ outDir?: string, screenshots?: boolean, scale?: number }} [options]
  */
 export async function fastRenderBatch(items, { outDir, screenshots = true, scale = 2 } = {}) {
   const t0 = Date.now()
@@ -278,7 +279,7 @@ export async function fastRenderBatch(items, { outDir, screenshots = true, scale
 
     for (const item of items) {
       const it0 = Date.now()
-      const audit = await page.evaluate((payload) => window.__renderBatchItem(payload), item)
+      const audit = await page.evaluate((payload) => /** @type {any} */ (window).__renderBatchItem(payload), item)
       let file = null
       if (screenshots && outDir) {
         const safe = item.name.replace(/[^A-Za-z0-9_-]/g, '_')

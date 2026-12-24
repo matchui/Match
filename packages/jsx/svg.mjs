@@ -875,7 +875,7 @@ function compileSvgDocument(text, file) {
   };
 
   const doc = parseXml(text, file);
-  let svg = null;
+  let svg = /** @type {any} */ (null);
   walk(doc, (el) => {
     if (!svg && el.name === 'svg') svg = el;
     for (const key of Object.keys(el.attrs || {})) {

@@ -24,7 +24,7 @@ export function ensureEvaluator() {
     const child = spawn('cargo', ['build', '--release', '--quiet', '--bin', 'match-eval', '--manifest-path', path.join(crate, 'Cargo.toml')], { stdio: ['ignore', 'ignore', 'pipe'] })
     let err = ''
     child.stderr.on('data', (d) => { err = (err + d).slice(-4000) })
-    child.on('error', (e) => reject(new Error(e.code === 'ENOENT' ? 'running bundles needs Rust (cargo) to build crates/match-js; send `items` or `screen` (wire JSON) instead' : String(e))))
+    child.on('error', (/** @type {NodeJS.ErrnoException} */ e) => reject(new Error(e.code === 'ENOENT' ? 'running bundles needs Rust (cargo) to build crates/match-js; send `items` or `screen` (wire JSON) instead' : String(e))))
     child.on('exit', (code) => {
       const bin = path.join(process.env.CARGO_TARGET_DIR ? path.resolve(process.env.CARGO_TARGET_DIR) : path.join(crate, 'target'), 'release/match-eval')
       if (code === 0 && fs.existsSync(bin)) resolve(bin)

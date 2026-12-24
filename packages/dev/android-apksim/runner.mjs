@@ -288,7 +288,7 @@ function freePort() {
   return new Promise((resolve, reject) => {
     const s = net.createServer()
     s.listen(0, '127.0.0.1', () => {
-      const { port } = s.address()
+      const { port } = /** @type {import('node:net').AddressInfo} */ (s.address())
       s.close(() => resolve(port))
     })
     s.on('error', reject)
@@ -411,6 +411,7 @@ function wordsFor(value, strings, into) {
 /**
  * Render one or more Match wire screens through the Android Views engine running inside apksim.
  * Drop-in compatible with renderAndroid in packages/dev/android-views/runner.mjs.
+ * @param {any[]} items @param {{ cacheDir?: string, strings?: Record<string, any>, [look: string]: any }} [options]
  */
 export async function renderAndroidApksim(items, { cacheDir, strings = {}, ...look } = {}) {
   const t0 = Date.now()

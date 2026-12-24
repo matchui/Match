@@ -35,10 +35,10 @@ test('facts uses app paths, extra screens and nested records, and check never wr
   const before = fs.readFileSync(target, 'utf8');
   assert.match(before, /"custom".*"rows".*Array<.*"value", number/);
   assert.equal(run('facts', '--check').status, 0);
-  schema.customFacts.push({ key: 'label', type: 'text' });
+  schema.customFacts.push(/** @type {any} */ ({ key: 'label', type: 'text' }));
   write('schema.json', schema);
   assert.match(run('facts', '--check').stderr, /Stale JSX facts/);
-  schema.customFacts.push({ key: 'label', type: 'flag' });
+  schema.customFacts.push(/** @type {any} */ ({ key: 'label', type: 'flag' }));
   write('schema.json', schema);
   assert.match(run('facts').stderr, /duplicate key/);
   assert.equal(fs.readFileSync(target, 'utf8'), before);

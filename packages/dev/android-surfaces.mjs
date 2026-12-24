@@ -19,7 +19,7 @@ export function androidSurfaceIssues(source) {
   for (const hit of code.matchAll(/\b(\w+)\.elevationDp\s*=\s*([\d.]+)f?\b/g)) {
     const elevation = Number(hit[2])
     const block = code.slice(code.lastIndexOf('{', hit.index) + 1, code.indexOf('}', hit.index))
-    for (const [name, factor] of [['marginH', 1], ['marginT', 1], ['marginB', 2]]) {
+    for (const [name, factor] of /** @type {[string, number][]} */ ([['marginH', 1], ['marginT', 1], ['marginB', 2]])) {
       const value = block.match(new RegExp(String.raw`\b${hit[1]}\.${name}\s*=\s*([^;\n}]+)`))?.[1]?.trim() ?? '0'
       if (/^[\d.]+f?$/.test(value) && parseFloat(value) < elevation * factor) {
         report(hit, 'android-shadow-room', `Reserve at least ${elevation * factor}dp in ${name} for the elevated surface.`)

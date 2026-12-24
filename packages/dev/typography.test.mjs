@@ -60,6 +60,7 @@ test('fast preview preserves native AX2 line boxes and wrapping', { skip: !proce
   const body = ['Ag 123', 'Weekend hikers near Lake Louise 503 km'].flatMap((v, i) =>
     styles.map(s => ({ t: 'text', id: s + i, s, v })))
   const screen = { v: 1, body }
+  /** @type {any[]} */
   const items = ['ios', 'android'].map(platform => ({ platform, name: platform, screen, big: true, width: 390 }))
   items.push({ ...items[0], name: 'cockpit', theme: 'cockpit' })
   items.push({ ...items[0], name: 'reset', big: false })

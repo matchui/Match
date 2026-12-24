@@ -32,7 +32,7 @@ function collectIconNames(rootDir) {
 }
 
 async function rasterizeLocal(name, pt, weight, scale) {
-  let result = null;
+  let result = /** @type {any} */ (null);
   const fakeRes = {
     writeHead(status, headers) { this.status = status; this.headers = headers; },
     end(buf) { result = { status: this.status, headers: this.headers, body: buf }; },

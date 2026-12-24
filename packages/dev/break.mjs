@@ -44,7 +44,10 @@ export function problems({ checks = {}, breaks = [] }, read) {
   return issues
 }
 
-/** What a run on broken code says about the check: null when it did its work. */
+/**
+ * What a run on broken code says about the check: null when it did its work.
+ * @param {{ status: number | null, output: string, timedOut?: boolean }} result
+ */
 export function verdict({ status, output, timedOut }) {
   if (timedOut) return `did not end within ${MINUTES} minutes`
   if (status === 0) return 'NOT NOTICED: the check still passes'
@@ -102,7 +105,7 @@ export function sync(root, dir, copy, link = []) {
 }
 
 /** Runs the breaks, `jobs` checks at a time. Returns `[{ name, check, issue }]`, `issue` null when noticed. */
-export async function breakAll({ root, cache, list, jobs = 3, onResult = () => {} }) {
+export async function breakAll({ root, cache, list, jobs = 3, onResult = (_result) => {} }) {
   const results = []
   const say = (r) => { results.push(r); onResult(r) }
   const names = Object.keys(list.checks).filter((c) => list.breaks.some((b) => b.caught === c))

@@ -47,13 +47,14 @@ export function toPcm16k(file) {
 /**
  * Transcribes one file. Resolves {text, language, segments}; rejects with a reason
  * (no token, server down, a fatal server error) rather than inventing text.
+ * @param {string} file @param {{ url?: string, token?: string | null, language?: string, timeoutMs?: number }} [options]
  */
 export function transcribe(file, { url = process.env.MATCH_STT_URL || DEFAULT_STT_URL, token = sttToken(), language, timeoutMs = 120000 } = {}) {
   return new Promise((resolve, reject) => {
     if (!token) return reject(new Error('no speech API token (set MATCH_STT_TOKEN or turn on Appy › Settings › Voice › Speech API)'));
     let pcm;
     try { pcm = toPcm16k(file); } catch (e) { return reject(new Error(`cannot read audio ${file}: ${e.message}`)); }
-    const ws = new WebSocket(url, { protocols: ['live-asr'], headers: { Authorization: `Bearer ${token}` } });
+    const ws = new WebSocket(url, /** @type {any} Node takes headers here */ ({ protocols: ['live-asr'], headers: { Authorization: `Bearer ${token}` } }));
     const segments = [];
     let lang = null;
     let done = false;

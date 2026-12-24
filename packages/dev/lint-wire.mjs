@@ -17,6 +17,7 @@ import { isMain } from '../config/index.mjs';
 
 const BAD_TEXT = /(\[object [A-Za-z]+\]|\bNaN\b|\bundefined\b|\bInfinity\b)/;
 
+/** @param {{ bundlesDir: string, fixturesDir?: string, screens?: string[] }} options */
 export function lintWire({ bundlesDir, fixturesDir, screens }) {
   const list = screens?.length
     ? screens

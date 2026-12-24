@@ -101,13 +101,19 @@ function needJsx(screen) {
   if (!isJsxScreen(screen)) throw new Error(`${screen}: not a Match JSX screen (no ${path.join(cfg.screens, screen, 'index.tsx')})`)
 }
 
-/** One screen's vectors from its fixture (the built bundle, never the golden). */
+/**
+ * One screen's vectors from its fixture (the built bundle, never the golden).
+ * @param {string} screen @param {{ cases?: string[], fixture?: string, env?: Record<string, any> }} [options]
+ */
 export function dump(screen, { cases = [], fixture, env } = {}) {
   needJsx(screen)
   return JSON.parse(renderJsxScreen(screen, { cases, fixture, env }))
 }
 
-/** Many screens (or all) dumped through their bundles. */
+/**
+ * Many screens (or all) dumped through their bundles.
+ * @param {string[]} screens @param {{ cases?: string[], fixture?: string, env?: Record<string, any>, all?: boolean }} [options]
+ */
 export function dumpBatch(screens, { cases = [], all = false, env } = {}) {
   const ids = all ? jsxScreenIds() : screens
   ids.forEach(needJsx)
@@ -115,7 +121,10 @@ export function dumpBatch(screens, { cases = [], all = false, env } = {}) {
   return Object.fromEntries(Object.entries(merged).sort(([a], [b]) => a.localeCompare(b)))
 }
 
-/** Compare one screen's current vectors with its committed golden. */
+/**
+ * Compare one screen's current vectors with its committed golden.
+ * @param {string} screen @param {{ cases?: string[], fixture?: string, env?: Record<string, any> }} [options]
+ */
 export function dumpCheck(screen, { cases = [], fixture } = {}) {
   needJsx(screen)
   return checkJsxScreen(screen, { cases, fixture })

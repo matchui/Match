@@ -234,6 +234,7 @@ function wordsFor(value, strings, into) {
  * With `cacheDir` a picture is kept by what made it (the screen, its words, the look, the engine) and not drawn again;
  * `paths` are then files of that folder, not to be changed; without it they last as long as this process.
  * `issues`: per item, what is wrong with it. `drawn`: how many were not kept yet.
+ * @param {any[]} items @param {{ cacheDir?: string, strings?: Record<string, any>, [look: string]: any }} [options]
  */
 export async function renderAndroid(items, { cacheDir, strings = {}, ...look } = {}) {
   const t = Date.now()

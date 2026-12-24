@@ -1,0 +1,8 @@
+{
+  "//": "Checks Match's own tools (JavaScript with JSDoc types): packages/dev/tools-types.test.mjs runs it.",
+  "compilerOptions": {
+    "allowJs": true, "checkJs": true, "noEmit": true, "strict": false, "skipLibCheck": true,
+    "target": "es2022", "lib": ["es2023", "dom", "dom.iterable"], "module": "nodenext", "moduleResolution": "nodenext", "types": ["node"]
+  },
+  "include": ["bin/*.mjs", "packages/*/*.mjs"]
+}

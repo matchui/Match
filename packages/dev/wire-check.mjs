@@ -314,7 +314,7 @@ function readFixtureCases(fixPath, rel, issue) {
  * onScreen({ id, caseName, part, screen }) gets each parsed screen (null for a "null" screen);
  * issue(where, message) gets load, fixture and session failures.
  */
-export function runScreens({ bundlesDir, fixturesDir, parts = () => [''], ids = null, maxCases = Infinity, onScreen, issue }) {
+export function runScreens({ bundlesDir, fixturesDir, parts = (_id) => [''], ids = null, maxCases = Infinity, onScreen, issue }) {
   if (!fs.existsSync(bundlesDir)) return;
   const files = fs.readdirSync(bundlesDir).filter((f) => f.endsWith('.js')).sort();
   const all = new Set(files.map((f) => f.replace(/\.js$/, '')));

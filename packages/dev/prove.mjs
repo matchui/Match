@@ -472,7 +472,7 @@ export function catchAlls(text, on) {
   })
 }
 
-export async function prove({ names = Object.keys(CHECKS), onResult = () => {} } = {}) {
+export async function prove({ names = Object.keys(CHECKS), onResult = (_result) => {} } = {}) {
   const cfg = loadMatchConfig()
   const raw = JSON.parse(fs.readFileSync(path.join(cfg.appRoot, 'match.config.json'), 'utf8'))
   const schemaText = fs.readFileSync(cfg.schema, 'utf8')

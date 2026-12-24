@@ -54,6 +54,7 @@ function collectionErrors(id, collections) {
 /**
  * Problems with a bundle's `requires` and `data`, as messages; empty when both are fine.
  * Absent (`undefined`/`null`) members are fine.
+ * @param {{ id?: string, requires?: any, data?: any, theme?: any, collections?: any }} [meta]
  */
 export function metaErrors({ id, requires, data, theme, collections } = {}) {
   const errors = collections == null ? [] : collectionErrors(id, collections);
