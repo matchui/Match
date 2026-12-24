@@ -1,0 +1,9 @@
+[package]
+name = "match-check"
+version = "0.1.0"
+edition = "2021"
+description = "A small explicit-state model checker: every reachable state, the shortest failing trace, liveness and trace export. Dev-dependency only, zero dependencies"
+license = "MIT"
+publish = false
+
+[dependencies]
