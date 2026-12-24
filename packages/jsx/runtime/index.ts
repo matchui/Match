@@ -421,6 +421,53 @@ export function useState<T>(initial: T | (() => T)): [T, (next: T | ((prev: T) =
   return [scope.states[idx], scope.setters[idx]];
 }
 
+/** What `usePages` hands a page: spread it on the `<Page>`. */
+export interface PageAt { id: string; onBack: () => void }
+
+export interface PagesNav<P extends Record<string, unknown>> {
+  /** Opens a page over the one on top. */
+  push<K extends keyof P & string>(name: K, ...arg: P[K] extends void ? [] : [arg: P[K]]): void;
+  /** Leaves the page on top. */
+  pop(): void;
+  /** Goes back to the newest `name`, leaving what is over it; with no name, to the screen itself. */
+  popTo(name?: keyof P & string): void;
+  /** The name of the page on top; undefined on the screen itself. */
+  top: (keyof P & string) | undefined;
+  /** The open pages, bottom first, for `<Screen pages={…}>`. */
+  pages(draw: { [K in keyof P & string]: (at: PageAt, arg: P[K]) => Child }): Child;
+}
+
+/**
+ * The pages open over a screen. Navigation is this hook, never a `page` state that picks the screen's body: the
+ * platform slides each page in, swipes it back and keeps the scroll place of the one below.
+ *
+ *   const nav = usePages<{ settings: void; trail: { id: string } }>();
+ *   <Screen title={lit('Trails')} pages={nav.pages({
+ *     settings: (at) => <Page {...at} title={lit('Settings')}>…</Page>,
+ *     trail: (at, { id }) => <Page {...at} title={lit(nameOf(id))}>…</Page>,
+ *   })}>
+ *     <Row onTap={() => nav.push('trail', { id })}>…
+ */
+export function usePages<P extends Record<string, unknown>>(): PagesNav<P> {
+  type Open = { name: keyof P & string; arg: unknown };
+  const [open, set] = useState<Open[]>([]);
+  return {
+    push: (name, ...arg) => set((all) => [...all, { name, arg: arg[0] }]),
+    pop: () => set((all) => all.slice(0, -1)),
+    popTo: (name) => set((all) => {
+      if (name === undefined) return all.length ? [] : all;
+      const at = all.map((x) => x.name).lastIndexOf(name);
+      return at < 0 ? all : all.slice(0, at + 1);
+    }),
+    top: open[open.length - 1]?.name,
+    // A page's way back takes it and all over it away: a swipe may have popped several at once.
+    pages: (draw) => open.map((x, i) => draw[x.name](
+      { id: i === 0 ? x.name : `${x.name}.${i}`, onBack: () => set((all) => (all.length > i ? all.slice(0, i) : all)) },
+      x.arg as P[typeof x.name],
+    )) as Child,
+  };
+}
+
 export function useReducer<S, A>(
   reducer: (state: S, action: A) => S,
   initial: S | (() => S),

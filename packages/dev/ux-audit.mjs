@@ -307,11 +307,11 @@ function runCli() {
       ? (JSON.parse(fs.readFileSync(fixPath, 'utf8')).cases || [])
       : [{ name: 'default', facts: {} }];
 
-    const swaps = pageSwaps(bundle, cases);
-    for (const e of swaps.errors) console.log(`\n${id}\n  FAIL [page-swap] ${e}`);
-    for (const w of swaps.warnings) console.log(`\n${id}\n  WARN [page-swap] ${w}`);
-    totalErrors += swaps.errors.length;
-    totalWarnings += swaps.warnings.length;
+    const allowed = !!cfg.raw.pageSwap?.[id];
+    for (const s of pageSwaps(bundle, cases)) {
+      console.log(`\n${id}\n  ${allowed ? 'WARN' : 'FAIL'} [page-swap] ${s}`);
+      if (allowed) totalWarnings++; else totalErrors++;
+    }
 
     for (const c of cases) {
       totalCases++;

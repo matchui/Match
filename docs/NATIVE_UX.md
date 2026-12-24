@@ -8,7 +8,7 @@ rules marked **(lint)**; run it from the app's own lint gate with the app's host
 | Thing | Owner | How |
 |---|---|---|
 | Tab bar, navigation bar, toolbars, search field, pull to refresh | The OS, through the shell | `<Screen title toolbar tabs search onRefresh>`; never a JSX row that looks like one **(lint: fake-chrome)** |
-| A page's title and its way back | The host's one bar (the navigation bar, or a native header row where there is none) | `<Screen title onBack>`; a back arrow beside a title in JSX is a hand-made bar **(lint: fake-chrome)**. A screen its host opens on a page leaves on back. Bundles that use it set `minSchema: 2`. |
+| A page's title and its way back | The host's one bar (the navigation bar, or a native header row where there is none) | `<Page>` from `usePages`, opened over the screen; see [Navigation](#navigation-tabs--transitions) **(build: page-swap)**. Only a screen that a native host opened has `<Screen onBack>`, to leave it (`minSchema: 2`). A back arrow beside a title in JSX is a hand-made bar **(lint: fake-chrome)**. |
 | A toolbar item | The bar's own glass | A plain `Image`/`Label`; a glass view inside a `ToolbarItem` is a button in a button **(lint: toolbar-glass)** |
 | Confirming a destructive or irreversible choice | System alert | `<Screen dialog={<Dialog …>}>`; the host presents a native alert **(lint: inline-confirm)** |
 | A short choice or prompt that interrupts | The app's one popup shell | JSX content (`PopupHeader`, rows, capsule buttons) inside it **(lint: custom-popup-shell)** |
@@ -89,20 +89,24 @@ Rules:
 
 ## Navigation, tabs & transitions
 
-- **Pages are pushed, never swapped (`match jsx` refuses it, rule `page-swap`)**: Everything a person opens and comes back from is a `<Page>` in the root screen's `pages`, bottom first. The platform then slides it in and out, gives it its swipe or predictive back, and keeps the scroll place of the page below. Changing a `<Screen>`'s own title, body and `onBack` by a `page` state draws the same still picture and blinks on a phone.
+- **Pages are pushed, never swapped (`match jsx` refuses it, rule `page-swap`)**: everything a person opens and comes back from is a `<Page>` over the screen, opened with `usePages`. The platform slides it in and out, gives it its swipe or predictive back, and keeps the scroll place of the page below.
   ```tsx
-  // wrong: page === 'list' ? <List/> : <Detail/> inside one <Screen onBack={page === 'list' ? undefined : back}>
-  <Screen title={lit('Trails')} pages={[
-    trail && <Page id="trail" title={lit(trail.name)} onBack={() => open(null)}>{detail(trail)}</Page>,
-    trail && photo && <Page id="photo" title={lit('Photo')} onBack={() => show(null)}>{picture(photo)}</Page>,
-  ]}>{list}</Screen>
+  const nav = usePages<{ settings: void; trail: { id: string } }>();
+  <Screen title={lit('Trails')} pages={nav.pages({
+    settings: (at) => <Page {...at} title={lit('Settings')}>…</Page>,
+    trail: (at, { id }) => <Page {...at} title={lit(nameOf(id))}>…</Page>,
+  })}>
+    <Row onTap={() => nav.push('trail', { id })}>…</Row>
+  </Screen>
   ```
-  - The root screen stays rendered under its pages and has no `onBack` of its own, unless a native host pushed the whole bundle.
-  - A page's `onBack` must take that page (and those above it) out of `pages`, whatever else is open: after a swipe the host has already popped it. `match ux-audit` checks it (`page-unexitable`).
-  - A mode with its own bar and way out (mark up, a picture viewer) is a page too. What finishes in one step and returns is a `Sheet`.
+  `at` holds the page's id and its way back. `nav.pop()` and `nav.popTo()` go back from code; `nav.top` names the page on top.
+  - **What it replaces:** a `page` state that picks the screen's title, body and `onBack`. It looks right in every still picture (fixtures, `fast`, Canvas, a screenshot) and blinks on a phone. AppDev Mobile was built that way from its first commit and nobody saw it until it was held in a hand.
+  - **`<Screen onBack>` is not navigation.** It leaves a screen that a native host opened (`onBack={() => emit('close')}`). A back button that comes and goes by page is the swap above.
+  - A mode with its own bar and way out (mark up, a picture viewer) is a page. What finishes in one step and returns is a `Sheet`. Signing in or out replaces the root; tabs switch with `tab`.
   - `Page` takes `layout="fit"` for a body with its own `Scroll` (a chat) and `onRefresh`, like `Screen`. Give one native view (`Slot`) to one page at a time.
-  - Signing in or out replaces the root and is not a push. Tabs switch with `tab`.
-  - The check replays every fixture case and every tap in it, so give each page a fixture. An app that cannot move yet names the screen in `match.config.json`, `"pageSwap": ["<screen id>"]`: it builds, with a warning each time.
+  - A page built by hand, without `usePages`: its `onBack` must take it and those above it out of `pages`, whatever else is open, because after a swipe the host has already popped it (`match ux-audit`: `page-unexitable`).
+  - **Which hosts draw `pages`:** `MUAppHostController` (iPhone) and `MVBundleView` / `MVScreenHost` (Android), which the Starter uses. `MUPageController` and `MVMatchPage` draw one page and log an error when a screen has `pages`: there the app pushes the next page itself, on a command.
+  - **How the check works:** it reads the source for a back button tied to a page state, then replays every fixture and every tap in it. Give each page a fixture. A screen that cannot move yet is named with its reason in `match.config.json`, `"pageSwap": { "help": "its host draws one page" }`, and warns on every build.
 - **Pushed full-screen pages (`MUPushTransition`)**: A full-screen page reached from a list, card or link (such as a detail or profile page) slides right-to-left (mirrored in RTL) and dismisses left-to-right via an interactive leading-edge swipe that moves the **entire controller** (bar and content together). Never present a pushed page bottom-to-top as `.fullScreen`, and never use a content-only swipe that leaves the bar in place. Attach it with `MUPushTransition.attach(to:)`.
 - **Pushed pages on Android (`MVPushMotion`, `MVAppHost`)**: Push and pop use the platform's own activity motion (the new page comes in from 10% on the end side with a quick fade, the page below drifts 10% the other way; RTL mirrored). The system back gesture is predictive: the app forwards `handleOnBackStarted/Progressed/Cancelled` to `MVAppHost.backStarted/backProgressed/backCancelled`, the top page shrinks to 90% with rounded corners over the page below, and letting go finishes the pop from there. A page whose screen has its own `onBack` is still dragged: on release the host runs that back, and a pop it asks for synchronously finishes the gesture (anything else springs back); only an open sheet (`backStaysOnPage`) opts out. A full-screen page with a way back is pushed on the host, never a full-screen window or overlay with a content-only swipe.
 - **Tabs**: a tab switch is the system's own transition. A live reload or patch keeps the current tab and facts.

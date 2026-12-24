@@ -14,6 +14,29 @@ The app only feeds facts in and performs the commands that come out (share, clip
 
 **Read the app's notes first:** `docs/MATCH_APP.md` in the adopting app. It lists where the screens, fixtures, core rules and hosts live, the app's build and lane rules, and its lints. Paths below come from `match.config.json`.
 
+## More than one page: push it, never swap it
+
+Decide this before writing the first screen, because it shapes the state. Whatever a person opens and comes back from (a detail, settings, a chat, a mode with its own bar) is a `<Page>`:
+
+```tsx
+const nav = usePages<{ settings: void; trail: { id: string } }>();
+return (
+  <Screen title={lit('Trails')} pages={nav.pages({
+    settings: (at) => <Page {...at} title={lit('Settings')}>…</Page>,
+    trail: (at, { id }) => <Page {...at} title={lit(nameOf(id))}>…</Page>,
+  })}>
+    <Row onTap={() => nav.push('trail', { id })}>…</Row>
+  </Screen>
+);
+```
+
+- Never keep a `page` state that picks the screen's title, body and `onBack`. Every still picture of it looks right, so no render shows the fault; on a phone it blinks, with no transition and no swipe back.
+- `match jsx` fails on it (`page-swap`). Move the screen to `usePages`. Do not add it to `pageSwap` in `match.config.json` to get past the error: that is only for a screen whose native host draws one page, with the reason written there.
+- Peers a person switches between are `tabs`; a task that finishes and returns is a `Sheet`.
+- After a change to navigation, open and leave each page once on a simulator or phone, also with the back swipe.
+
+Details: `match/docs/NATIVE_UX.md`, "Navigation, tabs & transitions".
+
 ## The fastest path: no native builds, a human in the loop
 
 A native app build takes minutes. A Match screen needs none of them while you build it. Work in this order:
@@ -161,7 +184,6 @@ Most silent bugs live between the sides: a core sends `mode`, an app reads `to`,
 - **`<Row fit="wrap">` never takes a `<Spacer/>`**: the native flow layout wraps at the spacer.
 - **A Box places its children by its own `align`.** A child's `align` only aligns that child's content, so a badge in a corner is `<Box align="top-end">` around it (nudge it with `offsetX`/`offsetY`). Likewise a column taller than its content centres it on iOS: fill the column (a transparent box for the rest) rather than relying on `align="top"`.
 - Don't repeat a sentence in an adjacent sibling, such as a caption that restates the row above it. The vector lint flags it as `dup-text`.
-- **Every page of a screen needs its own way back.** A host that draws a native title bar often hides the screen's first row (the title it replaces). On a subpage that row is the back button. Mark it so the host keeps it, or move it into the bar.
 - **Icons come from the app's own set where it has one.** A glyph table entry may name `asset:<Name>` (iOS image asset, drawn as a template) and the app's own vector drawable on Android, instead of an SF Symbol / Material icon. People notice a stock symbol where the app has its own drawing.
 - **Glass only on what can be touched, and never glass inside glass.** A status row ("Available offline") is plain text and an icon. An icon box inside a glass card gets a soft fill, not glass. A rare destructive action (remove, delete) is a small quiet icon, not a labelled red button.
 - **A bar inside a glass sheet is a plain row, its buttons soft.** A GlassCard around glass buttons in a glass sheet is triple glass. Dots or chips over artwork get a small dark capsule (`bg="#00000073"`), solid white dots, never glass dots on a picture. To make a capsule hug its content on Android, wrap the `Box` in a transparent `Row` (a root node is stretched to the frame).
@@ -178,8 +200,6 @@ Most silent bugs live between the sides: a core sends `mode`, an app reads `to`,
   - a detent too short for the content
 
 ## Native UX (navigation, tabs, transitions, sheets)
-
-**Navigation is `<Screen pages={[open && <Page id title onBack>…</Page>]}>`, never a `page` state that swaps the screen's body**: a swap has no transition and no swipe back, and `match jsx` fails on it (`page-swap`). Do not list the screen under `pageSwap` in `match.config.json` to get past it; move it to pages.
 
 The rules and their lint checks are in `match/docs/NATIVE_UX.md` (pushed pages, predictive back, tabs, glass). Two helpers it doesn't cover:
 - Use `MUPageController.wrappedInSheet(...)` for standard UIKit Match sheets.

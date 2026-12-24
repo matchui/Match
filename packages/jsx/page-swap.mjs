@@ -1,16 +1,23 @@
 // "page-swap": a screen that turns itself into another page instead of pushing one.
 //
-// A `<Screen>` whose body, title and back button all change when something is tapped looks like navigation in a
-// still picture, and on a phone it blinks: no push, no swipe back, no predictive back, the scroll place lost.
-// Pages belong in `<Screen pages={<Page id onBack>…</Page>}>`, which the platform animates and pops.
+// A `<Screen>` whose body, title and back button change when something is tapped looks like navigation in a still
+// picture, and on a phone it blinks: no push, no swipe back, no predictive back, the scroll place lost. Pages belong
+// in `<Screen pages={nav.pages({…})}>` (`usePages`), which the platform animates and pops.
 //
-// The check runs the bundle: every fixture case, and every tap that case offers. A tap that gives the root screen a
-// back button it did not have (or takes it away), replaces most of the body, and leaves `pages` and the tab as they
-// were is a page that was swapped in place: an error, and `match jsx` does not write the bundle. A tap that keeps the
-// back button but replaces title and body is a warning (a quiz's next question looks the same from outside).
+// Two checks, both errors, so `match jsx` does not write the bundle:
+//
+// 1. The source (sourceSwaps): `<Screen onBack={page === 'home' ? undefined : back}>`, a back button that comes and
+//    goes with a state holding a page's name. It needs no fixture, so a page opened by a network answer is found too.
+// 2. The bundle (pageSwaps): every fixture case, and every tap that case offers. A tap that replaces most of the body
+//    and leaves `pages` and the tab as they were is a swap when
+//    - the root gains or loses its back button, or
+//    - it keeps the back button under another title (page to page), or
+//    - it has none, the title is another, and a tap there brings the first page back (a hand-made way back).
+//    Signing in replaces the root for good, so it passes; so does a mode (select, edit) that keeps its body.
+//
 // Only taps are compared, never two fixtures: a host may well push one bundle twice with different facts.
-//
-// A screen that cannot be moved to pages yet is named in match.config.json, `"pageSwap": ["<screen id>"]`, and warns.
+// A screen that cannot move yet (its native host draws a single page) is named with its reason in match.config.json,
+// `"pageSwap": { "<screen id>": "<why>" }`, and warns on every build.
 
 const PHONE = { w: 390, h: 844, scheme: 'light', locale: 'en', dynamicType: 'large', sizeClass: 'compact' };
 /** Taps tried per case, so a long list stays quick: its rows do the same thing. */
@@ -53,14 +60,14 @@ function replaced(a, b) {
 const titleOf = (s) => JSON.stringify(s.tt ?? null);
 const pageIds = (s) => (s.pg ?? []).map((p) => p.id).join('\0');
 
-/** What one tap did: 'error', 'warning' or null. Pure, on two rendered screens. */
+/** What one tap did: 'swap', 'maybe' (a swap if a tap there leads back) or null. Pure, on two rendered screens. */
 export function swapped(before, after) {
   if (!before || !after || before.widget || after.widget) return null;
   if (pageIds(before) !== pageIds(after) || (before.tab ?? '') !== (after.tab ?? '')) return null;
-  if (!before.ba && !after.ba) return null;
   if (!replaced([before.lead, before.peek, before.body], [after.lead, after.peek, after.body])) return null;
-  if (!before.ba !== !after.ba) return 'error';
-  return titleOf(before) !== titleOf(after) ? 'warning' : null;
+  if (!before.ba !== !after.ba) return 'swap';
+  if (titleOf(before) === titleOf(after)) return null;
+  return before.ba ? 'swap' : 'maybe';
 }
 
 /** A session brought to a fixture case; null when the case does not replay here (jsx-dump reports that). */
@@ -80,29 +87,85 @@ function at(bundle, c) {
 /**
  * @param {{ createSession: Function }} bundle an evaluated bundle
  * @param {Array<object>} cases its fixture cases
- * @returns {{ errors: string[], warnings: string[] }} one line per tap that swaps, each kind of swap once
+ * @returns {string[]} one line per kind of swap
  */
 export function pageSwaps(bundle, cases) {
-  const found = { error: new Map(), warning: new Map() };
+  const found = new Map();
   for (const c of cases.length ? cases : [{ name: 'default' }]) {
-    let first;
-    try { first = at(bundle, c)?.screen(); } catch { continue; }
-    if (!first) continue;
-    for (const t of tapsOf(first)) {
-      let after;
+    /** the screen after some taps on this case; null when it does not replay */
+    const after = (...taps) => {
       try {
         const s = at(bundle, c);
-        s.tap(t.a, t.arg);
-        after = s.screen();
-      } catch { continue; }
-      const kind = swapped(first, after);
+        for (const t of taps) { s?.tap(t.a, t.arg); s?.screen(); }
+        return s?.screen() ?? null;
+      } catch { return null; }
+    };
+    const first = after();
+    if (!first) continue;
+    for (const t of tapsOf(first)) {
+      const next = after(t);
+      const kind = next && swapped(first, next);
       if (!kind) continue;
-      const name = (s) => JSON.parse(titleOf(s)) ? wordsOf(s.tt)[0] ?? 'untitled' : 'untitled';
-      const step = `"${name(first)}" becomes "${name(after)}"`;
-      if (!found[kind].has(step)) found[kind].set(step, `${step} in place (case "${c.name ?? 'default'}", tap "${t.label || t.a}")`);
+      const step = `"${nameOf(first)}" becomes "${nameOf(next)}"`;
+      if (found.has(step)) continue;
+      const returns = (s) => !!s && titleOf(s) === titleOf(first) && !replaced(first.body, s.body);
+      if (kind === 'maybe' && !tapsOf(next).some((b) => returns(after(t, b)))) continue;
+      found.set(step, `${step} in place (case "${c.name ?? 'default'}", tap "${t.label || t.a}")`);
     }
   }
-  return { errors: [...found.error.values()], warnings: [...found.warning.values()] };
+  return [...found.values()];
 }
 
-export const HOW = 'Push it instead: keep the root <Screen> as it is and give it pages={<Page id="…" title onBack>…</Page>}, so the platform slides it in, swipes it back and keeps the scroll place (match/docs/NATIVE_UX.md, "Pages are pushed, never swapped").';
+const nameOf = (s) => (s.tt ? wordsOf(s.tt)[0] ?? 'untitled' : 'untitled');
+
+/** The text of `{…}` from an opening brace on, without the braces. */
+function braced(text, open) {
+  let depth = 0;
+  for (let i = open; i < text.length; i++) {
+    if (text[i] === '{') depth++;
+    else if (text[i] === '}' && --depth === 0) return text.slice(open + 1, i);
+  }
+  return '';
+}
+
+/**
+ * `<Screen onBack>` that comes and goes with a state holding a page's name.
+ * @param {string} text one source file
+ * @returns {Array<{ line: number, code: string }>}
+ */
+export function sourceSwaps(text) {
+  // a state that starts as a word is a place ("home"); one that starts as false is a mode (selecting)
+  const places = new Set();
+  for (const m of text.matchAll(/const \[\s*(\w+)\s*,[^\]]*\]\s*=\s*useState\b([^;\n]*)/g)) if (/['"`]\w/.test(m[2])) places.add(m[1]);
+  if (!places.size) return [];
+  const mentions = (s) => [...places].some((p) => new RegExp(`(?<![.\\w])${p}\\b`).test(s));
+  // const root = page === 'home'
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const m of text.matchAll(/const (\w+)(?:\s*:\s*[^=;\n]+)?\s*=\s*([^;\n]*)/g)) {
+      if (!places.has(m[1]) && /[!=]==|\.includes\(|\w\(\w+\)/.test(m[2]) && !/=>|\buse[A-Z]/.test(m[2]) && mentions(m[2])) { places.add(m[1]); grew = true; }
+    }
+  }
+  const out = [];
+  for (const tag of text.matchAll(/<Screen\b/g)) {
+    // the attributes, up to the tag's own ">"
+    let i = tag.index, depth = 0;
+    for (; i < text.length; i++) {
+      if (text[i] === '{') depth++;
+      else if (text[i] === '}') depth--;
+      else if (text[i] === '>' && depth === 0) break;
+    }
+    const attrs = text.slice(tag.index, i);
+    const back = attrs.match(/\bonBack=\{/);
+    if (!back) continue;
+    const code = braced(attrs, back.index + back[0].length - 1).trim();
+    const test = code.match(/^([^?]*?)\?(?![?.])[\s\S]*\b(undefined|null)\b/)?.[1] ?? code.match(/^([\s\S]*?)&&/)?.[1];
+    if (test && !test.includes('=>') && mentions(test)) out.push({ line: text.slice(0, tag.index + back.index).split('\n').length, code: `onBack={${code}}` });
+  }
+  return out;
+}
+
+export const HOW = `Push the page instead (docs: match/docs/NATIVE_UX.md, "Pages are pushed, never swapped"):
+  const nav = usePages<{ detail: { id: string } }>();
+  <Screen title={…} pages={nav.pages({ detail: (at, { id }) => <Page {...at} title={…}>…</Page> })}> … nav.push('detail', { id })
+The platform then slides it in, swipes it back and keeps the scroll place.`;

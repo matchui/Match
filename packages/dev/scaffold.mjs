@@ -72,6 +72,7 @@ function jsxTemplate(spec, factsImport, hasReady) {
   const fields = spec.commands?.[0]?.fields ?? spec.commands?.[0]?.args ?? []
   const cmdFields = fields.length ? `, { ${fields.map((f) => `${f}: ''`).join(', ')} }` : ''
   return `// Match JSX bundle for \`${id}\`; its contract lives in the shared Match schema.
+// Another page (a detail, settings)? Push it with usePages, never a \`page\` state: match/docs/NATIVE_UX.md.
 
 import type { Emit, ScreenFacts } from '${factsImport}';
 import { createMatchBundle, emitCommand, keyText, useAction } from 'match-jsx';

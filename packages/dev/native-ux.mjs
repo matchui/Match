@@ -52,12 +52,12 @@ export function findNativeUX({ root, screens = 'match-screens/screens', swift = 
         add('fake-chrome', f, i + 1, 'Tab bars, navigation bars and toolbars belong to the native shell (Screen title/toolbar/tabs), not to a JSX row.');
       }
       // 2b. A back arrow beside a title is a hand-made navigation bar (two backs and two titles
-      //     under the host's bar). Give the screen <Screen title onBack>: the host's bar draws both.
+      //     under the host's bar). A page is pushed (usePages) and the platform's bar draws both.
       const btnEnd = /<Button\b/.test(l) ? lines.findIndex((x, k) => k >= i && k < i + 12 && /\/>|<\/Button>/.test(x)) : -1;
       const btn = btnEnd >= 0 ? lines.slice(i, btnEnd + 1).join(' ') : '';
       if (/\bicon="(arrow-left|chevron-left|chevron-back|arrow-back)"/.test(btn)
         && lines.slice(btnEnd + 1, btnEnd + 4).some((x) => /<Text\b[^>]*\bstyle="(title|headline|large)"/.test(x))) {
-        add('fake-chrome', f, i + 1, 'A back button beside a title is a hand-made navigation bar; use <Screen title onBack> and let the host draw its bar.');
+        add('fake-chrome', f, i + 1, 'A back button beside a title is a hand-made navigation bar; open the page with usePages (<Page title>) and the platform draws its bar. Only a screen that a native host opened has <Screen onBack>.');
       }
       // 3. Glass is asked for by name, not imitated with a translucent fill.
       if (/bg="(#[0-9A-Fa-f]{6}(?:[0-9A-Fa-f]{2})|rgba\()/.test(l) && /backdropBlur=/.test(l)) {

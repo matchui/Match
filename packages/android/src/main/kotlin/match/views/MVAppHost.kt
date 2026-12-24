@@ -68,7 +68,10 @@ class MVMatchPage(context: Context, theme: MVTheme, private val source: MVPageSo
 
     override fun setInsets(top: Int, bottom: Int) = page.setInsets(top, bottom)
     fun scrollTo(id: String, animated: Boolean = true) = page.scrollTo(id, animated)
-    override fun shown() { if (!started) { started = true; source.start { page.set(it) } } }
+    override fun shown() { if (!started) { started = true; source.start { warnPages(it); page.set(it) } } }
+    private fun warnPages(s: MatchScreen) {
+        if (!s.pages.isNullOrEmpty()) android.util.Log.e("Match", "This screen pushed a <Page>, and MVMatchPage draws one page, so nothing opened. Show it in MVBundleView, or push from the app (docs/NATIVE_UX.md).")
+    }
     override fun destroyed() { page.dismissPresented(); if (started) source.stop() }
     override fun back(): Boolean {
         val s = page.screen ?: return false

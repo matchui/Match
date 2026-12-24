@@ -31,7 +31,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { loadMatchConfig } from '../config/index.mjs';
 import { svgPlugin } from './svg.mjs';
-import { HOW, pageSwaps } from './page-swap.mjs';
+import { HOW, pageSwaps, sourceSwaps } from './page-swap.mjs';
 import { addPin, bundleMeta, metaErrors, metaHeader, readPins, removePin } from './bundle-meta.mjs';
 
 const cfg = loadMatchConfig();
@@ -343,16 +343,22 @@ const matchJsxResolvePlugin = {
   },
 };
 
-/** Fails the build when a tap turns the screen into another page instead of pushing one (page-swap.mjs). */
+/** Fails the build when the screen turns itself into another page instead of pushing one (page-swap.mjs). */
 function checkPages(screenId, bundle) {
   const file = cfg.fixtures ? path.join(cfg.fixtures, `${screenId}.json`) : '';
   const cases = file && fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).cases ?? [] : [];
-  const { errors, warnings } = pageSwaps(bundle, cases);
-  const allowed = (cfg.raw.pageSwap ?? []).includes(screenId);
-  if (errors.length && !allowed) {
-    throw new Error(`match-jsx/${screenId}: page-swap: a tap swaps the whole page without a transition:\n  ${errors.join('\n  ')}\n${HOW}`);
+  const found = [
+    ...screenFiles(screenId).flatMap((f) => sourceSwaps(fs.readFileSync(f, 'utf8'))
+      .map((s) => `${path.relative(ROOT, f)}:${s.line}: ${s.code} shows and hides the back button by page`)),
+    ...pageSwaps(bundle, cases),
+  ];
+  if (!found.length) return;
+  const why = cfg.raw.pageSwap?.[screenId];
+  if (typeof why === 'string' && why.trim()) {
+    console.warn(`warning: match-jsx/${screenId}: page-swap: ${found.length} page change${found.length === 1 ? '' : 's'} without a transition, allowed in match.config.json: ${why.trim()}`);
+    return;
   }
-  for (const w of [...errors, ...warnings]) console.warn(`warning: match-jsx/${screenId}: page-swap: ${w}`);
+  throw new Error(`match-jsx/${screenId}: page-swap: the screen turns into another page without a transition:\n  ${found.join('\n  ')}\n${HOW}`);
 }
 
 async function buildScreen(screenId, catalog, baseline) {

@@ -303,6 +303,9 @@ open class MUPageController: UIViewController {
     // MARK: chrome
 
     private func applyChrome() {
+        if screen?.pages?.isEmpty == false {
+            NSLog("[Match] %@: this screen pushed a <Page>, and MUPageController draws one page, so nothing opened. Show it in MUAppHostController, or push from the app (docs/NATIVE_UX.md).", screenDriver.screenId)
+        }
         guard pageOptions.chrome == .navigationBar || pageOptions.chrome == .sheet else { return }
         let title = screen?.title?.renderedString
         let back = screen?.backAction
