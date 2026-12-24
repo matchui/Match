@@ -26,6 +26,13 @@ swift_library(
     deps = [":MatchUIKit"],
 )
 
+# The live camera behind <Camera>: only for an app that shows one (it needs NSCameraUsageDescription).
+swift_library(
+    name = "MatchCamera",
+    srcs = glob(["MatchCamera/*.swift"]),
+    module_name = "MatchCamera",
+)
+
 # MatchUIKit inside a SwiftUI shell (MUFragment, MUHostedSlotView, MatchEnvReader).
 swift_library(
     name = "MatchUIKitSwiftUI",

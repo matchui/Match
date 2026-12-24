@@ -907,6 +907,7 @@ export const Map = 'map' as unknown as Primitive<VisualProps & {
   interactive?: boolean;
 }>;
 
+/** The live camera. iPhone: only in an app that adds the MatchCamera target (docs/ADOPTION.md); a black box otherwise. */
 export const Camera = 'camera' as unknown as Primitive<VisualProps & {
   id?: string;
   facing?: 'back' | 'front';

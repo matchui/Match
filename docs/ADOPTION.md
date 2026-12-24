@@ -227,6 +227,7 @@ SwiftUI host (`MatchUI`'s `MatchAppHost`) remains only for apps that have not mo
 | Need | How |
 |---|---|
 | A native widget inside a Match screen (map layer, camera overlay, custom drawing, a game view) | `<Slot name="…" />` in JSX, and a `slot:` closure on the host that returns a `UIView` for that name. |
+| A live camera (`<Camera>`) | Add the `MatchCamera` target (`packages/ios`), set `MUCamera.view = MatchCamera.view` at launch (`MatchCameraSlot.view` for the SwiftUI renderer) and say why in `NSCameraUsageDescription`. It is not part of the engine: Apple asks every app whose code names the camera to explain it, used or not. Without it the element is a black box. |
 | A native capability with no UI (sensor, keychain, purchase) | A command from JSX; the app answers it and sends the result back with `host.model.event(json:)`. |
 | A whole native screen | Present or push your own `UIViewController` from the app, usually in answer to a command. Match does not own that screen. |
 
