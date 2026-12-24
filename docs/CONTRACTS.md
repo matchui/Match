@@ -133,6 +133,25 @@ shapes the server sends and takes, once:
 
 After a release, write the new baseline: `node match/packages/dev/api-contract.mjs --shipped "ios 1.2, android 0.4"`.
 
+## 8. A protocol, in every state
+
+An upload queue, a sync or a handshake breaks where nobody looks: the app is killed between two writes, the reply is
+lost, somebody else signs in. Random events rarely hit that spot. Describe the protocol as a small model and let
+`crates/match-check` (a dev-dependency) visit every state it can reach:
+
+```rust
+let graph = explore(&Upload::new(), 1_000_000).unwrap(); // the shortest steps to a broken rule, or none
+graph.always_reaches().unwrap();                         // from every state it can still end well
+let traces = graph.cover();                              // every kind of step, to replay on the real code
+```
+
+- Bound it: one or two items, two crashes, two lost replies. More states than the limit is a failure, never a pass.
+- **Replay the traces on the real Swift and Kotlin code.** Without that, the model proves only itself.
+- Turn each protection off in the model once and see `explore` find the hole.
+- Write at the top of the model what it leaves out.
+
+Run it as one of the `rules`.
+
 ## `match prove`
 
 ```

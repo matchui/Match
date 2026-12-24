@@ -27,6 +27,7 @@ Match/
 │   └── macos/                 # MatchAppKit: rows, canvases, Liquid Glass helpers
 ├── crates/
 │   ├── match-contract/        # no_std wire schema, typed commands & session registry
+│   ├── match-check/           # every state of a small protocol model (tests only)
 │   ├── match-data/            # Shared document store for both apps
 │   ├── match-js/              # QuickJS engine for the dev tools (32 MB / 256 KB / 250 ms guards)
 │   └── match-macros/          # Derive macros for Match hosts
