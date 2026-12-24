@@ -11,8 +11,9 @@
 //   recorded    every command in the saved vectors is declared, with its fields
 //   hosts       every declared command is handled in both apps, or listed with the reason
 //   exhaustive  the code that handles a core's messages names every case (no default, no else)
-//   swift       a sample of every command and message, through the generated Swift reader
-//   kotlin      the same, through the generated Kotlin reader
+//   swift       a sample of every command and message, through the generated Swift reader; one the app
+//               sends (`"from":"host"`) is also written again and must come out as the core declares it
+//   kotlin      the same, through the generated Kotlin code
 //   rules       the app's own rules (match.config.json `contracts.rules`): random event sequences
 //   proofs      the app's Kani proofs (`contracts.proofs`): every input there is, not a sample
 //   api         the JSON between the server and the apps (`contracts.api`, api-contract.mjs)
@@ -21,6 +22,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { isMain, loadMatchConfig } from '../config/index.mjs'
@@ -61,7 +63,7 @@ function sources(dirs, ext) {
 
 // --- Samples ------------------------------------------------------------------
 
-/** One of every command and message, each with what a reader must make of it. */
+/** One of every command and message, each with what a reader must make of it (`writes`: and what the writer must give back). */
 export function samples(schema) {
   const list = []
   const msgs = schema.messages ?? { enums: [], records: [], unions: [] }
@@ -114,7 +116,7 @@ export function samples(schema) {
   for (const u of msgs.unions) {
     for (const c of u.cases) {
       const at = `${u.name} ${c.name}`
-      const add = (o, want) => list.push({ kind: 'message', type: u.name, json: JSON.stringify({ ...o, [u.tag]: c.name }), at, ...want })
+      const add = (o, want) => list.push({ kind: 'message', type: u.name, json: JSON.stringify({ ...o, [u.tag]: c.name }), at, ...want, ...(u.from === 'host' && want.reads ? { writes: true } : {}) })
       const full = object(c.fields)
       add(full.v, { reads: full.reads })
       if (c.fields.some((f) => f.optional)) { const x = object(c.fields.filter((f) => !f.optional)); add(x.v, { reads: x.reads }) }
@@ -138,7 +140,7 @@ export function samples(schema) {
   return list
 }
 
-/** What the reader's answers get wrong: `{ text, problems }` for each sample. */
+/** What the answers get wrong: `{ text, problems, written }` for each sample. */
 export function judge(list, answers) {
   const issues = []
   if (answers.length !== list.length) return [`${answers.length} answers to ${list.length} samples`]
@@ -151,6 +153,7 @@ export function judge(list, answers) {
     if (problems.length) issues.push(`${s.at}: ${problems.join('; ')}`)
     else if (text === null) issues.push(`${s.at}: not read`)
     else for (const r of s.reads) if (!text.includes(r)) { issues.push(`${s.at}: ${r} is missing from what was read: ${text}`); break }
+    if (s.writes && text !== null && !isDeepStrictEqual(answers[i].written, JSON.parse(s.json))) issues.push(`${s.at}: ${s.json} was written as ${JSON.stringify(answers[i].written ?? null)}`)
   })
   return issues
 }
@@ -169,12 +172,15 @@ const swiftMain = (specs, unions) => `import Foundation
             problems = []
             let json = Data((s["json"] as! String).utf8)
             let text: String?
+            var written: [String: Any]?
             switch s["type"] as! String {
 ${specs.map(({ id, ty }) => `            case "${id}": text = ${ty}Spec.parseCommands(json).first.map { String(describing: $0) }`).join('\n')}
-${unions.map((u) => `            case "${u}": text = ${u}.decode(try JSONSerialization.jsonObject(with: json) as! [String: Any]).map { String(describing: $0) }`).join('\n')}
+${unions.map(({ name, from }) => `            case "${name}":
+                let x = ${name}.decode(try JSONSerialization.jsonObject(with: json) as! [String: Any])
+                text = x.map { String(describing: $0) }${from === 'host' ? '\n                written = x?.encode()' : ''}`).join('\n')}
             case let other: fatalError("no reader for \\(other)")
             }
-            out.append(["text": text as Any? ?? NSNull(), "problems": problems])
+            out.append(["text": text as Any? ?? NSNull(), "problems": problems, "written": written as Any? ?? NSNull()])
         }
         FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: out))
     }
@@ -192,11 +198,12 @@ fun main(args: Array<String>) {
         problems.clear()
         val s = e.jsonObject
         val json = s.getValue("json").jsonPrimitive.content
+        var written: JsonElement = JsonNull
         val text: String? = when (val type = s.getValue("type").jsonPrimitive.content) {
-${unions.map((u) => `            "${u}" -> ${u}.decode(Json.parseToJsonElement(json).jsonObject)?.toString()`).join('\n')}
+${unions.map(({ name, from }) => `            "${name}" -> ${name}.decode(Json.parseToJsonElement(json).jsonObject)${from === 'host' ? '?.also { written = it.encode() }' : ''}?.toString()`).join('\n')}
             else -> MatchScreenSpecs.getValue(type).parseCommands(json).firstOrNull()?.toString()
         }
-        JsonObject(mapOf("text" to JsonPrimitive(text), "problems" to JsonArray(problems.map { JsonPrimitive(it) })))
+        JsonObject(mapOf("text" to JsonPrimitive(text), "problems" to JsonArray(problems.map { JsonPrimitive(it) }), "written" to written))
     }))
 }
 `
@@ -262,7 +269,7 @@ async function ask(ctx, cmd, args) {
   return { issues: judge(list, JSON.parse(r.out)), note: `${list.length} samples` }
 }
 
-const unionNames = (schema) => (schema.messages?.unions ?? []).map((u) => u.name)
+const unionsOf = (schema) => schema.messages?.unions ?? []
 const generatorText = () => fs.readFileSync(generator, 'utf8')
 
 // --- The checks -------------------------------------------------------------------
@@ -361,7 +368,7 @@ export const CHECKS = {
       const error = await emitSchema(ctx, 'swift', lib)
       if (error) return error
       const specs = [...fs.readFileSync(lib, 'utf8').matchAll(/enum (\w+)Spec: MatchScreenSpec \{[^}]*?static let id = "(\w+)"/g)].map((m) => ({ ty: m[1], id: m[2] }))
-      fs.writeFileSync(path.join(dir, 'Prove.swift'), swiftMain(specs, unionNames(ctx.schema)))
+      fs.writeFileSync(path.join(dir, 'Prove.swift'), swiftMain(specs, unionsOf(ctx.schema)))
       const sdk = process.platform === 'darwin' ? ['-sdk', (await run('xcrun', ['--sdk', 'macosx', '--show-sdk-path'])).out.trim()] : []
       const r = await run(swiftc, [...sdk, '-parse-as-library', lib, path.join(dir, 'Prove.swift'), '-o', path.join(dir, 'prove')])
       return r.status ? (r.err || r.out).split('\n').filter((l) => /error:/.test(l)).slice(0, 20).join('\n') || r.err : null
@@ -376,7 +383,7 @@ export const CHECKS = {
       const lib = path.join(dir, 'MatchSchema.kt')
       const error = await emitSchema(ctx, 'kotlin', lib)
       if (error) return error
-      fs.writeFileSync(path.join(dir, 'Main.kt'), kotlinMain(`${ctx.kotlinPackage}.generated`, unionNames(ctx.schema)))
+      fs.writeFileSync(path.join(dir, 'Main.kt'), kotlinMain(`${ctx.kotlinPackage}.generated`, unionsOf(ctx.schema)))
       // The one name the generated file takes from Compose.
       fs.writeFileSync(path.join(dir, 'Immutable.kt'), 'package androidx.compose.runtime\n\nannotation class Immutable\n')
       const r = await run(java, ['-Xmx1500m', '-cp', tools.compiler.join(path.delimiter), 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',

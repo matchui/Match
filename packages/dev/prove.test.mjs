@@ -33,6 +33,19 @@ test('a reader that reads less than was sent, or says nothing, is caught', () =>
   assert.equal(judge(list, []).length, 1)
 })
 
+test('a message the app sends must come out of its writer as the core declares it', () => {
+  const list = samples({ screens: [], messages: { enums: [], records: [{ name: 'Clip', fields: [{ wire: 'id', type: 'string' }] }], unions: [
+    { name: 'Event', tag: 'e', from: 'host', cases: [{ name: 'got', fields: [{ wire: 'clip', type: 'Clip' }, { wire: 'ids', type: '[string]', optional: true }] }] },
+  ] } })
+  assert.deepEqual(list.map((s) => Boolean(s.writes)), [true, true, false, false], 'whole, without the optional field; not the ones to report')
+  const read = (s) => ({ text: s.json, problems: s.reports ? [s.reports] : [] })
+  assert.deepEqual(judge(list, list.map((s) => ({ ...read(s), written: JSON.parse(s.json) }))), [])
+  const wrong = judge(list, list.map((s) => ({ ...read(s), written: { ...JSON.parse(s.json), clip: undefined } })))
+  assert.equal(wrong.length, 2)
+  assert.match(wrong[0], /^Event got: .* was written as/)
+  assert.equal(judge(list, list.map(read)).length, 2, 'a writer that says nothing is caught too')
+})
+
 test('a catch-all is found where it hides a case, and only there', () => {
   const swift = 'switch effect {\ncase .gps: break // default: no\ndefault: break\n}\nswitch other {\ndefault: break\n}\n'
   assert.deepEqual(catchAlls(swift, ['effect']), [{ line: 3 }])

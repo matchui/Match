@@ -253,11 +253,15 @@ pub fn find(table: &'static [Name], name: &str) -> Option<&'static Name> {
     table.iter().find(|n| n.name == name)
 }
 
-// --- Unions: what a core tells its host outside a screen ------------------------
+// --- Messages: what a core and its host tell each other outside a screen ----------
 
-/// A closed set of messages a core sends its host, told apart by the word in `tag`
-/// (`{"e":"gps","accuracy":"high"}`). codegen writes a Swift enum and a Kotlin sealed
-/// interface from it, so an app that does not handle a message, or a word, does not build.
+/// A closed set of messages, told apart by the word in `tag` (`{"e":"gps","accuracy":"high"}`).
+/// codegen writes a Swift enum and a Kotlin sealed interface from it.
+///
+/// A union the core sends (an effect, a command) gets a reader: an app that does not handle a
+/// message, or a word, does not build. A union the host sends (an event) also gets a writer: an
+/// app can only build a message that is declared, with every field it needs. Which of the two a
+/// union is depends on the list it is written in ([`SchemaWriter::messages_both_ways`]).
 pub struct Union {
     pub name: &'static str,
     pub tag: &'static str,
@@ -266,8 +270,9 @@ pub struct Union {
 }
 
 /// One message of a [`Union`]. Field types: `double`, `int`, `bool`, `string`, an enum's
-/// name (a closed set of words), a `[Record]` list, or another union's name with an empty
-/// `wire`: that union is read from the same object.
+/// name (a closed set of words), a record's name (an object), a list of any of these
+/// (`[string]`, `[Record]`), or another union's name with an empty `wire`: that union is read
+/// from the same object.
 pub struct Case {
     pub name: &'static str,
     pub fields: &'static [Field],
@@ -280,7 +285,7 @@ impl Case {
     }
 }
 
-/// The object a list field holds.
+/// An object inside a message.
 pub struct Record {
     pub name: &'static str,
     pub fields: &'static [Field],
@@ -297,16 +302,11 @@ pub struct Messages {
 impl Messages {
     /// Whether `v` is a declared message of `union`: a known word in the tag, every required
     /// field with its type, only words of the enum, and no field the declaration lacks.
+    /// A core calls it on what it queues for the host and on what the host sends in.
     pub fn check(&self, union: &str, v: &Json) -> Result<(), String> {
         let mut known = Vec::new();
         self.check_into(union, v, &mut known)?;
-        let Json::Obj(all) = v else { return Err(format!("{union}: not an object")) };
-        for (k, _) in all {
-            if !known.contains(&k.as_str()) {
-                return Err(format!("{union}: field `{k}` is not declared"));
-            }
-        }
-        Ok(())
+        undeclared(v, &known, union)
     }
 
     fn check_into<'a>(&'a self, union: &str, v: &Json, known: &mut Vec<&'a str>) -> Result<(), String> {
@@ -326,29 +326,43 @@ impl Messages {
     }
 
     fn check_field(&self, f: &Field, v: Option<&Json>, at: &str) -> Result<(), String> {
-        let v = match v {
-            None | Some(Json::Null) if f.optional => return Ok(()),
-            None | Some(Json::Null) => return Err(format!("{at} is missing")),
-            Some(v) => v,
-        };
-        let ok = match (f.ty, v) {
-            ("double", Json::Num(n)) => n.is_finite() || f.optional,
+        match v {
+            None | Some(Json::Null) if f.optional => Ok(()),
+            None | Some(Json::Null) => Err(format!("{at} is missing")),
+            // The writers put a number nobody knows as null.
+            Some(Json::Num(n)) if f.optional && !n.is_finite() => Ok(()),
+            Some(v) => self.check_value(f.ty, v, at),
+        }
+    }
+
+    fn check_value(&self, ty: &str, v: &Json, at: &str) -> Result<(), String> {
+        if let Some(item) = ty.strip_prefix('[').and_then(|t| t.strip_suffix(']')) {
+            let Json::Arr(items) = v else { return Err(format!("{at}: {v:?} is not a {ty}")) };
+            return items.iter().try_for_each(|x| self.check_value(item, x, &format!("{at}[]")));
+        }
+        if let Some(r) = self.records.iter().find(|r| r.name == ty) {
+            for f in r.fields {
+                self.check_field(f, v.get(f.wire), &format!("{at}.{}", f.wire))?;
+            }
+            let known: Vec<&str> = r.fields.iter().map(|f| f.wire).collect();
+            return undeclared(v, &known, at);
+        }
+        let ok = match (ty, v) {
+            ("double", Json::Num(n)) => n.is_finite(),
             ("int", Json::Num(n)) => n.is_finite() && *n == (*n as i64) as f64,
             ("bool", Json::Bool(_)) | ("string", Json::Str(_)) => true,
-            (ty, Json::Arr(items)) if ty.starts_with('[') => {
-                let name = ty.trim_matches(|c| c == '[' || c == ']');
-                let r = self.records.iter().find(|r| r.name == name).ok_or_else(|| format!("{at}: no record {name}"))?;
-                for item in items {
-                    for f in r.fields {
-                        self.check_field(f, item.get(f.wire), &format!("{at}[].{}", f.wire))?;
-                    }
-                }
-                true
-            }
-            (ty, Json::Str(word)) => self.enums.iter().any(|e| e.name == ty && e.values.contains(&word.as_str())),
+            (_, Json::Str(word)) => self.enums.iter().any(|e| e.name == ty && e.values.contains(&word.as_str())),
             _ => false,
         };
-        if ok { Ok(()) } else { Err(format!("{at}: {v:?} is not a {}", f.ty)) }
+        if ok { Ok(()) } else { Err(format!("{at}: {v:?} is not a {ty}")) }
+    }
+}
+
+fn undeclared(v: &Json, known: &[&str], at: &str) -> Result<(), String> {
+    let Json::Obj(all) = v else { return Err(format!("{at}: not an object")) };
+    match all.iter().find(|(k, _)| !known.contains(&k.as_str())) {
+        Some((k, _)) => Err(format!("{at}: field `{k}` is not declared")),
+        None => Ok(()),
     }
 }
 
@@ -717,8 +731,14 @@ impl SchemaWriter {
             w.out.push('}');
         });
     }
-    /// The `messages` section (leaving out the section key).
-    pub fn messages(&mut self, m: &Messages) {
+    /// The `messages` section (leaving out the section key) of a core that only sends.
+    pub fn messages(&mut self, sent: &Messages) {
+        self.messages_both_ways(&[sent], &[]);
+    }
+    /// The `messages` section (leaving out the section key): the sets a core sends its host, and
+    /// the sets the host sends the core (their unions are marked `"from":"host"`). An app has one
+    /// namespace for all of them, so a name is declared once.
+    pub fn messages_both_ways(&mut self, sent: &[&Messages], received: &[&Messages]) {
         fn row(w: &mut SchemaWriter, name: &str, doc: &str, fields: &[Field]) {
             w.out.push('{');
             w.key("name");
@@ -731,9 +751,22 @@ impl SchemaWriter {
             w.s(doc);
             w.out.push('}');
         }
+        let all: Vec<&Messages> = sent.iter().chain(received).copied().collect();
+        let enums: Vec<&EnumDef> = all.iter().flat_map(|m| m.enums).collect();
+        let records: Vec<&Record> = all.iter().flat_map(|m| m.records).collect();
+        let unions: Vec<(&Union, bool)> = sent
+            .iter()
+            .flat_map(|m| m.unions.iter().map(|u| (u, false)))
+            .chain(received.iter().flat_map(|m| m.unions.iter().map(|u| (u, true))))
+            .collect();
+        let mut names: Vec<&str> = enums.iter().map(|e| e.name).chain(records.iter().map(|r| r.name)).chain(unions.iter().map(|u| u.0.name)).collect();
+        names.sort_unstable();
+        if let Some(twice) = names.windows(2).find(|w| w[0] == w[1]) {
+            panic!("messages: {} is declared twice", twice[0]);
+        }
         self.out.push('{');
         self.key("enums");
-        self.list(m.enums, |w, e| {
+        self.list(&enums, |w, e| {
             w.out.push('{');
             w.key("name");
             w.s(e.name);
@@ -747,10 +780,10 @@ impl SchemaWriter {
         });
         self.out.push(',');
         self.key("records");
-        self.list(m.records, |w, r| row(w, r.name, r.doc, r.fields));
+        self.list(&records, |w, r| row(w, r.name, r.doc, r.fields));
         self.out.push(',');
         self.key("unions");
-        self.list(m.unions, |w, u| {
+        self.list(&unions, |w, (u, from_host)| {
             w.out.push('{');
             w.key("name");
             w.s(u.name);
@@ -758,6 +791,11 @@ impl SchemaWriter {
             w.key("tag");
             w.s(u.tag);
             w.out.push(',');
+            if *from_host {
+                w.key("from");
+                w.s("host");
+                w.out.push(',');
+            }
             w.key("doc");
             w.s(u.doc);
             w.out.push(',');
@@ -855,5 +893,64 @@ mod tests {
         }
         assert!(read_record(ROW, "null").unwrap().is_none());
         assert!(read_record(ROW, "[]").is_err());
+    }
+
+    const TOLD: Messages = Messages {
+        enums: &[EnumDef { name: "AppMood", values: &["calm", "loud"], doc: "" }],
+        records: &[Record { name: "AppClip", fields: &[req("id", "id", "string"), opt("ms", "ms", "int")], doc: "" }],
+        unions: &[Union {
+            name: "AppEvent",
+            tag: "e",
+            doc: "",
+            cases: &[
+                Case::new("nothing", &[], ""),
+                Case::new(
+                    "got",
+                    &[req("clip", "clip", "AppClip"), req("ids", "ids", "[string]"), opt("clips", "clips", "[AppClip]"), opt("moods", "moods", "[AppMood]"), opt("lat", "lat", "double")],
+                    "",
+                ),
+            ],
+        }],
+    };
+
+    /// What a host sends in is held to the declaration all the way down, in both directions the same.
+    #[test]
+    fn a_message_is_checked_down_to_its_records_and_lists() {
+        let check = |s: &str| TOLD.check("AppEvent", &parse(s).unwrap());
+        assert_eq!(check(r#"{"e":"nothing"}"#), Ok(()));
+        assert_eq!(check(r#"{"e":"got","clip":{"id":"a","ms":4},"ids":["x"],"clips":[{"id":"b","ms":null}],"moods":["calm"],"lat":null}"#), Ok(()));
+        for (bad, says) in [
+            (r#"{"e":"gone"}"#, "`gone` is not declared"),
+            (r#"{"ids":[]}"#, "no `e`"),
+            (r#"{"e":"nothing","x":1}"#, "field `x` is not declared"),
+            (r#"{"e":"got","ids":[]}"#, "got.clip is missing"),
+            (r#"{"e":"got","clip":"a","ids":[]}"#, "clip.id is missing"),
+            (r#"{"e":"got","clip":{"id":"a","MS":4},"ids":[]}"#, "field `MS` is not declared"),
+            (r#"{"e":"got","clip":{"id":"a"},"ids":[1]}"#, "ids[]"),
+            (r#"{"e":"got","clip":{"id":"a"},"ids":"x"}"#, "is not a [string]"),
+            (r#"{"e":"got","clip":{"id":"a"},"ids":[],"clips":[{"ms":4}]}"#, "clips[].id is missing"),
+            (r#"{"e":"got","clip":{"id":"a","ms":4.5},"ids":[]}"#, "is not a int"),
+            (r#"{"e":"got","clip":{"id":"a"},"ids":[],"moods":["shy"]}"#, "is not a AppMood"),
+        ] {
+            let e = check(bad).expect_err(bad);
+            assert!(e.contains(says), "{bad}: {e}");
+        }
+    }
+
+    #[test]
+    fn the_schema_says_who_sends_a_union() {
+        const SENT: Messages = Messages { enums: &[], records: &[], unions: &[Union { name: "AppEffect", tag: "e", doc: "", cases: &[] }] };
+        let mut w = SchemaWriter { out: String::new() };
+        w.messages_both_ways(&[&SENT], &[&TOLD]);
+        let j = parse(&w.out).unwrap();
+        let from: Vec<_> = j.arr("unions").iter().map(|u| (u.str("name"), u.str("from"))).collect();
+        assert_eq!(from, [(Some("AppEffect"), None), (Some("AppEvent"), Some("host"))]);
+        assert_eq!((j.arr("enums").len(), j.arr("records").len()), (1, 1));
+    }
+
+    #[test]
+    #[should_panic(expected = "is declared twice")]
+    fn a_name_is_declared_once() {
+        SchemaWriter { out: String::new() }.messages_both_ways(&[&TOLD], &[&TOLD]);
     }
 }
