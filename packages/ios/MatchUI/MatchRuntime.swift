@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import JavaScriptCore
 
@@ -26,6 +27,59 @@ public extension MatchCoreSession {
     }
 }
 
+/// Notices a pushed bundle that never comes back from a call.
+///
+/// iOS gives an app no public way to stop JavaScript that is running (the one JavaScriptCore has is private, and Apple
+/// refuses apps that use it). So a bundle that loops forever still freezes the app that once. But a note of it is on disk
+/// by then: when the person, or the system, has ended the app, the next launch finds the note and does not run that build
+/// again. A call that is only slow takes its note back when it ends.
+final class MatchHangGuard: @unchecked Sendable {
+    /// How long a call may take before it is noted. Long for any screen, short of the moment the system steps in.
+    static let limit: TimeInterval = 3
+    private static let queue = DispatchQueue(label: "match.hang-guard", qos: .userInitiated)
+    private static let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+        .appendingPathComponent("match-hung", isDirectory: true)
+
+    private let lock = NSLock()
+    private let note: URL
+    private var ended = false
+    private var noted = false
+
+    private init(_ note: URL) { self.note = note }
+
+    private static func file(_ sha256: String) -> URL? { folder?.appendingPathComponent(sha256) }
+
+    /// Whether an earlier run ended inside a call to this build.
+    static func hung(_ sha256: String) -> Bool {
+        file(sha256).map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+    }
+
+    /// Runs `body`, a call into the build with this SHA-256; nil (the copy compiled into the app) is not watched.
+    @inline(__always)
+    static func watch<T>(_ sha256: String?, _ body: () throws -> T) rethrows -> T {
+        guard let sha256, let note = file(sha256) else { return try body() }
+        let call = MatchHangGuard(note)
+        queue.asyncAfter(deadline: .now() + limit) { [weak call] in call?.write() }
+        defer { call.end() }
+        return try body()
+    }
+
+    private func write() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !ended, let folder = Self.folder else { return }
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        noted = FileManager.default.createFile(atPath: note.path, contents: nil)
+    }
+
+    private func end() {
+        lock.lock()
+        defer { lock.unlock() }
+        ended = true
+        if noted { try? FileManager.default.removeItem(at: note) }
+    }
+}
+
 /// High-performance JavaScriptCore runner for any compiled Match JSX bundle (`globalThis.__MATCH_BUNDLE__`).
 /// Uses direct JSC C-API (`JSObjectRef`) decoding to bypass `JSON.stringify` + UTF-8 copy + `JSONDecoder`
 /// whenever the bundle exposes `session.screenObject()`, falling back to `screenJson()` for older bundles.
@@ -35,6 +89,8 @@ public final class MatchJSXRuntime: MatchCoreSession {
     public nonisolated(unsafe) static var envProvider: () -> String = { "" }
 
     private let ctx: JSContext
+    /// The SHA-256 of a pushed bundle, whose calls are watched (`MatchHangGuard`); nil for the app's own copy.
+    private let pushedSha: String?
     private let session: JSValue
     private let ctxRef: JSContextRef
     private let sessionObj: JSObjectRef
@@ -73,19 +129,22 @@ public final class MatchJSXRuntime: MatchCoreSession {
     // validation) keep independent VMs so they don't contend with UI work.
     @MainActor private static let screenVM = JSVirtualMachine()
 
-    public convenience init(script: String, expectedId: String? = nil, locale: String? = nil, initialUpdate: Bool = true) throws {
-        try self.init(script: script, expectedId: expectedId, locale: locale, initialUpdate: initialUpdate, vm: JSVirtualMachine())
+    /// `pushed`: the script came over the air, so its calls are watched (`MatchHangGuard`).
+    public convenience init(script: String, expectedId: String? = nil, locale: String? = nil, initialUpdate: Bool = true, pushed: Bool = false) throws {
+        try self.init(script: script, expectedId: expectedId, locale: locale, initialUpdate: initialUpdate, pushed: pushed, vm: JSVirtualMachine())
     }
 
-    private init(script: String, expectedId: String?, locale: String?, initialUpdate: Bool, vm: JSVirtualMachine?) throws {
+    private init(script: String, expectedId: String?, locale: String?, initialUpdate: Bool, pushed: Bool, vm: JSVirtualMachine?) throws {
         guard let vm, let ctx = JSContext(virtualMachine: vm) else {
             throw NSError(domain: "MatchKit", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to create JSContext"])
         }
         self.ctx = ctx
+        let sha = pushed ? SHA256.hash(data: Data(script.utf8)).map { String(format: "%02x", $0) }.joined() : nil
+        self.pushedSha = sha
         self.dataBindings = MatchBundleMeta.read(script).data
         var bootErr: String?
         ctx.exceptionHandler = { _, ex in bootErr = Self.formatException(ex) }
-        ctx.evaluateScript(script)
+        MatchHangGuard.watch(sha) { _ = ctx.evaluateScript(script) }
         if let bootErr {
             throw NSError(domain: "MatchKit", code: 2, userInfo: [NSLocalizedDescriptionKey: bootErr])
         }
@@ -97,7 +156,7 @@ public final class MatchJSXRuntime: MatchCoreSession {
         if let expectedId, let actualId = bundle.objectForKeyedSubscript("id")?.toString(), actualId != expectedId {
             throw NSError(domain: "MatchKit", code: 4, userInfo: [NSLocalizedDescriptionKey: "Bundle id mismatch: expected \(expectedId), got \(actualId)"])
         }
-        guard let sess = bundle.invokeMethod("createSession", withArguments: []), !sess.isUndefined, !sess.isNull, bootErr == nil,
+        guard let sess = MatchHangGuard.watch(sha, { bundle.invokeMethod("createSession", withArguments: []) }), !sess.isUndefined, !sess.isNull, bootErr == nil,
               let ctxRef = ctx.jsGlobalContextRef,
               let sessObj = JSValueToObject(ctxRef, sess.jsValueRef, nil) else {
             throw NSError(domain: "MatchKit", code: 3, userInfo: [NSLocalizedDescriptionKey: bootErr ?? "Missing __MATCH_BUNDLE__.createSession"])
@@ -155,7 +214,7 @@ public final class MatchJSXRuntime: MatchCoreSession {
 
     /// Smoke-validates that a freshly downloaded bundle evaluates, creates a session, and renders a decodable `MatchScreen`.
     public static func validateBundle(code: String, expectedId: String) -> Bool {
-        guard let rt = try? MatchJSXRuntime(script: code, expectedId: expectedId, initialUpdate: false) else { return false }
+        guard let rt = try? MatchJSXRuntime(script: code, expectedId: expectedId, initialUpdate: false, pushed: true) else { return false }
         let ok = rt.screen(part: "") != nil
         return ok && !rt.hasFaulted
     }
@@ -166,14 +225,14 @@ public final class MatchJSXRuntime: MatchCoreSession {
     @MainActor
     public static func load(screenId: String, locale: String? = nil) -> MatchJSXRuntime? {
         let store = MatchBundleStore.shared
-        let candidates: [(() -> String?, () -> Void)] = [
-            ({ MatchPatchStore.shared.source(for: screenId) }, { MatchPatchStore.shared.clear() }),
-            ({ store.cachedSource(for: screenId) }, { store.quarantineCached(id: screenId) }),
-            ({ store.bundledSource(for: screenId) }, {}),
+        let candidates: [(source: () -> String?, onBad: () -> Void, pushed: Bool)] = [
+            ({ MatchPatchStore.shared.source(for: screenId) }, { MatchPatchStore.shared.clear() }, true),
+            ({ store.cachedSource(for: screenId) }, { store.quarantineCached(id: screenId) }, true),
+            ({ store.bundledSource(for: screenId) }, {}, false),
         ]
-        for (source, onBad) in candidates {
+        for (source, onBad, pushed) in candidates {
             guard let code = source() else { continue }
-            if let rt = try? MatchJSXRuntime(script: code, expectedId: screenId, locale: locale, initialUpdate: false, vm: screenVM),
+            if let rt = try? MatchJSXRuntime(script: code, expectedId: screenId, locale: locale, initialUpdate: false, pushed: pushed, vm: screenVM),
                rt.screen(part: "") != nil, !rt.hasFaulted {
                 rt.onFault = { Task { @MainActor in onBad() } }
                 do {
@@ -208,7 +267,7 @@ public final class MatchJSXRuntime: MatchCoreSession {
     @inline(__always)
     private func drainMicrotasks() {
         if let noopFn {
-            _ = JSObjectCallAsFunction(ctxRef, noopFn, nil, 0, nil, nil)
+            _ = MatchHangGuard.watch(pushedSha, { JSObjectCallAsFunction(ctxRef, noopFn, nil, 0, nil, nil) })
         } else {
             _ = ctx.evaluateScript("void 0")
         }
@@ -255,10 +314,10 @@ public final class MatchJSXRuntime: MatchCoreSession {
         if let updateFn {
             var arg: JSValueRef? = makeJSString(factsJson)
             var ex: JSValueRef?
-            _ = JSObjectCallAsFunction(ctxRef, updateFn, sessionObj, 1, &arg, &ex)
+            _ = MatchHangGuard.watch(pushedSha, { JSObjectCallAsFunction(ctxRef, updateFn, sessionObj, 1, &arg, &ex) })
             if ex != nil { reportException(ex) }
         } else {
-            _ = session.invokeMethod("update", withArguments: [factsJson])
+            _ = MatchHangGuard.watch(pushedSha, { session.invokeMethod("update", withArguments: [factsJson]) })
         }
     }
 
@@ -274,11 +333,11 @@ public final class MatchJSXRuntime: MatchCoreSession {
         if let updateFn {
             var arg: JSValueRef? = makeJSString(factsJSON)
             var ex: JSValueRef?
-            let res = JSObjectCallAsFunction(ctxRef, updateFn, sessionObj, 1, &arg, &ex)
+            let res = MatchHangGuard.watch(pushedSha, { JSObjectCallAsFunction(ctxRef, updateFn, sessionObj, 1, &arg, &ex) })
             if ex != nil { reportException(ex); return false }
             return !hasFaulted && (res.map { JSValueToBoolean(ctxRef, $0) } ?? true)
         }
-        let ok = session.invokeMethod("update", withArguments: [factsJSON])?.toBool() ?? false
+        let ok = MatchHangGuard.watch(pushedSha, { session.invokeMethod("update", withArguments: [factsJSON]) })?.toBool() ?? false
         return !hasFaulted && ok
     }
 
@@ -286,7 +345,7 @@ public final class MatchJSXRuntime: MatchCoreSession {
     public func setConfig(key: String, json: String) -> Bool {
         guard !hasFaulted else { return false }
         if key == "host", !dataBindings.isEmpty { noteSubject(json) }
-        return session.invokeMethod("setConfig", withArguments: [key, json])?.toBool() ?? false
+        return MatchHangGuard.watch(pushedSha, { session.invokeMethod("setConfig", withArguments: [key, json]) })?.toBool() ?? false
     }
 
     /// The screen's subject, for bindings that name it (`$subject.id`).
@@ -308,7 +367,7 @@ public final class MatchJSXRuntime: MatchCoreSession {
         sentDataKey = key
         let json = MatchData.shared.bindingsJSON(dataBindings, subject: dataSubject)
         guard json != sentData else { return }
-        if session.invokeMethod("setConfig", withArguments: ["data", json])?.toBool() == true { sentData = json }
+        if MatchHangGuard.watch(pushedSha, { session.invokeMethod("setConfig", withArguments: ["data", json]) })?.toBool() == true { sentData = json }
     }
 
     @discardableResult
@@ -317,11 +376,11 @@ public final class MatchJSXRuntime: MatchCoreSession {
         if let eventFn {
             var arg: JSValueRef? = makeJSString(json)
             var ex: JSValueRef?
-            let res = JSObjectCallAsFunction(ctxRef, eventFn, sessionObj, 1, &arg, &ex)
+            let res = MatchHangGuard.watch(pushedSha, { JSObjectCallAsFunction(ctxRef, eventFn, sessionObj, 1, &arg, &ex) })
             if ex != nil { reportException(ex) }
             ok = res.map { JSValueToBoolean(ctxRef, $0) } ?? false
         } else {
-            ok = session.invokeMethod("event", withArguments: [json])?.toBool() ?? false
+            ok = MatchHangGuard.watch(pushedSha, { session.invokeMethod("event", withArguments: [json]) })?.toBool() ?? false
         }
         drainMicrotasks()
         return ok
@@ -333,11 +392,11 @@ public final class MatchJSXRuntime: MatchCoreSession {
         if let advanceFn {
             var arg: JSValueRef? = JSValueMakeNumber(ctxRef, ms)
             var ex: JSValueRef?
-            let res = JSObjectCallAsFunction(ctxRef, advanceFn, sessionObj, 1, &arg, &ex)
+            let res = MatchHangGuard.watch(pushedSha, { JSObjectCallAsFunction(ctxRef, advanceFn, sessionObj, 1, &arg, &ex) })
             if ex != nil { reportException(ex) }
             ok = res.map { JSValueToBoolean(ctxRef, $0) } ?? false
         } else {
-            ok = session.invokeMethod("advance", withArguments: [ms])?.toBool() ?? false
+            ok = MatchHangGuard.watch(pushedSha, { session.invokeMethod("advance", withArguments: [ms]) })?.toBool() ?? false
         }
         drainMicrotasks()
         return ok
@@ -346,11 +405,11 @@ public final class MatchJSXRuntime: MatchCoreSession {
     public func nextTimerMs() -> Double {
         if let nextTimerMsFn {
             var ex: JSValueRef?
-            let res = JSObjectCallAsFunction(ctxRef, nextTimerMsFn, sessionObj, 0, nil, &ex)
+            let res = MatchHangGuard.watch(pushedSha, { JSObjectCallAsFunction(ctxRef, nextTimerMsFn, sessionObj, 0, nil, &ex) })
             if ex != nil { reportException(ex) }
             return res.map { JSValueToNumber(ctxRef, $0, nil) } ?? -1
         }
-        return session.invokeMethod("nextTimerMs", withArguments: [])?.toDouble() ?? -1
+        return MatchHangGuard.watch(pushedSha, { session.invokeMethod("nextTimerMs", withArguments: []) })?.toDouble() ?? -1
     }
 
     @discardableResult
@@ -360,11 +419,11 @@ public final class MatchJSXRuntime: MatchCoreSession {
         if let tapFn {
             var args: [JSValueRef?] = [makeJSString(action), makeJSString(arg)]
             var ex: JSValueRef?
-            let res = JSObjectCallAsFunction(ctxRef, tapFn, sessionObj, 2, &args, &ex)
+            let res = MatchHangGuard.watch(pushedSha, { JSObjectCallAsFunction(ctxRef, tapFn, sessionObj, 2, &args, &ex) })
             if ex != nil { reportException(ex) }
             ok = res.map { JSValueToBoolean(ctxRef, $0) } ?? false
         } else {
-            ok = session.invokeMethod("tap", withArguments: [action, arg])?.toBool() ?? false
+            ok = MatchHangGuard.watch(pushedSha, { session.invokeMethod("tap", withArguments: [action, arg]) })?.toBool() ?? false
         }
         drainMicrotasks()
         return ok
@@ -376,7 +435,7 @@ public final class MatchJSXRuntime: MatchCoreSession {
 
     public func screenJSON(_ part: String) -> Data {
         guard !hasFaulted,
-              let str = session.invokeMethod("screenJson", withArguments: [part])?.toString(),
+              let str = MatchHangGuard.watch(pushedSha, { session.invokeMethod("screenJson", withArguments: [part]) })?.toString(),
               !hasFaulted else {
             return Data()
         }
@@ -394,7 +453,7 @@ public final class MatchJSXRuntime: MatchCoreSession {
         if let screenObjectFn {
             var arg: JSValueRef? = makeJSString(part)
             var ex: JSValueRef?
-            guard let res = JSObjectCallAsFunction(ctxRef, screenObjectFn, sessionObj, 1, &arg, &ex) else {
+            guard let res = MatchHangGuard.watch(pushedSha, { JSObjectCallAsFunction(ctxRef, screenObjectFn, sessionObj, 1, &arg, &ex) }) else {
                 if ex != nil { reportException(ex) }
                 let msg = "Empty screenObject"
                 lastDecodeError = msg
@@ -430,7 +489,7 @@ public final class MatchJSXRuntime: MatchCoreSession {
         }
 
         // Fallback path for bundles without screenObject()
-        guard let json = session.invokeMethod("screenJson", withArguments: [part])?.toString(),
+        guard let json = MatchHangGuard.watch(pushedSha, { session.invokeMethod("screenJson", withArguments: [part]) })?.toString(),
               let data = json.data(using: .utf8) else {
             let msg = "Empty screenJson"
             lastDecodeError = msg
@@ -457,23 +516,23 @@ public final class MatchJSXRuntime: MatchCoreSession {
     public func drainCommandsJson() -> String {
         if let commandsJsonFn {
             var ex: JSValueRef?
-            if let res = JSObjectCallAsFunction(ctxRef, commandsJsonFn, sessionObj, 0, nil, &ex),
+            if let res = MatchHangGuard.watch(pushedSha, { JSObjectCallAsFunction(ctxRef, commandsJsonFn, sessionObj, 0, nil, &ex) }),
                let s = MatchJSCDecoder.jsString(ctxRef, res) {
                 return s
             }
             if ex != nil { reportException(ex) }
             return "[]"
         }
-        return session.invokeMethod("commandsJson", withArguments: [])?.toString() ?? "[]"
+        return MatchHangGuard.watch(pushedSha, { session.invokeMethod("commandsJson", withArguments: []) })?.toString() ?? "[]"
     }
 
     public func stateJson() -> String? {
-        session.invokeMethod("stateJson", withArguments: [])?.toString()
+        MatchHangGuard.watch(pushedSha, { session.invokeMethod("stateJson", withArguments: []) })?.toString()
     }
 
     @discardableResult
     public func restore(stateJson: String) -> Bool {
-        session.invokeMethod("restore", withArguments: [stateJson])?.toBool() ?? false
+        MatchHangGuard.watch(pushedSha, { session.invokeMethod("restore", withArguments: [stateJson]) })?.toBool() ?? false
     }
 }
 

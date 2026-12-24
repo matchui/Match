@@ -6,17 +6,23 @@
 //
 // Strings cross as UTF-16, what both sides hold: JNI's own "UTF" functions speak a modified UTF-8 that breaks emoji.
 //
-// No memory limit and no time limit, and 512 KB of JavaScript stack.
+// A bundle may come over the air, so what it can take is bounded: 64 MB of memory, 512 KB of JavaScript stack, and 2 s
+// of processor time for one call and the promise callbacks it sets off. Processor time, not the clock: a phone that is
+// busy elsewhere, or an app frozen in the middle of a call, is not the bundle's doing. A session that ran out of time
+// stopped halfway through something, so it answers every later call with that error.
 
 #include <jni.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "quickjs.h"
 
 #define STACK_SIZE (512 * 1024)
+#define MEMORY_LIMIT (64u * 1024 * 1024)
+#define CALL_LIMIT_NS (2ll * 1000 * 1000 * 1000)
 #define MAX_JOBS 10000
 #define JNI(type, name) JNIEXPORT type JNICALL Java_match_MatchQuickJs_##name
 
@@ -31,15 +37,32 @@ typedef struct {
     JSContext *ctx;
     JSValue bundle, session, error;
     JSValue methods[METHODS]; // undefined when the session has none
+    int64_t deadline;
+    bool expired;
 } Engine;
 
 static Engine *engine(jlong handle) { return (Engine *)(intptr_t)handle; }
+
+static int64_t cpu_ns(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+    return (int64_t)t.tv_sec * 1000 * 1000 * 1000 + t.tv_nsec;
+}
+
+/* quickjs asks every ten thousand steps or so, and in long regular expressions. Its error cannot be caught in JavaScript. */
+static int out_of_time(JSContext *ctx, void *opaque) {
+    (void)ctx;
+    Engine *e = opaque;
+    if (!e->expired && cpu_ns() >= e->deadline) e->expired = true;
+    return e->expired;
+}
 
 /* The stack limit counts from where the thread is now: a bundle may boot on one thread, deep in a call, and run on
    another. Every way in goes through here. */
 static Engine *enter(jlong handle) {
     Engine *e = engine(handle);
     JS_UpdateStackTop(e->rt);
+    e->deadline = cpu_ns() + CALL_LIMIT_NS;
     return e;
 }
 
@@ -47,16 +70,21 @@ static Engine *enter(jlong handle) {
 static void keep_error(Engine *e) {
     JS_FreeValue(e->ctx, e->error);
     e->error = JS_GetException(e->ctx);
+    if (e->expired && JS_IsObject(e->error)) { // "interrupted" says too little; its stack stays
+        JS_DefinePropertyValueStr(e->ctx, e->error, "message", JS_NewString(e->ctx, "the bundle ran for more than 2 s"),
+                                  JS_PROP_C_W_E);
+    }
 }
 
 /* Promise callbacks and awaits set off by the last call. What they throw belongs to their promise, not to the call. A
    screen that never stops queueing goes on at the next call instead of hanging this one. */
 static void run_jobs(Engine *e) {
     JSContext *ctx;
-    for (int i = 0; i < MAX_JOBS; i++) {
+    for (int i = 0; i < MAX_JOBS && !e->expired; i++) {
         int r = JS_ExecutePendingJob(e->rt, &ctx);
         if (r == 0) return;
-        if (r < 0) JS_FreeValue(ctx, JS_GetException(ctx));
+        if (r < 0 && e->expired) keep_error(e); // running out of time is the call's, whoever caused it
+        else if (r < 0) JS_FreeValue(ctx, JS_GetException(ctx));
     }
 }
 
@@ -98,10 +126,18 @@ static JSValue call(Engine *e, int method, int argc, JSValue *args) {
     JSValue r = JS_EXCEPTION;
     bool ready = true;
     for (int i = 0; i < argc; i++) ready = ready && !JS_IsException(args[i]);
+    if (e->expired) { // the error that is kept already says so
+        for (int i = 0; i < argc; i++) JS_FreeValue(e->ctx, args[i]);
+        return r;
+    }
     if (ready) r = JS_Call(e->ctx, e->methods[method], e->session, argc, (JSValueConst *)args);
     if (JS_IsException(r)) keep_error(e);
     for (int i = 0; i < argc; i++) JS_FreeValue(e->ctx, args[i]);
     run_jobs(e);
+    if (e->expired && !JS_IsException(r)) {
+        JS_FreeValue(e->ctx, r);
+        r = JS_EXCEPTION;
+    }
     return r;
 }
 
@@ -113,6 +149,8 @@ JNI(jlong, nativeCreate)(JNIEnv *env, jclass cls) {
     e->rt = JS_NewRuntime();
     if (!e->rt) { free(e); return 0; }
     JS_SetMaxStackSize(e->rt, STACK_SIZE);
+    JS_SetMemoryLimit(e->rt, MEMORY_LIMIT);
+    JS_SetInterruptHandler(e->rt, out_of_time, e);
     e->ctx = JS_NewContext(e->rt);
     if (!e->ctx) { JS_FreeRuntime(e->rt); free(e); return 0; }
     e->bundle = e->session = e->error = JS_UNDEFINED;
@@ -143,6 +181,7 @@ JNI(jint, nativeStart)(JNIEnv *env, jclass cls, jlong handle, jbyteArray code, j
     r = JS_Eval(ctx, source, (size_t)n, file, JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_STRICT);
     if (JS_IsException(r)) goto done;
     run_jobs(e);
+    if (e->expired) goto done;
 
     global = JS_GetGlobalObject(ctx);
     e->bundle = JS_GetPropertyStr(ctx, global, "__matchBundle");
@@ -169,10 +208,10 @@ JNI(jint, nativeStart)(JNIEnv *env, jclass cls, jlong handle, jbyteArray code, j
         if (JS_IsException(e->methods[i])) goto done;
     }
     run_jobs(e);
-    ok = 1;
+    if (!e->expired) ok = 1;
 
 done:
-    if (ok < 0) keep_error(e);
+    if (ok < 0 && JS_HasException(ctx)) keep_error(e); // out of time in a promise callback: kept already
     if (name) JS_FreeCString(ctx, name);
     js_free(ctx, source);
     JS_FreeValue(ctx, r);

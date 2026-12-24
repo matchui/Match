@@ -133,9 +133,7 @@ state.
 - A collection the store refuses leaves the bundle without it: gate on `canData`, and draw a way to
   do without (a number to call).
 - Revoke a bad build. A phone sees that at its next manifest check, not at once.
-- What is missing for features people depend on: **a signature** on the manifest (integrity today is
-  a SHA-256 from the same server, over HTTPS) and **staged rollout** (a build is offered to everyone
-  who satisfies it). Both belong in `packages/server` and the two bundle stores.
+- Sign the builds and send a new one to a few phones first: [PUSH_SAFETY.md](PUSH_SAFETY.md).
 - Keep a safety feature's first version in the app, so that the copy to fall back to has it.
 
 ## The stores' rules

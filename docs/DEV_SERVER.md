@@ -113,8 +113,11 @@ The loop: shake, describe or mark up, let the agent edit the screen, the phone r
   `refreshIfStale(baseUrl, force, validate, onBundleUpdated)`. Pass `validate` on Android: without it a bundle is
   only checked for being non-empty.
   Both refresh from `<baseURL>/<manifestPath>` (default `api/match-bundles/manifest`, served by `@matchui/server`).
-  - A bundle whose SHA-256 or validator check fails is never used.
-  - A bundle that throws at runtime is quarantined, and the screen falls back to the compiled-in copy.
+  - First say whose bundles the app takes, at launch: `MatchTrust.keys(…)`. Until then nothing pushed is fetched or run
+    ([PUSH_SAFETY.md](PUSH_SAFETY.md)).
+  - A bundle whose SHA-256, signature or validator check fails is never used.
+  - A bundle that throws at runtime is quarantined, and the screen falls back to the compiled-in copy. On Android the
+    app does this in `MVBundleView.onFault`.
 - Set `MatchPatchStore.validator` (usually the same smoke-boot as OTA).
   - Wire `AppDevFeedback.onPatch` to `MatchPatchStore.apply` and `onPatchRevert` to `clear`.
   - Pass `onBundleUpdated` to `MatchPatchStore.clearIfSuperseded` so a patch goes away once OTA ships it.

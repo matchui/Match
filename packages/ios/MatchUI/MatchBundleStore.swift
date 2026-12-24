@@ -1,6 +1,65 @@
 import CryptoKit
 import Foundation
 
+/// Whose pushed bundles this app runs. The app decides, once, at launch and before any bundle loads:
+///
+///     try MatchTrust.keys(["MFkw…"])     // only builds signed with your key (`match sign`)
+///     MatchTrust.acceptUnsigned()        // whatever the server sends
+///
+/// Until it does, nothing pushed is fetched or run, and the app shows the bundles compiled into it, which are never
+/// checked: they came with the app. Its Kotlin twin is MatchTrust.kt. docs/PUSH_SAFETY.md
+@MainActor
+public enum MatchTrust {
+    private enum Policy {
+        case undecided, anyone
+        case keys([P256.Signing.PublicKey])
+    }
+
+    private static var policy = Policy.undecided
+    /// Builds that passed, so that a screen that opens often is checked once.
+    private static var passed: Set<String> = []
+
+    /// Only builds signed by one of these: public keys as `match sign --new-key` prints them. Give two while moving to
+    /// a new key. Throws on a key it cannot read, so that a typing mistake shows at launch and not as updates that
+    /// quietly never come.
+    public static func keys(_ publicKeys: [String]) throws {
+        guard !publicKeys.isEmpty else { throw CocoaError(.formatting) }
+        let read = try publicKeys.map { text in
+            guard let der = Data(base64Encoded: text.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+                throw CocoaError(.formatting)
+            }
+            return try P256.Signing.PublicKey(derRepresentation: der)
+        }
+        policy = .keys(read)
+        passed = []
+    }
+
+    /// Runs whatever the server sends, checked only for having arrived whole.
+    public static func acceptUnsigned() { policy = .anyone }
+
+    static var decided: Bool { if case .undecided = policy { false } else { true } }
+
+    /// Whether the build of screen `id` whose bytes hash to `sha256` may run here. The caller has hashed the bytes.
+    static func accepts(id: String, sha256: String, signatures: [String]) -> Bool {
+        switch policy {
+        case .undecided: return false
+        case .anyone: return true
+        case .keys(let keys):
+            let name = "\(id).\(sha256)"
+            if passed.contains(name) { return true }
+            // The text is `signedText` in packages/server/signing.mjs.
+            let text = Data("match-bundle-v1\n\(id)\n\(sha256)".utf8)
+            let ok = signatures.prefix(4).contains { s in
+                guard let der = Data(base64Encoded: s),
+                      let sig = try? P256.Signing.ECDSASignature(derRepresentation: der) else { return false }
+                return keys.contains { $0.isValidSignature(sig, for: text) }
+            }
+            if ok { passed.insert(name) }
+            return ok
+        }
+    }
+}
+
 /// Generic PWA-style prebuilt + OTA cache store for Match JSX bundles.
 ///
 /// Offline-first: every screen ships a compiled-in bundle in `Bundle.main` so
@@ -13,6 +72,8 @@ import Foundation
 /// each bundle that this app satisfies (`requires`, see `MatchHost`). The app checks again itself:
 /// before it stores a download, and before it loads a cached one, since an app update changes
 /// what it satisfies. A build the server revoked, or no longer offers, is dropped.
+///
+/// Whose builds it takes at all is the app's to say, once at launch: `MatchTrust`.
 @MainActor
 public final class MatchBundleStore: ObservableObject {
     public static let shared = MatchBundleStore()
@@ -32,6 +93,8 @@ public final class MatchBundleStore: ObservableObject {
 
     private static let manifestAttemptKey = "matchBundles.manifest.lastRefreshAttempt"
     private static let manifestETagKey = "matchBundles.manifest.etag"
+    private static let bucketKey = "matchBundles.rollout.bucket"
+    private static func sigsKey(_ id: String) -> String { "matchBundles.\(id).sigs" }
     private static func shaKey(_ id: String) -> String { "matchBundles.\(id).sha256" }
 
     private var refreshing = false
@@ -41,6 +104,8 @@ public final class MatchBundleStore: ObservableObject {
         let bundles: [BundleEntry]
         /// SHA-256 of builds pulled back; absent from servers older than targeting.
         let revoked: [String]?
+        /// Screens with a newer build that is still rolling out and not for this phone yet: what it holds stays.
+        let waiting: [String]?
     }
 
     private struct RequiresWire: Decodable {
@@ -67,6 +132,8 @@ public final class MatchBundleStore: ObservableObject {
         let built: Int64?
         let sha256: String
         let url: String
+        /// One signature per key the build was signed with; see `MatchTrust`.
+        let sigs: [String]?
         let requires: RequiresWire?
     }
 
@@ -120,7 +187,8 @@ public final class MatchBundleStore: ObservableObject {
     /// copy. An older or same-age cache is deleted: it was fetched before this app was built (or
     /// from a server behind it) and would hide the screens this build ships.
     public func cachedSource(for id: String) -> String? {
-        guard otaEnabled else { return nil }
+        // Until the app says whom it trusts, nothing pushed runs, and nothing is thrown away either.
+        guard otaEnabled, MatchTrust.decided else { return nil }
         guard let url = Self.cachedURL(for: id),
               let data = try? Data(contentsOf: url),
               let text = String(data: data, encoding: .utf8),
@@ -129,6 +197,20 @@ public final class MatchBundleStore: ObservableObject {
         }
         guard Self.builtStamp(text) > bundledStamp(for: id) else {
             dropCached(id: id)
+            return nil
+        }
+        // Fetched before the app asked for signatures, signed by a key it gave up, or changed on disk; or it never came
+        // back from a call the last time it ran. The ETag goes too, or an unchanged manifest would never bring the build
+        // back with its signature.
+        let sha = Self.sha256Hex(data)
+        guard MatchTrust.accepts(id: id, sha256: sha, signatures: UserDefaults.standard.stringArray(forKey: Self.sigsKey(id)) ?? []) else {
+            NSLog("[Match] cached %@ dropped: not signed by a key this app trusts", id)
+            quarantineCached(id: id)
+            return nil
+        }
+        if MatchHangGuard.hung(sha) {
+            NSLog("[Match] cached %@ dropped: the app was stopped while it hung", id)
+            quarantineCached(id: id)
             return nil
         }
         // Fetched by an app that satisfied it; this one (after an update, or with a verb gone) may not.
@@ -152,6 +234,15 @@ public final class MatchBundleStore: ObservableObject {
     private func dropCached(id: String) {
         if let url = Self.cachedURL(for: id) { try? FileManager.default.removeItem(at: url) }
         UserDefaults.standard.removeObject(forKey: Self.shaKey(id))
+        UserDefaults.standard.removeObject(forKey: Self.sigsKey(id))
+    }
+
+    /// Which hundredth of the phones this one is, for staged rollouts: drawn once per install, and says nothing else.
+    private static var bucket: Int {
+        if let held = UserDefaults.standard.object(forKey: bucketKey) as? Int, (0..<100).contains(held) { return held }
+        let drawn = Int.random(in: 0..<100)
+        UserDefaults.standard.set(drawn, forKey: bucketKey)
+        return drawn
     }
 
     /// Returns the compiled-in prebuilt JS bundle shipped inside the app binary.
@@ -177,12 +268,17 @@ public final class MatchBundleStore: ObservableObject {
             try? FileManager.default.removeItem(at: url)
         }
         UserDefaults.standard.removeObject(forKey: Self.shaKey(id))
+        UserDefaults.standard.removeObject(forKey: Self.sigsKey(id))
         UserDefaults.standard.removeObject(forKey: Self.manifestETagKey)
     }
 
     /// Checks the server manifest in the background when due, downloading and verifying any compatible updated bundles.
     public func refreshIfStale(force: Bool = false) async {
         guard otaEnabled, let baseURL, !refreshing else { return }
+        guard MatchTrust.decided else {
+            NSLog("[Match] no pushed bundles: call MatchTrust.keys(…) at launch, or MatchTrust.acceptUnsigned()")
+            return
+        }
         let defaults = UserDefaults.standard
         let now = Date().timeIntervalSince1970
         if !force && now - defaults.double(forKey: Self.manifestAttemptKey) < refreshInterval { return }
@@ -199,6 +295,7 @@ public final class MatchBundleStore: ObservableObject {
                 URLQueryItem(name: "schema", value: String(Self.supportedSchemaVersion)),
                 URLQueryItem(name: "platform", value: MatchHost.platform),
                 URLQueryItem(name: "app", value: MatchHost.appVersion),
+                URLQueryItem(name: "bucket", value: String(Self.bucket)),
             ],
             etag: etag
         ), let manifest = try? JSONDecoder().decode(ManifestResponse.self, from: manifestData) else {
@@ -208,14 +305,18 @@ public final class MatchBundleStore: ObservableObject {
         // A build pulled back, or one the server no longer offers this app, goes: the next load
         // falls back to the copy compiled into the app.
         let revoked = Set(manifest.revoked ?? [])
-        let offered = Set(manifest.bundles.map(\.id))
+        let waiting = Set(manifest.waiting ?? [])
+        let offered = Set(manifest.bundles.map(\.id)).union(waiting)
         for id in cachedIds() {
             let held = defaults.string(forKey: Self.shaKey(id))
             if !offered.contains(id) || (held.map(revoked.contains) ?? false) { dropCached(id: id) }
         }
 
+        // The ETag is kept only when nothing went wrong: a build that did not arrive, or that carries no signature this
+        // app takes yet, is asked for again next time.
+        var complete = true
         for entry in manifest.bundles where entry.minSchema <= Self.supportedSchemaVersion {
-            if revoked.contains(entry.sha256) { continue }
+            if revoked.contains(entry.sha256) || MatchHangGuard.hung(entry.sha256) { continue }
             if let requires = entry.requires?.requires, let lack = MatchHost.unmet(requires) {
                 NSLog("[Match] %@ %@ not taken: needs %@", entry.id, String(entry.sha256.prefix(12)), lack)
                 continue
@@ -228,14 +329,30 @@ public final class MatchBundleStore: ObservableObject {
             let heldSha = defaults.string(forKey: Self.shaKey(entry.id))
             let hasFile = Self.cachedURL(for: entry.id).map { FileManager.default.fileExists(atPath: $0.path) } ?? false
             if hasFile && heldSha == entry.sha256 {
+                // signed again, with another key
+                if let sigs = entry.sigs, !sigs.isEmpty { defaults.set(sigs, forKey: Self.sigsKey(entry.id)) }
                 onBundleUpdated?(entry.id, entry.sha256)
+                continue
+            }
+
+            // While a newer build rolls out, the one before it may be off the server: an older one still on offer does
+            // not replace it.
+            if hasFile, waiting.contains(entry.id),
+               let held = Self.cachedURL(for: entry.id).flatMap({ try? String(contentsOf: $0, encoding: .utf8) }),
+               Self.builtStamp(held) >= (entry.built ?? 0) { continue }
+            guard MatchTrust.accepts(id: entry.id, sha256: entry.sha256, signatures: entry.sigs ?? []) else {
+                NSLog("[Match] %@ %@ not taken: not signed by a key this app trusts", entry.id, String(entry.sha256.prefix(12)))
+                complete = false
                 continue
             }
 
             let trimmedPath = entry.url.hasPrefix("/") ? String(entry.url.dropFirst()) : entry.url
             guard let (bundleData, _) = await fetch(baseURL: baseURL, path: trimmedPath, query: [], etag: nil),
-                  Self.sha256Hex(bundleData) == entry.sha256,
-                  let code = String(data: bundleData, encoding: .utf8),
+                  Self.sha256Hex(bundleData) == entry.sha256 else {
+                complete = false
+                continue
+            }
+            guard let code = String(data: bundleData, encoding: .utf8),
                   Self.builtStamp(code) > bundledBuilt,
                   MatchHost.satisfies(MatchBundleMeta.read(code).requires),
                   validate(code: code, expectedId: entry.id),
@@ -244,17 +361,20 @@ public final class MatchBundleStore: ObservableObject {
                 continue
             }
             defaults.set(entry.sha256, forKey: Self.shaKey(entry.id))
+            defaults.set(entry.sigs ?? [], forKey: Self.sigsKey(entry.id))
             onBundleUpdated?(entry.id, entry.sha256)
         }
 
-        if let newTag {
+        if complete, let newTag {
             defaults.set(newTag, forKey: Self.manifestETagKey)
+        } else {
+            defaults.removeObject(forKey: Self.manifestETagKey)
         }
     }
 
     private func validate(code: String, expectedId: String) -> Bool {
-        if let validator { return validator(code, expectedId) }
-        guard let rt = try? MatchJSXRuntime(script: code) else { return false }
+        if let validator { return MatchHangGuard.watch(Self.sha256Hex(Data(code.utf8))) { validator(code, expectedId) } }
+        guard let rt = try? MatchJSXRuntime(script: code, pushed: true) else { return false }
         return rt.screen() != nil
     }
 
@@ -271,7 +391,7 @@ public final class MatchBundleStore: ObservableObject {
         return (data, http.value(forHTTPHeaderField: "ETag"))
     }
 
-    private static func sha256Hex(_ data: Data) -> String {
+    static func sha256Hex(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 

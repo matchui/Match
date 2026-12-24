@@ -24,7 +24,8 @@ import java.util.concurrent.ConcurrentHashMap
  * stays intact. A patch is all-or-nothing, one at a time, and expires on app
  * update, OTA supersede (matching SHA-256), runtime fault, or after 14 days.
  *
- * The app sets [validator] (smoke-boot a bundle in its runtime) once at launch.
+ * The app sets [validator] (smoke-boot a bundle in its runtime) once at launch, and says whose bundles it takes:
+ * [MatchTrust]. With keys, each entry of a patch's manifest carries `sigs` (`match sign --manifest`).
  */
 object MatchPatchStore {
     /** Checks a bundle before it is used: `(code, expectedScreenId) -> ok`. Unset, nothing validates. */
@@ -95,17 +96,24 @@ object MatchPatchStore {
         if (bundles.isEmpty()) return false
         val manifestBundles = runCatching { JSONObject(manifest).getJSONArray("bundles") }.getOrNull() ?: return false
         val shas = HashMap<String, String>()
+        val sigs = HashMap<String, List<String>>()
         for (i in 0 until manifestBundles.length()) {
             val item = manifestBundles.optJSONObject(i) ?: return false
             if (item.optInt("minSchema", 1) > supportedSchemaVersion) return false
             val id = item.optString("id", "")
             val sha = item.optString("sha256", "")
             if (id.isNotEmpty() && sha.isNotEmpty()) shas[id] = sha
+            item.optJSONArray("sigs")?.let { a -> sigs[id] = (0 until a.length()).map { a.optString(it) } }
         }
 
         val codes = LinkedHashMap<String, String>()
         for ((id, bytes) in bundles) {
             if (safeId(id) != id) return false
+            val sha = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+            if (!MatchTrust.accepts(id, sha, sigs[id].orEmpty())) {
+                runCatching { android.util.Log.w("Match", "patch $patchId refused: $id is not signed by a key this app trusts") }
+                return false
+            }
             val code = bytes.toString(Charsets.UTF_8)
             if (!validator(code, id)) return false
             codes[id] = code
