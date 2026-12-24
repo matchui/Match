@@ -152,6 +152,19 @@ let traces = graph.cover();                              // every kind of step, 
 
 Run it as one of the `rules`.
 
+## 9. What is stored is read back
+
+A session that survives a restart is written by one piece of code and read by another. `match_contract::stored` declares
+the record once: `Stored::check` holds the writer to it and `check_reader` the reader, both in debug builds. A field that
+is written and never read, or read and never written, fails the core's tests.
+
+- Destructure the session once in a function that names every field, with no `..`: a new field does not build until
+  someone says whether it is stored.
+- Test with two phones under the same random events, one killed and restored: they must end alike.
+- `damaged` and `cuts` give every small way a file can be broken. Restoring must not panic, nor refuse the rest.
+- Let the app store the core's text whole. A format of its own loses each new field.
+- Keep a file of each older format, and restore it in the tests.
+
 ## `match prove`
 
 ```
