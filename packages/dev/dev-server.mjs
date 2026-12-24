@@ -83,6 +83,7 @@ export function startDevServer(opts) {
       item.voicePath ? `- **Voice Note:** \`${item.voicePath}\` (${item.voiceSeconds || '?'}s)` : null,
       item.voiceTranscript ? `- **Voice Transcript:** ${item.voiceTranscript}` : null,
       item.voiceTranscriptError ? `- **Voice Transcript:** not available (${item.voiceTranscriptError})` : null,
+      item.replayPath ? `- **Replay:** \`${item.replayPath}\` (personal details masked). Run it: \`node match/bin/match.mjs replay ${item.replayPath}\`` : null,
       item.device?.model ? `- **Device:** ${item.device.model} (${item.device.os || ''}${screenStr ? ` · ${screenStr}` : ''})` : null,
       mc.liveReloadRev ? `- **Live Reload Rev:** r${mc.liveReloadRev}` : null,
       '',
@@ -308,6 +309,12 @@ export function startDevServer(opts) {
           voiceAbsPath = path.join(itemDir, 'voice.m4a');
           fs.writeFileSync(voiceAbsPath, Buffer.from(body.voice, 'base64'));
         }
+        let replayPath = null;
+        if (typeof body.matchReplay === 'string' && body.matchReplay.length > 0) {
+          JSON.parse(body.matchReplay);
+          replayPath = path.join(itemDir, 'replay.json');
+          fs.writeFileSync(replayPath, body.matchReplay);
+        }
         const item = {
           id,
           at: body.at || Date.now(),
@@ -319,6 +326,7 @@ export function startDevServer(opts) {
           voiceSeconds: body.voiceSeconds ?? null,
           device: body.device || {},
           matchContext: body.matchContext || null,
+          replayPath,
           resolved: false,
         };
         const md = buildAgentMarkdown(item, shotAbsPath);
@@ -328,6 +336,7 @@ export function startDevServer(opts) {
         console.log(`\n[feedback] NEW ${id} (${mc.screenId || 'native'}${mc.part ? ':' + mc.part : ''}): ${item.text || (voiceAbsPath ? '(voice note)' : '(marked screenshot)')}`);
         console.log(`           markdown: ${path.join(itemDir, 'annotation.md')}`);
         if (shotAbsPath) console.log(`           shot:     ${shotAbsPath}`);
+        if (replayPath) console.log(`           replay:   ${replayPath}`);
         if (voiceAbsPath) console.log(`           voice:    ${voiceAbsPath} (${item.voiceSeconds || '?'}s)`);
         broadcast({ type: 'feedback', item });
         if (voiceAbsPath && opts.transcribe !== false) {
