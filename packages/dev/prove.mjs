@@ -23,11 +23,11 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { isMain, loadMatchConfig } from '../config/index.mjs'
 import { checkApi } from './api-contract.mjs'
 import { loadBreaks, problems, reader } from './break.mjs'
+import { cached, compileKotlin, compileSwift, findJava, kotlinTools, run } from './toolchains.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const generator = path.resolve(here, '../codegen/build.mjs')
@@ -37,17 +37,6 @@ const ENGINE_COMMANDS = new Set(['haptic', 'share', 'toast', 'clear_error'])
 const words = (s) => s.split(/[-_:\s]+/).filter(Boolean)
 const pascal = (s) => words(s).map((w) => w[0].toUpperCase() + w.slice(1)).join('')
 const camel = (s) => { const p = pascal(s); return p[0].toLowerCase() + p.slice(1) }
-
-function run(cmd, args, opts = {}) {
-  return new Promise((resolve) => {
-    const p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], ...opts })
-    const out = [], err = []
-    p.stdout.on('data', (d) => out.push(d))
-    p.stderr.on('data', (d) => err.push(d))
-    p.on('error', (e) => resolve({ status: 127, out: '', err: String(e.message) }))
-    p.on('close', (status) => resolve({ status, out: Buffer.concat(out).toString(), err: Buffer.concat(err).toString() }))
-  })
-}
 
 function sources(dirs, ext) {
   const found = []
@@ -65,6 +54,7 @@ function sources(dirs, ext) {
 
 /** One of every command and message, each with what a reader must make of it (`writes`: and what the writer must give back). */
 export function samples(schema) {
+  /** @type {{ kind: string, type: string, json: string, at: string, reads?: string[], reports?: string, writes?: boolean }[]} */
   const list = []
   const msgs = schema.messages ?? { enums: [], records: [], unions: [] }
   const enums = new Map(msgs.enums.map((e) => [e.name, e.values]))
@@ -208,50 +198,6 @@ ${unions.map(({ name, from }) => `            "${name}" -> ${name}.decode(Json.p
 }
 `
 
-/** The Kotlin compiler Gradle already downloaded: its jars, at the newest version that has them all. */
-function kotlinTools() {
-  const base = path.join(process.env.GRADLE_USER_HOME ?? path.join(os.homedir(), '.gradle'), 'caches/modules-2/files-2.1')
-  const versions = (group, name) => { try { return fs.readdirSync(path.join(base, group, name)) } catch { return [] } }
-  const jar = (group, name, version) => {
-    const dir = path.join(base, group, name, version)
-    for (const h of fs.existsSync(dir) ? fs.readdirSync(dir) : []) { const p = path.join(dir, h, `${name}-${version}.jar`); if (fs.existsSync(p)) return p }
-    return null
-  }
-  const newest = (group, name) => versions(group, name).sort((a, b) => b.localeCompare(a, 'en', { numeric: true })).map((v) => jar(group, name, v)).find(Boolean) ?? null
-  const K = 'org.jetbrains.kotlin', X = 'org.jetbrains.kotlinx'
-  const lib = ['kotlinx-serialization-core-jvm', 'kotlinx-serialization-json-jvm'].map((n) => newest(X, n))
-  const more = [newest(X, 'kotlinx-coroutines-core-jvm'), newest('org.jetbrains', 'annotations')]
-  for (const v of versions(K, 'kotlin-compiler-embeddable').sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))) {
-    const compiler = ['kotlin-compiler-embeddable', 'kotlin-stdlib', 'kotlin-script-runtime', 'kotlin-reflect', 'kotlin-daemon-embeddable'].map((n) => jar(K, n, v) ?? (n === 'kotlin-reflect' ? newest(K, n) : null))
-    const plugin = jar(K, 'kotlin-serialization-compiler-plugin-embeddable', v)
-    if ([...compiler, ...lib, ...more, plugin].every(Boolean)) return { version: v, compiler: [...compiler, ...more], lib: [compiler[1], ...lib], plugin }
-  }
-  return null
-}
-
-function findJava() {
-  const homes = [process.env.JAVA_HOME, '/opt/homebrew/opt/openjdk@17', '/usr/local/opt/openjdk@17', '/usr/lib/jvm/java-17-openjdk-amd64'].filter(Boolean)
-  return homes.map((h) => path.join(h, 'bin/java')).find((p) => fs.existsSync(p)) ?? null
-}
-
-/** Runs `build` once for these inputs, and keeps what it wrote. */
-async function cached(ctx, name, inputs, build) {
-  const key = crypto.createHash('sha256').update(JSON.stringify(inputs)).digest('hex').slice(0, 16)
-  const dir = path.join(ctx.cache, `${name}-${key}`)
-  if (fs.existsSync(path.join(dir, 'done'))) return { dir }
-  fs.mkdirSync(ctx.cache, { recursive: true })
-  const tmp = fs.mkdtempSync(path.join(ctx.cache, `${name}-tmp-`))
-  const error = await build(tmp)
-  if (error) { fs.rmSync(tmp, { recursive: true, force: true }); return { error } }
-  fs.writeFileSync(path.join(tmp, 'done'), '')
-  try { fs.renameSync(tmp, dir) } catch { fs.rmSync(tmp, { recursive: true, force: true }) } // another run was first
-  // The schema moves on: only the newest few are worth keeping.
-  const old = fs.readdirSync(ctx.cache).filter((d) => d.startsWith(name + '-') && !d.includes('-tmp-'))
-    .map((d) => path.join(ctx.cache, d)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)
-  for (const d of old.slice(4)) fs.rmSync(d, { recursive: true, force: true })
-  return { dir }
-}
-
 async function emitSchema(ctx, target, out) {
   const args = [generator, 'emit', target, ctx.cfg.schema, out]
   if (target === 'kotlin') args.push('--package', ctx.kotlinPackage)
@@ -363,15 +309,13 @@ export const CHECKS = {
   async swift(ctx) {
     const swiftc = process.env.SWIFTC ?? 'swiftc'
     if ((await run(swiftc, ['--version'])).status) return { skipped: 'no Swift compiler here' }
-    const built = await cached(ctx, 'swift', [ctx.schemaText, generatorText(), String(swiftMain)], async (dir) => {
+    const built = await cached(ctx.cache, 'swift', [ctx.schemaText, generatorText(), String(swiftMain)], async (dir) => {
       const lib = path.join(dir, 'MatchSchema.swift')
       const error = await emitSchema(ctx, 'swift', lib)
       if (error) return error
       const specs = [...fs.readFileSync(lib, 'utf8').matchAll(/enum (\w+)Spec: MatchScreenSpec \{[^}]*?static let id = "(\w+)"/g)].map((m) => ({ ty: m[1], id: m[2] }))
       fs.writeFileSync(path.join(dir, 'Prove.swift'), swiftMain(specs, unionsOf(ctx.schema)))
-      const sdk = process.platform === 'darwin' ? ['-sdk', (await run('xcrun', ['--sdk', 'macosx', '--show-sdk-path'])).out.trim()] : []
-      const r = await run(swiftc, [...sdk, '-parse-as-library', lib, path.join(dir, 'Prove.swift'), '-o', path.join(dir, 'prove')])
-      return r.status ? (r.err || r.out).split('\n').filter((l) => /error:/.test(l)).slice(0, 20).join('\n') || r.err : null
+      return compileSwift(swiftc, [lib, path.join(dir, 'Prove.swift')], path.join(dir, 'prove'))
     })
     return built.error ? { issues: [built.error] } : ask(ctx, path.join(built.dir, 'prove'), [])
   },
@@ -379,17 +323,14 @@ export const CHECKS = {
   async kotlin(ctx) {
     const java = findJava(), tools = kotlinTools()
     if (!java || !tools) return { skipped: !java ? 'no Java 17 here' : 'no Kotlin compiler in the Gradle cache (build the Android app once)' }
-    const built = await cached(ctx, 'kotlin', [ctx.schemaText, generatorText(), String(kotlinMain), tools.version, ctx.kotlinPackage], async (dir) => {
+    const built = await cached(ctx.cache, 'kotlin', [ctx.schemaText, generatorText(), String(kotlinMain), tools.version, ctx.kotlinPackage], async (dir) => {
       const lib = path.join(dir, 'MatchSchema.kt')
       const error = await emitSchema(ctx, 'kotlin', lib)
       if (error) return error
       fs.writeFileSync(path.join(dir, 'Main.kt'), kotlinMain(`${ctx.kotlinPackage}.generated`, unionsOf(ctx.schema)))
       // The one name the generated file takes from Compose.
       fs.writeFileSync(path.join(dir, 'Immutable.kt'), 'package androidx.compose.runtime\n\nannotation class Immutable\n')
-      const r = await run(java, ['-Xmx1500m', '-cp', tools.compiler.join(path.delimiter), 'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
-        '-no-stdlib', '-no-reflect', '-nowarn', '-cp', tools.lib.join(path.delimiter), `-Xplugin=${tools.plugin}`, '-d', path.join(dir, 'prove.jar'),
-        lib, path.join(dir, 'Main.kt'), path.join(dir, 'Immutable.kt')])
-      return r.status ? (r.err || r.out).split('\n').filter((l) => /error:|exception:/.test(l)).slice(0, 20).join('\n') || r.err : null
+      return compileKotlin(java, tools, [lib, path.join(dir, 'Main.kt'), path.join(dir, 'Immutable.kt')], path.join(dir, 'prove.jar'))
     })
     return built.error ? { issues: [built.error] } : ask(ctx, java, ['-cp', [path.join(built.dir, 'prove.jar'), ...tools.lib].join(path.delimiter), 'MainKt'])
   },
