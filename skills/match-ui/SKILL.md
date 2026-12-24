@@ -49,6 +49,7 @@ A native app build takes minutes. A Match screen needs none of them while you bu
 | Native parity, whole batch | `node match/packages/dev/match-dev.mjs verify <ids\|--all>` (gated on `fast`) |
 | Contact sheets before hand-back | `node match/packages/dev/match-dev.mjs review <screen>` |
 | Screens, core and apps agree | `node match/bin/match.mjs prove` (`--fast` in the commit hook; `match/docs/CONTRACTS.md`) |
+| Each rule notices the bug it is for | `node match/bin/match.mjs break` (`--only <text>` for one) |
 | Icon tables in sync | `node match/packages/dev/match-dev.mjs check-icons` |
 
 What each stage does:
@@ -121,6 +122,12 @@ Most silent bugs live between the sides: a core sends `mode`, an app reads `to`,
 2. Handle the new case in both apps' exhaustive switches. The build fails until you do; that is the point.
 3. Changed what the core promises? Add or change a rule in the app's random-event tests.
 
+**To add or change an event (app to core):** declare it in the same Rust table, in the list of what the app sends. Build it in Swift and Kotlin with the generated type and `encode()`, never as a JSON string or dictionary by hand.
+
+**To add or change a server answer:** change the API schema (`contracts.api`) with the server and the apps' types. A field that a shipped app needs can be added, but not removed, renamed or made null.
+
+**Every new rule needs a break:** one small wrong change it must notice, in the file of `contracts.breaks`. Prefer the bug you just fixed. Then `match break --only <its name>`.
+
 **Never bring the silence back:**
 - No `default:` or `else ->` in a switch over a core's messages.
 - No fallback for a missing or unknown value (`?? 0`, `?: "balanced"`) where a message or command is read. Let the reader report it.
@@ -138,6 +145,9 @@ Most silent bugs live between the sides: a core sends `mode`, an app reads `to`,
 | `exhaustive` | Replace the catch-all with the named cases. |
 | `swift`, `kotlin` | The generated reader accepted something incomplete without a word. This is a bug in Match's codegen: fix it in Match. |
 | `rules` | The core broke a promise. See below. |
+| `proofs` | A Kani proof found an input that breaks the rule. Fix the core; an assumption that hides the input needs a reason that is true in the app. |
+| `api` | The server and an app disagree. `shipped`: an app in the stores relies on the old shape, so keep sending it. |
+| `breaks` | The code moved on: update the `from` text. Never delete a break to get past it. |
 | `NOT RUN` | A tool is missing. The check did **not** pass: say so when you report. |
 
 **A failing rule prints the shortest sequence of events that breaks it.** Follow that sequence through the core by hand to the cause, and fix the core. Loosen a rule only when the rule itself is wrong, and write the reason next to it. Then run many more cases than the default (`PROPTEST_CASES=2000`): one fix often uncovers the next failure.

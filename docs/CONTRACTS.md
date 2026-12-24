@@ -52,6 +52,10 @@ Write them into the schema with the writer's `messages(&MESSAGES)`. Then:
 - **Each app** gets an enum with a case per message and `decode(_:)`. Switch over it and name every case. With no
   `default` and no `else`, a new effect does not build until somebody has decided what the app does with it.
 
+**What the app sends the core** goes in the same table: a second list of unions for `messages_both_ways`. The app then
+builds each event with a generated type and `encode()`, and the core calls `check` on what arrives in debug builds. A
+misspelt event, or one without its field, no longer reaches a core that drops it without a word.
+
 A `default` there brings the silence back, so `contracts.exhaustive` lists the files where none is allowed.
 
 ## 4. Rules that hold whatever happens
@@ -108,6 +112,27 @@ Run it when you add or change a rule, and before a release (`--only <text>` for 
 broken code, when the check fails on good code, and when the change does not even compile. `match prove` only looks that
 each break still fits the code. The best breaks are the bugs that were really shipped.
 
+## 7. The JSON between the server and the apps
+
+A server change cannot break an app that is already in the stores, and nobody notices until its users do. Declare the
+shapes the server sends and takes, once:
+
+```json
+{
+  "types": { "Hike": { "fields": { "id": "string", "note?": "string|null", "points": "[Point]" } } },
+  "endpoints": { "GET /api/hikes/:id": { "response": "Hike", "swift": { "reads": "HikeDTO" }, "kotlin": { "reads": "HikeDto" } } }
+}
+```
+
+`contracts.api` names a config (its format is at the top of `packages/dev/api-contract.mjs`), and the check compares:
+
+- **the clients:** what a Swift, Kotlin or TypeScript type needs is always sent, never null, and its words are known;
+- **samples:** the apps' real types, compiled without a native build, read every answer the schema allows;
+- **the shipped apps:** nothing that a released version relies on has changed. A break on purpose needs a reason;
+- **the server:** the answers of its own tests fit the schema, and every covered endpoint gave one.
+
+After a release, write the new baseline: `node match/packages/dev/api-contract.mjs --shipped "ios 1.2, android 0.4"`.
+
 ## `match prove`
 
 ```
@@ -126,6 +151,7 @@ match prove --only hosts,swift
 | `swift`, `kotlin` | a sample of every command and message, whole and with each field missing, through the real generated reader: read in full, or reported |
 | `rules` | the app's own rules, on random events |
 | `proofs` | the app's Kani proofs, on every input |
+| `api` | the server's JSON is what the apps read, the ones in the stores included |
 | `breaks` | the changes of `match break` still fit the code |
 
 A check that cannot run here (no Swift compiler, no Kotlin compiler in the Gradle cache) prints `NOT RUN` and why.
@@ -143,6 +169,7 @@ In `match.config.json`:
   "proofs": [
     { "name": "the core, for every input", "cwd": "rust/core", "args": ["--lib"], "inputs": ["rust/core/src", "rust/core/Cargo.toml"] }
   ],
+  "api": "Shared/api-schema/check.json",
   "breaks": "contracts-breaks.json",
   "rules": [
     { "name": "a session, under random events", "cwd": "rust", "run": ["cargo", "test", "--test", "session_rules"], "env": { "PROPTEST_CASES": "400" } }

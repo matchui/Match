@@ -21,5 +21,9 @@
   "rust": {
     "workspace": "rust/Cargo.toml",
     "corePackage": "app-core"
+  },
+  "contracts": {
+    "hosts": { "swift": ["App"], "kotlin": ["android/app/src/main/java"] },
+    "unhandled": "match-screens/unhandled-commands.json"
   }
 }

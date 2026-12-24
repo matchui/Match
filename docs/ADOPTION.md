@@ -173,6 +173,9 @@ Do this when the first screen is hosted; [CONTRACTS.md](CONTRACTS.md) has the de
 1. Set `MatchContract.onProblem` once at launch in each app: show the problem on screen in a debug build, log it in a release.
 2. Add a `contracts` section to `match.config.json` with the folders that hold the hosts.
 3. Run `match prove --fast` in the commit hook and `match prove` before shipping.
+4. Add more as the app grows, in this order: random-event `rules` for each session in the core, `api` once an app is in
+   the stores, `proofs` for the few small rules where one wrong answer is expensive. Give each rule a wrong change it
+   must notice (`breaks`), and run `match break` before shipping.
 
 ### Before writing native code
 

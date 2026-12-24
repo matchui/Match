@@ -15,7 +15,7 @@
 
 ```
 Match/
-├── bin/match.mjs              # CLI: jsx, codegen, regen, facts, prove, dev, dump, lint-vectors, ux-audit, render-service, export-icons, setup
+├── bin/match.mjs              # CLI: jsx, codegen, regen, facts, prove, break, dev, dump, lint-vectors, ux-audit, render-service, export-icons, setup
 ├── packages/
 │   ├── config/                # @matchui/config — match.config.json discovery
 │   ├── jsx/                   # @matchui/jsx — JSX runtime, components, decoders, compiler
@@ -36,7 +36,7 @@ Match/
 │   ├── ARCHITECTURE.md        # The pieces, the design rules, what belongs in Match
 │   ├── ADOPTION.md            # App layout, linking, commands, hosting screens on iOS and Android
 │   ├── JSX.md                 # Writing screens: hooks, keys, taps, decoders, strings, props, kit
-│   ├── CONTRACTS.md           # Typed commands and messages, `match prove`
+│   ├── CONTRACTS.md           # Typed commands and messages, `match prove`, `match break`
 │   ├── NATIVE_UX.md           # Chrome ownership, alerts, popups, glass per platform, navigation
 │   ├── DEV_SERVER.md          # Live reload, feedback inbox, OTA + patch tier, render service
 │   ├── OTA_TARGETING.md       # requires, pinned builds, revoking a build
@@ -56,7 +56,8 @@ See [docs/ADOPTION.md](docs/ADOPTION.md) for the app layout, linking Match (syml
 node match/bin/match.mjs jsx             # compile JSX screens -> bundles + manifest + catalog.d.ts
 node match/bin/match.mjs codegen         # emit Swift/Kotlin schema types
 node match/bin/match.mjs facts           # emit TypeScript screen facts, --check verifies drift
-node match/bin/match.mjs prove           # screens, core and both apps agree (docs/CONTRACTS.md)
+node match/bin/match.mjs prove           # screens, core, server and both apps agree (docs/CONTRACTS.md)
+node match/bin/match.mjs break           # break the code on purpose: every rule must notice
 node match/bin/match.mjs lint-vectors    # check saved screen trees and localized text
 node match/bin/match.mjs dev fast --all  # headless render + layout/i18n/icon audit
 node scripts/match-live-reload.mjs       # live reload on real devices + feedback inbox (docs/DEV_SERVER.md)
