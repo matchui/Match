@@ -1171,6 +1171,7 @@ private enum MatchJSCDecoder {
             defer { JSPropertyNameArrayRelease(names) }
             var id = ""; var title: MatchText?; var titleMode: String?; var toolbar: MatchToolbar?
             var bg: String?; var bleed: Bool?; var backAction: String?; var zoomId: String?
+            var refreshAction: String?; var layout: String?
             var body: [MatchNode] = []; var foot: [MatchNode]?
             for j in 0..<JSPropertyNameArrayGetCount(names) {
                 let keyRef = JSPropertyNameArrayGetNameAtIndex(names, j)!
@@ -1184,12 +1185,14 @@ private enum MatchJSCDecoder {
                 case k("bleed"): bleed = jsBool(ctx, pv)
                 case k("back"): backAction = jsString(ctx, pv)
                 case k("zm"): zoomId = jsString(ctx, pv)
+                case k("rf"): refreshAction = jsString(ctx, pv)
+                case k("lay"): layout = jsString(ctx, pv)
                 case k("body"): body = decodeNodeArray(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
                 case k("foot"): foot = decodeNodeArray(ctx, pv, prevNodes: prevNodes, nextNodes: &nextNodes)
                 default: break
                 }
             }
-            out.append(MatchPage(id: id, title: title, titleMode: titleMode, toolbar: toolbar, bg: bg, bleed: bleed, backAction: backAction, zoomId: zoomId, body: body, foot: foot))
+            out.append(MatchPage(id: id, title: title, titleMode: titleMode, toolbar: toolbar, bg: bg, bleed: bleed, backAction: backAction, zoomId: zoomId, refreshAction: refreshAction, layout: layout, body: body, foot: foot))
         }
         return out
     }

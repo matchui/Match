@@ -415,6 +415,8 @@ data class MatchPage(
     val zoomId: String? = null,
     val body: List<MatchNode>,
     val foot: List<MatchNode>? = null,
+    val refreshAction: String? = null,
+    val layout: String? = null,
 )
 
 // MARK: - Chrome bitmask & boxed modifiers

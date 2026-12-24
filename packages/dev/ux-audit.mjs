@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
+import { pageSwaps } from '../jsx/page-swap.mjs';
 import { loadMatchConfig } from '../config/index.mjs';
 
 function walkNodes(nodes, visit) {
@@ -305,6 +306,12 @@ function runCli() {
     const cases = fs.existsSync(fixPath)
       ? (JSON.parse(fs.readFileSync(fixPath, 'utf8')).cases || [])
       : [{ name: 'default', facts: {} }];
+
+    const swaps = pageSwaps(bundle, cases);
+    for (const e of swaps.errors) console.log(`\n${id}\n  FAIL [page-swap] ${e}`);
+    for (const w of swaps.warnings) console.log(`\n${id}\n  WARN [page-swap] ${w}`);
+    totalErrors += swaps.errors.length;
+    totalWarnings += swaps.warnings.length;
 
     for (const c of cases) {
       totalCases++;

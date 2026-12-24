@@ -179,6 +179,8 @@ Most silent bugs live between the sides: a core sends `mode`, an app reads `to`,
 
 ## Native UX (navigation, tabs, transitions, sheets)
 
+**Navigation is `<Screen pages={[open && <Page id title onBack>…</Page>]}>`, never a `page` state that swaps the screen's body**: a swap has no transition and no swipe back, and `match jsx` fails on it (`page-swap`). Do not list the screen under `pageSwap` in `match.config.json` to get past it; move it to pages.
+
 The rules and their lint checks are in `match/docs/NATIVE_UX.md` (pushed pages, predictive back, tabs, glass). Two helpers it doesn't cover:
 - Use `MUPageController.wrappedInSheet(...)` for standard UIKit Match sheets.
 - Prefer host-wide verbs (`MUVerbs` / `MatchVerbs`) + `MUSubject` (`MatchSubject`) for features that should ship via OTA hot push without store releases.

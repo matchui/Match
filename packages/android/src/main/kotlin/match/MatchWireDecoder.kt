@@ -2062,6 +2062,8 @@ class MatchWireDecoder {
         var bleed: Boolean? = null
         var backAction: String? = null
         var zoomId: String? = null
+        var refreshAction: String? = null
+        var layout: String? = null
         var body: List<MatchNode> = emptyList()
         var foot: List<MatchNode>? = null
         objEntries { k ->
@@ -2074,12 +2076,14 @@ class MatchWireDecoder {
                 "bleed" -> bleed = boolOrNull()
                 "back" -> backAction = strOrNull()
                 "zm" -> zoomId = strOrNull()
+                "rf" -> refreshAction = strOrNull()
+                "lay" -> layout = strOrNull()
                 "body" -> body = parseNodeListOrNull() ?: emptyList()
                 "foot" -> foot = parseNodeListOrNull()
                 else -> skipValue()
             }
         }
-        return MatchPage(id, title, titleMode, toolbar, bg, bleed, backAction, zoomId, body, foot)
+        return MatchPage(id, title, titleMode, toolbar, bg, bleed, backAction, zoomId, body, foot, refreshAction, layout)
     }
 
     private fun parseTabItem(): MatchTabItem? {

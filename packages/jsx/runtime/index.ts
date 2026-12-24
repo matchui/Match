@@ -1120,6 +1120,8 @@ function renderPages(val: Child, ctx: RenderContext): MatchPageWire[] {
     if (typeof p.bg === 'string' && p.bg) pg.bg = p.bg;
     if (p.bleed) pg.bleed = true;
     if (p.onBack) pg.back = registerTap(ctx, p.onBack, undefined, `page-back-${pg.id}`);
+    if (p.onRefresh) pg.rf = registerTap(ctx, p.onRefresh, undefined, `page-refresh-${pg.id}`);
+    if (p.layout) pg.lay = p.layout;
     if (p.zoomId) pg.zm = p.zoomId;
     if (p.foot) {
       const f: MatchNodeWire[] = [];

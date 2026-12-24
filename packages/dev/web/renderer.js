@@ -1527,7 +1527,8 @@ export function renderMatchScreen(
   }
 
   const bodyNodes = activePage ? (activePage.body || []) : (screen.body || [])
-  if (!activePage && (screen.lay === 'form' || screen.lay === 'list')) {
+  const lay = activePage ? activePage.lay : screen.lay
+  if (lay === 'form' || lay === 'list') {
     const wrapped = { t: 'list', s: 'inset', c: bodyNodes }
     root.append(renderNode(wrapped))
   } else {

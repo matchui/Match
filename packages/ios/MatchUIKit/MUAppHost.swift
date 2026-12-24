@@ -67,6 +67,13 @@ struct MUPageSpec: Equatable {
         p.title = pg.title?.renderedString ?? ""
         p.largeTitle = pg.titleMode == "large"
         p.toolbar = pg.toolbar
+        p.refresh = pg.refreshAction
+        switch pg.layout {
+        case "fit": p.mode = .fit
+        case "form": p.mode = .form
+        case "list": p.mode = .list
+        default: break
+        }
         return p
     }
 }

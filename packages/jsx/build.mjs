@@ -31,6 +31,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { loadMatchConfig } from '../config/index.mjs';
 import { svgPlugin } from './svg.mjs';
+import { HOW, pageSwaps } from './page-swap.mjs';
 import { addPin, bundleMeta, metaErrors, metaHeader, readPins, removePin } from './bundle-meta.mjs';
 
 const cfg = loadMatchConfig();
@@ -342,6 +343,18 @@ const matchJsxResolvePlugin = {
   },
 };
 
+/** Fails the build when a tap turns the screen into another page instead of pushing one (page-swap.mjs). */
+function checkPages(screenId, bundle) {
+  const file = cfg.fixtures ? path.join(cfg.fixtures, `${screenId}.json`) : '';
+  const cases = file && fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).cases ?? [] : [];
+  const { errors, warnings } = pageSwaps(bundle, cases);
+  const allowed = (cfg.raw.pageSwap ?? []).includes(screenId);
+  if (errors.length && !allowed) {
+    throw new Error(`match-jsx/${screenId}: page-swap: a tap swaps the whole page without a transition:\n  ${errors.join('\n  ')}\n${HOW}`);
+  }
+  for (const w of [...errors, ...warnings]) console.warn(`warning: match-jsx/${screenId}: page-swap: ${w}`);
+}
+
 async function buildScreen(screenId, catalog, baseline) {
   const entry = path.join(SCREENS_DIR, screenId, 'index.tsx');
   if (!fs.existsSync(entry)) return null;
@@ -400,6 +413,7 @@ async function buildScreen(screenId, catalog, baseline) {
   if (sample.v !== 1 || !Array.isArray(sample.body)) {
     throw new Error(`match-jsx/${screenId}: invalid sample MatchScreen output`);
   }
+  checkPages(screenId, bundle);
 
   return {
     id: bundle.id,

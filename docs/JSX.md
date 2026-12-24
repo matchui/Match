@@ -44,6 +44,7 @@ pass, and a bundle that throws is quarantined. Phones refresh the manifest in th
   refuses the whole value.
 - **Screen chrome is declared, hosts draw it:** \`<Screen title titleMode toolbar onBack search
   onRefresh tabs tab onTab pages head foot lead dialog sheet barOver>\`. See [NATIVE_UX.md](NATIVE_UX.md).
+- **Pages are pushed.** What a person opens and comes back from is `<Page id title onBack>` in `pages`, never another body in the same `<Screen>`: the build refuses a tap that swaps the page in place (`page-swap`).
 - **Stored records** come from \`useData\`, \`useDoc\`, \`dataReady\`, \`dataQuery\`, \`dataPut\`,
   \`dataPatch\`, \`dataDelete\` and \`canData\`: [DATA.md](DATA.md). Purchases: [PURCHASES.md](PURCHASES.md).
   Widgets: [WIDGETS.md](WIDGETS.md).

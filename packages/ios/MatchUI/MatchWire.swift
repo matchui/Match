@@ -707,19 +707,22 @@ public struct MatchPage: Codable, Equatable, Sendable {
     public let bleed: Bool?
     public let backAction: String?
     public let zoomId: String?
+    public let refreshAction: String?
+    public let layout: String?
     public let body: [MatchNode]
     public let foot: [MatchNode]?
 
     public init(
         id: String, title: MatchText? = nil, titleMode: String? = nil, toolbar: MatchToolbar? = nil,
         bg: String? = nil, bleed: Bool? = nil, backAction: String? = nil, zoomId: String? = nil,
-        body: [MatchNode], foot: [MatchNode]? = nil
+        refreshAction: String? = nil, layout: String? = nil, body: [MatchNode], foot: [MatchNode]? = nil
     ) {
         self.id = id; self.title = title; self.titleMode = titleMode; self.toolbar = toolbar
-        self.bg = bg; self.bleed = bleed; self.backAction = backAction; self.zoomId = zoomId; self.body = body; self.foot = foot
+        self.bg = bg; self.bleed = bleed; self.backAction = backAction; self.zoomId = zoomId
+        self.refreshAction = refreshAction; self.layout = layout; self.body = body; self.foot = foot
     }
 
-    enum CodingKeys: String, CodingKey { case id, title = "tt", titleMode = "tm", toolbar = "tb", bg, bleed, backAction = "back", zoomId = "zm", body, foot }
+    enum CodingKeys: String, CodingKey { case id, title = "tt", titleMode = "tm", toolbar = "tb", bg, bleed, backAction = "back", zoomId = "zm", refreshAction = "rf", layout = "lay", body, foot }
 }
 
 public struct MatchShadow: Codable, Equatable, Sendable {

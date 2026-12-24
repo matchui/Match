@@ -448,6 +448,8 @@ export interface MatchPageWire {
   bg?: string;
   bleed?: boolean;
   back?: string;
+  rf?: string;
+  lay?: 'scroll' | 'list' | 'form' | 'fit';
   zm?: string;
   body: MatchNodeWire[];
   foot?: MatchNodeWire[];

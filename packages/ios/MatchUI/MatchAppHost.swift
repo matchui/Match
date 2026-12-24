@@ -638,11 +638,19 @@ public struct MatchAppHost: View {
             } else {
                 Color(.systemBackground).ignoresSafeArea()
             }
-            ScrollView(showsIndicators: false) {
-                LazyVStack(alignment: .leading, spacing: 14) { MatchChildren(page.body, ctx: ctx) }
+            if page.layout == "fit" {
+                VStack(alignment: .leading, spacing: 14) { MatchChildren(page.body, ctx: ctx) }
                     .padding(.horizontal, pad)
                     .padding(.top, 8)
-                    .padding(.bottom, (page.foot?.isEmpty ?? true) ? 24 : 96)
+                    .padding(.bottom, (page.foot?.isEmpty ?? true) ? 0 : 96)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else {
+                ScrollView(showsIndicators: false) {
+                    LazyVStack(alignment: .leading, spacing: 14) { MatchChildren(page.body, ctx: ctx) }
+                        .padding(.horizontal, pad)
+                        .padding(.top, 8)
+                        .padding(.bottom, (page.foot?.isEmpty ?? true) ? 24 : 96)
+                }
             }
             if let foot = page.foot, !foot.isEmpty {
                 VStack(spacing: 8) { MatchChildren(foot, ctx: ctx) }

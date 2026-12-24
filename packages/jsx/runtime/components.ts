@@ -187,6 +187,8 @@ export const Screen = '__screen__' as unknown as Primitive<{
   onBack?: () => void;
   search?: { value: string; prompt?: TextProp; onChange: (value: string) => void };
   onRefresh?: () => void;
+  /** The `<Page>`s pushed over this screen, bottom first. The platform animates each one in and out and gives it its
+   *  swipe or predictive back. Never swap a screen's own body for another page's: `match jsx` refuses it (page-swap). */
   pages?: Child;
   tabs?: ReadonlyArray<{ x: string; label: TextProp; icon: string; badge?: string | number }>;
   tab?: string;
@@ -201,7 +203,11 @@ export const Page = '__page__' as unknown as Primitive<{
   toolbar?: { lead?: Child; trail?: Child; bottom?: Child };
   bg?: string;
   bleed?: boolean;
+  /** Goes back. It must take this page out of `pages`: the host has already popped it when the person swiped. */
   onBack?: () => void;
+  onRefresh?: () => void;
+  /** As on Screen: "fit" gives the body the page's own height (a chat with its own Scroll). */
+  layout?: ScreenLayout;
   zoomId?: string;
   foot?: Child;
   children?: Child;

@@ -142,4 +142,5 @@ class MVScreenHost(
 fun MatchScreen.page(p: MatchPage): MatchScreen = MatchScreen(
     v = v, body = p.body, foot = p.foot.orEmpty(), vecs = vecs, bg = p.bg ?: bg, bleed = p.bleed, scheme = scheme, tint = tint, anim = anim,
     title = p.title, titleMode = p.titleMode, backAction = p.backAction, toolbar = p.toolbar,
+    refreshAction = p.refreshAction, layout = p.layout,
 )
