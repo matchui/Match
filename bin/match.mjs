@@ -6,6 +6,7 @@
 //   match regen [--stage]                        Regenerate schema + platform types
 //   match dev <fast|verify|web|shot|dump|...>    Fast render loop & studio
 //   match prove [--fast]                        Screens, core and apps agree on what they send
+//   match break [--only <text>]                 Wrong changes, each of which a check must notice
 //   match dump <ids|--all> [--check|--write]     Dump/verify JSX golden vectors
 
 import { spawnSync } from 'node:child_process';
@@ -25,6 +26,7 @@ const routes = {
   facts: path.join(root, 'packages/codegen/generate-facts.mjs'),
   'lint-vectors': path.join(root, 'packages/dev/lint-vectors.mjs'),
   prove: path.join(root, 'packages/dev/prove.mjs'),
+  break: path.join(root, 'packages/dev/break.mjs'),
   'ux-audit': path.join(root, 'packages/dev/ux-audit.mjs'),
   'render-service': path.join(root, 'packages/dev/render-service.mjs'),
   'export-icons': path.join(root, 'packages/dev/export-icons.mjs'),
@@ -43,6 +45,7 @@ Commands:
   facts        Generate JSX facts from the screen schema (--check for drift)
   lint-vectors   Validate saved wire trees and catalog use [screen ...] [--write-baseline]
   prove          Prove that screens, core and both apps agree on what they send each other (docs/CONTRACTS.md)
+  break          Break the code on purpose and see that a check notices [--only text] [--list]
   ux-audit       Verify screen/sheet/page/dialog exitability & tap targets [screen ...]
   render-service Start simulator-free Mac Catalyst + SF Symbols HTTP render service
   export-icons   Export real SF Symbol PNGs into Shared/match-icons/ for Linux/offline preview

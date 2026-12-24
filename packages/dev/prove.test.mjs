@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { catchAlls, judge, samples } from './prove.mjs'
+import { catchAlls, judge, kaniFailures, samples } from './prove.mjs'
 
 const schema = {
   screens: [{ id: 'race', prefix: 'race' }],
@@ -40,4 +40,10 @@ test('a catch-all is found where it hides a case, and only there', () => {
   const kotlin = 'when (val cue = e.cue) {\n    Cue.A -> Unit\n    is Cue.B -> Unit\n}\nwhen (x) {\n    else -> Unit\n}\n'
   assert.deepEqual(catchAlls(kotlin, ['cue']), [])
   assert.equal(catchAlls(kotlin, ['gone'])[0].missing, 'no switch on gone here; fix contracts.exhaustive')
+})
+
+test('a proof that fails is named with its reason', () => {
+  const out = 'Thread 1: Failed Checks: assertion failed: a >= b\nThread 1:  File: "core/src/x.rs", line 7, in x::p\nVerification failed for - x::p\nComplete - 1 successfully verified harnesses, 1 failures, 2 total.\n'
+  assert.deepEqual(kaniFailures(out), ['not true: x::p\nassertion failed: a >= b  core/src/x.rs:7'])
+  assert.deepEqual(kaniFailures('Complete - 2 successfully verified harnesses, 0 failures, 2 total.\n'), [])
 })

@@ -14,6 +14,8 @@
 //   swift       a sample of every command and message, through the generated Swift reader
 //   kotlin      the same, through the generated Kotlin reader
 //   rules       the app's own rules (match.config.json `contracts.rules`): random event sequences
+//   proofs      the app's Kani proofs (`contracts.proofs`): every input there is, not a sample
+//   breaks      the breaks of `match break` still fit the code (running them is that command's work)
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -21,6 +23,7 @@ import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { isMain, loadMatchConfig } from '../config/index.mjs'
+import { loadBreaks, problems, reader } from './break.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const generator = path.resolve(here, '../codegen/build.mjs')
@@ -392,6 +395,51 @@ export const CHECKS = {
     }
     return { issues, note: rules.map((r) => r.name).join(', ') }
   },
+
+  async proofs(ctx) {
+    const proofs = ctx.contracts.proofs ?? []
+    if (!proofs.length) return { skipped: 'no contracts.proofs in match.config.json' }
+    const version = await run('cargo', ['kani', '--version'], { cwd: ctx.root })
+    if (version.status) return { skipped: 'no Kani here (cargo install --locked kani-verifier && cargo kani setup)' }
+    const issues = [], notes = []
+    for (const { name, cwd, args = [], inputs } of proofs) {
+      // Without `inputs` there is no telling whether the code changed: always prove again.
+      const done = inputs && path.join(ctx.cache, `proofs-${contentHash(ctx.root, inputs, [name, cwd, args, version.out])}`)
+      if (done && fs.existsSync(done)) { notes.push(`${name}: ${fs.readFileSync(done, 'utf8')}, unchanged`); continue }
+      // Numbers that are not numbers are inputs like any other: `--no-overflow-checks` stops Kani from
+      // reporting NaN itself (integer overflow is still caught, by Rust's own check).
+      const r = await run('cargo', ['kani', '--no-overflow-checks', '--output-format', 'terse', '-j', '5', ...args], { cwd: path.resolve(ctx.root, cwd ?? '.') })
+      const total = /^Complete - (\d+) successfully verified harnesses, 0 failures/m.exec(r.out)?.[1]
+      if (r.status || !Number(total)) { issues.push(...(kaniFailures(r.out).length ? kaniFailures(r.out) : [`${name}: ${total === '0' ? 'there is no proof here' : (r.out + r.err).trim().slice(-2000)}`])); continue }
+      notes.push(`${name}: ${total} proofs`)
+      if (done) { fs.mkdirSync(ctx.cache, { recursive: true }); fs.writeFileSync(done, `${total} proofs`) }
+    }
+    return { issues, note: notes.join(', ') }
+  },
+
+  async breaks(ctx) {
+    if (!ctx.contracts.breaks) return { skipped: 'no contracts.breaks in match.config.json' }
+    const list = loadBreaks(ctx.root, ctx.contracts.breaks)
+    return { issues: problems(list, reader(ctx.root)), note: `${list.breaks.length} breaks (match break runs them)` }
+  },
+}
+
+/** Everything under `inputs`, by content: a proof holds until its code changes. */
+function contentHash(root, inputs, more) {
+  const h = crypto.createHash('sha256').update(JSON.stringify(more))
+  const add = (p) => {
+    if (fs.statSync(p).isDirectory()) { for (const e of fs.readdirSync(p).sort()) if (e !== 'target') add(path.join(p, e)) } else h.update(path.relative(root, p)).update('\0').update(fs.readFileSync(p)).update('\0')
+  }
+  for (const i of inputs) add(path.resolve(root, i))
+  return h.digest('hex').slice(0, 16)
+}
+
+/** What `cargo kani --output-format terse` says: the proofs that failed, each with its reasons. */
+export function kaniFailures(out) {
+  const lines = out.split('\n').map((l) => l.replace(/^Thread \d+: ?/, ''))
+  const failed = [...new Set(lines.filter((l) => l.startsWith('Verification failed for - ')).map((l) => l.slice(26)))]
+  const why = [...new Set(lines.flatMap((l, i) => (l.startsWith('Failed Checks: ') ? [`${l.slice(15)}${/^ File: "([^"]+)", line (\d+)/.exec(lines[i + 1] ?? '')?.slice(1).join(':').replace(/^/, '  ') ?? ''}`] : [])))]
+  return failed.length ? [`not true: ${failed.join(', ')}\n${why.join('\n')}`.trim()] : []
 }
 
 /** The files that name a screen's types, and those that use a class such a file declares (a wrapper view). */
@@ -404,7 +452,7 @@ function around(texts, own) {
 }
 
 /** The checks that only read files. */
-export const FAST = ['types', 'generated', 'recorded', 'hosts', 'exhaustive']
+export const FAST = ['types', 'generated', 'recorded', 'hosts', 'exhaustive', 'breaks']
 
 /** The catch-all branches (`default:`, `else ->`) of a file, or of its switches on the names in `on`. */
 export function catchAlls(text, on) {
