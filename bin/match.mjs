@@ -31,6 +31,8 @@ const routes = {
   'render-service': path.join(root, 'packages/dev/render-service.mjs'),
   'export-icons': path.join(root, 'packages/dev/export-icons.mjs'),
   setup: path.join(root, 'packages/dev/setup.mjs'),
+  sign: path.join(root, 'packages/server/sign.mjs'),
+  rollout: path.join(root, 'packages/server/rollout.mjs'),
   dump: path.join(root, 'packages/dev/jsx-dump.mjs'),
 };
 
@@ -50,6 +52,8 @@ Commands:
   render-service Start simulator-free Mac Catalyst + SF Symbols HTTP render service
   export-icons   Export real SF Symbol PNGs into Shared/match-icons/ for Linux/offline preview
   setup          Standardized bootstrap (fetches Match, installs esbuild/tsc, builds & audits)
+  sign           Sign the built bundles so apps can tell they are yours [--new-key <file>] (docs/PUSH_SAFETY.md)
+  rollout        Offer a new build to some phones first: <screen> <percent> (docs/PUSH_SAFETY.md)
   dump           Dump or check JSX golden vectors (packages/dev/jsx-dump.mjs)
 `);
   process.exit(cmd && cmd !== '-h' && cmd !== '--help' ? 1 : 0);

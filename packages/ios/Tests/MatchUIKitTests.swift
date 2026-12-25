@@ -14,6 +14,31 @@ final class MatchUIKitTests: XCTestCase {
         }
     }
 
+    /// The cases packages/server signs and checks, and MatchTrustTest.kt.
+    @MainActor func testTrustAgreesWithTheSharedVectors() throws {
+        struct Vectors: Decodable {
+            struct Case: Decodable { let name: String, keys: [String], id: String, sha256: String, sigs: [String], ok: Bool }
+            let cases: [Case]
+        }
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../server/test/signing.vectors.json")
+        for c in try JSONDecoder().decode(Vectors.self, from: Data(contentsOf: file)).cases {
+            try MatchTrust.keys(c.keys)
+            XCTAssertEqual(MatchTrust.accepts(id: c.id, sha256: c.sha256, signatures: c.sigs), c.ok, c.name)
+        }
+        XCTAssertThrowsError(try MatchTrust.keys(["AAAA"]))
+    }
+
+    func testAHungCallLeavesANoteUntilItEnds() {
+        let build = "test-" + UUID().uuidString
+        MatchHangGuard.watch(build) {
+            XCTAssertFalse(MatchHangGuard.hung(build))
+            Thread.sleep(forTimeInterval: MatchHangGuard.limit + 1)
+            XCTAssertTrue(MatchHangGuard.hung(build), "what the next launch finds if the app ends here")
+        }
+        XCTAssertFalse(MatchHangGuard.hung(build), "it was only slow")
+    }
+
     @MainActor func testProminentButton() throws {
         let n = try node(#"{"t":"button","id":"save","al":"Save trail","a":"save","s":"glass-prominent","tone":"green","label":{"v":"Save"}}"#)
         let view = MUNodeView(node: n, env: MUEnv(), ctx: MUContext())

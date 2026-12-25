@@ -213,5 +213,6 @@ than the copy compiled into it. So when an app release removes something bundles
 older commit after it: a build without git stamps its bundles with the time of the build, so the
 older code would look newest to every app. Pull a bad build back by revoking it instead.
 
-The manifest is not signed. A build's integrity is its SHA-256 from the same manifest, over HTTPS.
+Each build can carry signatures (`sigs`), which the app checks against its own key; the manifest around them is not
+signed. `bucket`, `waiting` and `sigs` in the request and answer are described in [PUSH_SAFETY.md](PUSH_SAFETY.md).
 

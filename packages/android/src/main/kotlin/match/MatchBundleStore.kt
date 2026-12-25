@@ -23,6 +23,8 @@ import java.util.Properties
  * each bundle that this app satisfies (`requires`, see [MatchHost]). The app checks again itself:
  * before it stores a download, and before it loads a cached one, since an app update changes what
  * it satisfies. A build the server revoked, or no longer offers, is dropped.
+ *
+ * Whose builds it takes at all is the app's to say, once at launch: [MatchTrust].
  */
 class MatchBundleStore(
     private val cacheDir: File,
@@ -42,6 +44,8 @@ class MatchBundleStore(
         val bundles: List<BundleEntry> = emptyList(),
         /** SHA-256 of builds pulled back; absent from servers older than targeting. */
         val revoked: List<String> = emptyList(),
+        /** Screens with a newer build that is still rolling out and not for this phone yet: what it holds stays. */
+        val waiting: List<String> = emptyList(),
     )
 
     @Serializable
@@ -53,6 +57,8 @@ class MatchBundleStore(
         val built: Long? = null,
         val sha256: String,
         val url: String,
+        /** One signature per key the build was signed with; see [MatchTrust]. */
+        val sigs: List<String> = emptyList(),
         val requires: MatchRequires? = null,
     )
 
@@ -92,11 +98,20 @@ class MatchBundleStore(
      * behind it) and would hide the screens this build ships.
      */
     fun cachedSource(id: String): String? {
+        // The app has not said yet whom it trusts: nothing pushed runs, and nothing is thrown away either.
+        if (!MatchTrust.decided) return null
         val file = cachedFile(id) ?: return null
         val text = runCatching { file.takeIf { it.exists() }?.readText()?.takeIf { it.isNotEmpty() } }.getOrNull()
             ?: return null
         if (builtStamp(text) <= bundledStamp(id)) {
             dropCached(id)
+            return null
+        }
+        // Fetched before the app asked for signatures, signed by a key it gave up, or changed on disk.
+        // The ETag goes too, or an unchanged manifest would never bring the build back with its signature.
+        if (!MatchTrust.accepts(id, sha256Hex(text), signaturesHeld(loadMeta(), id))) {
+            log("cached $id dropped: not signed by a key this app trusts")
+            quarantineCached(id)
             return null
         }
         // Fetched by an app that satisfied it; this one (after an update, or with a verb gone) may not.
@@ -118,13 +133,23 @@ class MatchBundleStore(
     private fun dropCached(id: String) {
         cachedFile(id)?.delete()
         val meta = loadMeta()
+        meta.remove("sigs.$id")
         if (meta.remove("sha.$id") != null) saveMeta(meta)
     }
+
+    private fun signaturesHeld(meta: Properties, id: String): List<String> =
+        meta.getProperty("sigs.$id").orEmpty().split(',').filter { it.isNotEmpty() }
+
+    /** Which hundredth of the phones this one is, for staged rollouts: drawn once per install, and says nothing else. */
+    private fun bucket(meta: Properties): Int =
+        meta.getProperty("rollout.bucket")?.toIntOrNull()?.takeIf { it in 0..99 }
+            ?: kotlin.random.Random.nextInt(100).also { meta.setProperty("rollout.bucket", it.toString()) }
 
     fun quarantineCached(id: String) {
         cachedFile(id)?.delete()
         val meta = loadMeta()
         meta.remove("sha.$id")
+        meta.remove("sigs.$id")
         meta.remove("manifest.etag")
         saveMeta(meta)
     }
@@ -135,6 +160,10 @@ class MatchBundleStore(
         validate: (code: String, expectedId: String) -> Boolean = { code, _ -> code.isNotEmpty() },
         onBundleUpdated: ((screenId: String, sha256: String) -> Unit)? = null,
     ) {
+        if (!MatchTrust.decided) {
+            log("no pushed bundles: call MatchTrust.keys(…) at launch, or MatchTrust.acceptUnsigned()")
+            return
+        }
         if (mutex.isLocked) return
         mutex.withLock {
             withContext(Dispatchers.IO) {
@@ -143,10 +172,11 @@ class MatchBundleStore(
                 val lastAttempt = meta.getProperty("manifest.attempt")?.toLongOrNull() ?: 0L
                 if (!force && now - lastAttempt < refreshIntervalMs) return@withContext
                 meta.setProperty("manifest.attempt", now.toString())
+                val bucket = bucket(meta)
                 saveMeta(meta)
 
                 val trimmedBase = baseUrl.trimEnd('/')
-                val who = "&platform=${MatchHost.PLATFORM}&app=${java.net.URLEncoder.encode(MatchHost.appVersion, "UTF-8")}"
+                val who = "&platform=${MatchHost.PLATFORM}&app=${java.net.URLEncoder.encode(MatchHost.appVersion, "UTF-8")}&bucket=$bucket"
                 val manifestUrl = "$trimmedBase/${manifestPath.trimStart('/')}?schema=$supportedSchemaVersion$who"
                 val etag = if (force) null else meta.getProperty("manifest.etag")
                 val (manifestBody, newTag) = fetch(manifestUrl, etag) ?: return@withContext
@@ -156,15 +186,20 @@ class MatchBundleStore(
                 // A build pulled back, or one the server no longer offers this app, goes: the
                 // next load falls back to the copy compiled into the app.
                 val revoked = manifest.revoked.toSet()
-                val offered = manifest.bundles.map { it.id }.toSet()
+                val waiting = manifest.waiting.toSet()
+                val offered = manifest.bundles.map { it.id }.toSet() + waiting
                 for (id in cachedIds()) {
                     val heldSha = meta.getProperty("sha.$id")
                     if (id !in offered || (heldSha != null && heldSha in revoked)) {
                         cachedFile(id)?.delete()
                         meta.remove("sha.$id")
+                        meta.remove("sigs.$id")
                     }
                 }
 
+                // The ETag is kept only when nothing went wrong: a build that did not arrive, or that carries no
+                // signature this app takes yet, is asked for again next time.
+                var complete = true
                 for (entry in manifest.bundles) {
                     if (entry.minSchema > supportedSchemaVersion) continue
                     if (entry.sha256 in revoked) continue
@@ -178,26 +213,43 @@ class MatchBundleStore(
                     if (entry.built != null && entry.built <= bundledBuilt) {
                         dest.delete()
                         meta.remove("sha.${entry.id}")
+                        meta.remove("sigs.${entry.id}")
                         continue
                     }
                     val heldSha = meta.getProperty("sha.${entry.id}")
                     if (dest.exists() && heldSha == entry.sha256) {
+                        // signed again, with another key
+                        if (entry.sigs.isNotEmpty()) meta.setProperty("sigs.${entry.id}", entry.sigs.joinToString(","))
                         onBundleUpdated?.invoke(entry.id, entry.sha256)
                         continue
                     }
 
+                    // While a newer build rolls out, the one before it may be off the server: an older one still on
+                    // offer does not replace it.
+                    if (entry.id in waiting && dest.exists() &&
+                        runCatching { builtStamp(dest.readText()) }.getOrDefault(0L) >= (entry.built ?: 0L)) continue
+                    if (!MatchTrust.accepts(entry.id, entry.sha256, entry.sigs)) {
+                        log("${entry.id} ${entry.sha256.take(12)} not taken: not signed by a key this app trusts")
+                        complete = false
+                        continue
+                    }
+
                     val bundleUrl = trimmedBase + (if (entry.url.startsWith("/")) entry.url else "/${entry.url}")
-                    val (code, _) = fetch(bundleUrl, null) ?: continue
-                    if (sha256Hex(code) != entry.sha256) continue
+                    val code = fetch(bundleUrl, null)?.first
+                    if (code == null || sha256Hex(code) != entry.sha256) {
+                        complete = false
+                        continue
+                    }
                     if (builtStamp(code) <= bundledBuilt) continue
                     if (!MatchHost.satisfies(MatchBundleMeta.read(code).requires)) continue
                     if (!validate(code, entry.id)) continue
                     if (writeAtomically(dest, code)) {
                         meta.setProperty("sha.${entry.id}", entry.sha256)
+                        meta.setProperty("sigs.${entry.id}", entry.sigs.joinToString(","))
                         onBundleUpdated?.invoke(entry.id, entry.sha256)
                     }
                 }
-                if (newTag != null) meta.setProperty("manifest.etag", newTag)
+                if (complete && newTag != null) meta.setProperty("manifest.etag", newTag) else meta.remove("manifest.etag")
                 saveMeta(meta)
             }
         }
