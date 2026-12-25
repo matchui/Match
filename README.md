@@ -43,7 +43,7 @@ Match/
 │   ├── PUSH_SAFETY.md         # Signing, staged rollout, limits on pushed code
 │   ├── OTA_TARGETING.md       # requires, pinned builds, revoking a build
 │   ├── DATA.md                # Match Data: one store for both apps
-│   ├── EXPERIMENTS.md         # Prototype: variants, exposures and results
+│   ├── EXPERIMENTS.md         # Variants, who saw which, and what came of it
 │   ├── PURCHASES.md           # In-app purchases on both stores
 │   └── WIDGETS.md             # Home-screen widgets from JSX
 ├── packages/macos/README.md   # Match on macOS, including Liquid Glass know-how
