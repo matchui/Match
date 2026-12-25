@@ -122,7 +122,8 @@ class MatchAudioService : Service() {
                 @Suppress("DEPRECATION")
                 Notification.Builder(context).setPriority(Notification.PRIORITY_LOW)
             }
-            b.setSmallIcon(if (look.icon != 0) look.icon else context.applicationInfo.icon)
+            // A notification without one stops the app.
+            b.setSmallIcon(intArrayOf(look.icon, context.applicationInfo.icon, android.R.drawable.ic_media_play).first { it != 0 })
                 .setContentTitle(item?.title.orEmpty()).setContentText(item?.artist.orEmpty())
                 .setVisibility(Notification.VISIBILITY_PUBLIC).setCategory(Notification.CATEGORY_TRANSPORT)
                 .setShowWhen(false).setOnlyAlertOnce(true).setOngoing(MatchAudio.playing)
