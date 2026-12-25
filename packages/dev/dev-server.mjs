@@ -83,7 +83,7 @@ export function startDevServer(opts) {
       item.voicePath ? `- **Voice Note:** \`${item.voicePath}\` (${item.voiceSeconds || '?'}s)` : null,
       item.voiceTranscript ? `- **Voice Transcript:** ${item.voiceTranscript}` : null,
       item.voiceTranscriptError ? `- **Voice Transcript:** not available (${item.voiceTranscriptError})` : null,
-      item.replayPath ? `- **Replay:** \`${item.replayPath}\` (personal details masked). Run it: \`node match/bin/match.mjs replay ${item.replayPath}\`` : null,
+      item.replayPath ? `- **Replay:** \`${item.replayPath}\` (${item.replayMasked ? 'every value masked' : 'with real values the person chose to send: do not copy them anywhere'}). Run it: \`node match/bin/match.mjs replay ${item.replayPath}\`` : null,
       item.device?.model ? `- **Device:** ${item.device.model} (${item.device.os || ''}${screenStr ? ` · ${screenStr}` : ''})` : null,
       mc.liveReloadRev ? `- **Live Reload Rev:** r${mc.liveReloadRev}` : null,
       '',
@@ -309,11 +309,13 @@ export function startDevServer(opts) {
           voiceAbsPath = path.join(itemDir, 'voice.m4a');
           fs.writeFileSync(voiceAbsPath, Buffer.from(body.voice, 'base64'));
         }
-        let replayPath = null;
+        let replayPath = null, replayMasked = true;
         if (typeof body.matchReplay === 'string' && body.matchReplay.length > 0) {
-          JSON.parse(body.matchReplay);
-          replayPath = path.join(itemDir, 'replay.json');
-          fs.writeFileSync(replayPath, body.matchReplay);
+          try { // a broken replay is no reason to lose the report
+            replayMasked = JSON.parse(body.matchReplay)?.masked !== false;
+            replayPath = path.join(itemDir, 'replay.json');
+            fs.writeFileSync(replayPath, body.matchReplay);
+          } catch (e) { replayPath = null; console.warn(`[feedback] ${id}: the replay cannot be read (${e.message})`); }
         }
         const item = {
           id,
@@ -327,6 +329,7 @@ export function startDevServer(opts) {
           device: body.device || {},
           matchContext: body.matchContext || null,
           replayPath,
+          replayMasked,
           resolved: false,
         };
         const md = buildAgentMarkdown(item, shotAbsPath);

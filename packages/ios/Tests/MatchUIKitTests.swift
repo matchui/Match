@@ -51,6 +51,17 @@ final class MatchUIKitTests: XCTestCase {
         let replay = try XCTUnwrap(MatchReplay.take())
         XCTAssertFalse(replay.contains("Anna"))
         XCTAssertTrue(replay.contains("Xxxx Xxxxxxxxx"))
+        XCTAssertTrue(replay.contains(#""masked":true"#))
+        _ = front.update(factsJSON: #"{"name":"Anna Lindqvist","password":"hunter2"}"#)
+        let full = try XCTUnwrap(MatchReplay.take(state: true))
+        XCTAssertTrue(full.contains("Anna Lindqvist"))
+        XCTAssertFalse(full.contains("hunter2"))
+        MatchReplay.stop()
+        _ = front.tap(action: "@save", arg: "")
+        XCTAssertNil(MatchReplay.take(), "stopped")
+        MatchReplay.start()
+        _ = front.tap(action: "@save", arg: "")
+        XCTAssertNil(MatchReplay.take(state: true), "a screen that was open when it stopped does not record again")
         withExtendedLifetime((front, other)) {}
     }
 

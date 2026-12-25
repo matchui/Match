@@ -3,6 +3,7 @@
 //
 //   match replay <replay.json | report.json>    say what each step did, and where it throws
 //   match replay <file> --write <case>          keep it as a fixture case, when a case can say the same
+//                                               (--with-state: also when it holds somebody's real values)
 //
 // A replay is somebody else's data: it is only ever handed to the bundle as JSON, in crates/match-js's own process.
 
@@ -64,6 +65,7 @@ export async function runReplay(code, replay) {
 
 /** The fixture case that says the same, or null: a case has one set of facts and all its taps before its events. */
 export function asCase(replay, name) {
+  /** @type {Record<string, any>} */
   const c = { name, ...(replay.part ? { part: replay.part } : {}), config: {}, facts: {}, taps: [] };
   const events = [];
   for (const [kind, a, b] of replay.steps) {
@@ -76,37 +78,43 @@ export function asCase(replay, name) {
   return c;
 }
 
+/** A report is somebody else's text: nothing in it may steer the terminal. */
+// eslint-disable-next-line no-control-regex
+const clean = (text) => String(text).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ');
 const say = (s) => {
   const text = s[0] === 'tap' ? `tap ${s[1]}${s[2] ? ` ${s[2]}` : ''}` : s[0] === 'config' ? `config ${s[1]}` : s[0] === 'facts' ? `facts ${JSON.stringify(s[1])}`
     : s[0] === 'event' ? `event ${JSON.stringify(s[1])}` : `${s[1]} ms go by`;
-  // eslint-disable-next-line no-control-regex
-  return text.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').slice(0, 140);
+  return clean(text).slice(0, 140);
 };
 
 async function main() {
   const args = process.argv.slice(2);
+  const state = args.includes('--with-state') && args.splice(args.indexOf('--with-state'), 1).length > 0;
   const at = args.indexOf('--write');
   const name = at >= 0 ? args.splice(at, 2)[1] : null;
-  if (args.length !== 1 || (at >= 0 && !/^[a-z0-9_]+$/.test(name ?? ''))) throw new Error('usage: match replay <replay.json> [--write <case_name>]');
+  if (args.length !== 1 || (at >= 0 && !/^[a-z0-9_]+$/.test(name ?? ''))) throw new Error('usage: match replay <replay.json> [--write <case_name> [--with-state]]');
   const replay = readReplay(fs.readFileSync(args[0], 'utf8'));
   const cfg = loadMatchConfig();
   const file = path.join(cfg.bundlesOut, `${replay.screen}.js`);
   if (!fs.existsSync(file)) throw new Error(`no built bundle ${replay.screen}: run match jsx first`);
   const code = fs.readFileSync(file, 'utf8');
   const built = Number(/^\/\*match-built:(\d+)/.exec(code)?.[1] ?? 0);
-  console.log(`${replay.screen}${replay.part ? `:${replay.part}` : ''}, ${replay.steps.length} steps${replay.cut ? ' (the first ones were too many to keep)' : ''}`);
-  if (built !== replay.built) console.log(`recorded on the build of ${new Date(replay.built * 1000).toISOString()}; the one here is of ${new Date(built * 1000).toISOString()}`);
+  console.log(`${replay.screen}${replay.part ? `:${clean(replay.part)}` : ''}, ${replay.steps.length} steps${replay.cut ? ' (the first ones were too many to keep)' : ''}`);
+  console.log(replay.masked === false ? 'with what the screen showed: somebody\'s real values, keep them to yourself' : 'every value is masked: it shows the steps, and repeats what does not depend on the values');
+  if (built !== replay.built) console.log(`recorded on the build of ${new Date((Number(replay.built) || 0) * 1000).toISOString()}; the one here is of ${new Date(built * 1000).toISOString()}`);
   if (replay.error) console.log(`on the phone: ${say(['tap', replay.error]).slice(4)}`);
   const r = await runReplay(code, replay);
-  r.steps.forEach((s, i) => { if (r.failed < 0 || i <= r.failed) console.log(`${i === r.failed ? 'FAILS ' : s.ok ? '      ' : '  ?   '}${i + 1}. ${say(s.step)}${s.why ? `: ${s.why}` : ''}`); });
-  console.log(r.failed >= 0 ? `fails at step ${r.failed + 1}` : `runs to the end${replay.error ? ': fixed here, or it needs something the masking took away' : ''}`);
+  r.steps.forEach((s, i) => { if (r.failed < 0 || i <= r.failed) console.log(`${i === r.failed ? 'FAILS ' : s.ok ? '      ' : '  ?   '}${i + 1}. ${say(s.step)}${s.why ? `: ${clean(s.why)}` : ''}`); });
+  console.log(r.failed >= 0 ? `fails at step ${r.failed + 1}` : `runs to the end${!replay.error ? '' : replay.masked === false ? ': fixed here' : ': fixed here, or it needs a value that was masked'}`);
 
   if (name) {
+    if (replay.masked === false && !state) throw new Error('it holds somebody\'s real values, and fixtures go into git. Replace them, or add --with-state if they are your own');
     if (r.failed >= 0) throw new Error('it still fails: fix the screen first, then keep it as a case');
     const c = asCase(replay, name);
     const [drawn] = await evalBundle(code, [c]).catch((e) => { throw new Error(`a fixture case cannot say this: ${e.message}`); });
-    const env = replay.steps.findLast?.((s) => s[0] === 'config' && s[1] === 'env');
-    if (!env && JSON.stringify(drawn.screen) !== JSON.stringify(r.screen)) throw new Error('a fixture case cannot say this: its steps end on another screen. Keep the replay file instead');
+    // A case is drawn on the usual phone, so the replay is too before the two are compared.
+    const usual = await runReplay(code, { ...replay, steps: replay.steps.filter((s) => s[0] !== 'config' || (s[1] !== 'env' && s[1] !== 'viewport')) });
+    if (JSON.stringify(drawn.screen) !== JSON.stringify(usual.screen)) throw new Error('a fixture case cannot say this: its steps end on another screen. Keep the replay file instead');
     const fixture = path.join(cfg.fixtures, `${replay.screen}.json`);
     const all = fs.existsSync(fixture) ? JSON.parse(fs.readFileSync(fixture, 'utf8')) : [];
     const cases = Array.isArray(all) ? all : all.cases;

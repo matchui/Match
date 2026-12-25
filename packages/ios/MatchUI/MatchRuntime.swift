@@ -81,7 +81,7 @@ final class MatchHangGuard: @unchecked Sendable {
 }
 
 /// One screen's session as it was driven: the last `limit` characters of it, on top of the facts and config it had by
-/// then. `MatchReplay` (MatchUIKit) turns recording on and is the only way out, with personal details masked.
+/// then. `MatchReplay` (MatchUIKit) turns recording on and is the only way out, masked unless the person chose otherwise.
 final class MatchTape: @unchecked Sendable {
     static let limit = 200_000
     static let redactor = "match_redactor"
@@ -95,11 +95,18 @@ final class MatchTape: @unchecked Sendable {
     nonisolated(unsafe) private static var open: [Open] = []
     nonisolated(unsafe) private static var failed: (tape: MatchTape, at: Date)?
 
+    /// Goes up when recording stops: a screen that was open then never records again.
+    nonisolated(unsafe) private static var run = 0
+
     static var recording: Bool {
         get { lock.withLock { on } }
-        set { lock.withLock { on = newValue } }
+        set {
+            lock.withLock {
+                on = newValue
+                if !newValue { run += 1; open = []; failed = nil }
+            }
+        }
     }
-    static func forget() { lock.withLock { open = []; failed = nil } }
 
     static func start(id: String, code: String) -> MatchTape? {
         lock.withLock {
@@ -113,13 +120,16 @@ final class MatchTape: @unchecked Sendable {
 
     static func current() -> MatchTape? {
         lock.withLock {
+            guard on else { return nil }
             if let failed, Date().timeIntervalSince(failed.at) < 300 { return failed.tape }
+            failed = nil
             return open.last { $0.tape?.used == true }?.tape
         }
     }
 
     private let id: String
     private let code: String
+    private let run = MatchTape.run
     private var steps: [[String]] = []
     private var size = 0
     private var before: [(key: String, step: [String])] = []
@@ -136,7 +146,10 @@ final class MatchTape: @unchecked Sendable {
 
     func add(_ step: String...) {
         Self.lock.withLock {
+            guard run == Self.run else { return steps = [] }
             if step[0] == "config" || step[0] == "tap" { used = true }
+            // One that is too large by itself is not kept, and the replay says that something is missing.
+            guard Self.count(step) <= Self.limit else { return cut = true }
             if step[0] == "facts", steps.last == step { return }
             if step[0] == "advance", let last = steps.last, last[0] == "advance" {
                 steps[steps.count - 1][1] = String((Double(last[1]) ?? 0) + (Double(step[1]) ?? 0))
@@ -165,7 +178,7 @@ final class MatchTape: @unchecked Sendable {
 
     func fail(_ message: String) {
         Self.lock.withLock {
-            guard error == nil else { return }
+            guard run == Self.run, error == nil else { return }
             error = message
             if used { Self.failed = (self, Date()) }
         }
@@ -173,11 +186,11 @@ final class MatchTape: @unchecked Sendable {
 
     private static func count(_ step: [String]) -> Int { step.reduce(0) { $0 + $1.utf16.count } }
 
-    func json(keep: [String]) -> String? {
+    func json(state: Bool) -> String? {
         Self.lock.withLock {
+            guard before.reduce(size, { $0 + Self.count($1.step) }) <= Self.limit * 2 else { return nil }
             let all: [[Any]] = (before.map(\.step) + steps).map { s in s[0] == "advance" ? [s[0], Double(s[1]) ?? 0] : s }
-            let tape: [String: Any] = ["id": id, "part": part, "code": code, "cut": cut, "error": error ?? NSNull(), "keep": keep,
-                                       "weeks": Int.random(in: 1...520), "steps": all]
+            let tape: [String: Any] = ["id": id, "part": part, "code": code, "cut": cut, "error": error ?? NSNull(), "state": state, "steps": all]
             return (try? JSONSerialization.data(withJSONObject: tape)).flatMap { String(data: $0, encoding: .utf8) }
         }
     }

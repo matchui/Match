@@ -8,7 +8,8 @@ import org.json.JSONObject
  * the report can then run the same thing again (`match replay`). docs/REPLAY.md
  *
  * It holds personal details, so it stays in memory, only for the screens that are open, and leaves this object only
- * through [take], with those details masked (packages/jsx/replay/redact.js). If they cannot be masked, there is no replay.
+ * through [take]: every value masked (packages/jsx/replay/redact.js), or with the values when the person chose to send
+ * them. If the masking cannot run, there is no replay.
  *
  *     MatchReplay.start(engine = MatchQuickJs::boot)
  *     AppDevFeedback.replay = MatchReplay::take
@@ -17,32 +18,32 @@ import org.json.JSONObject
  */
 object MatchReplay {
     private var engine: ((code: String, id: String) -> MatchSession?)? = null
-    private var keep: Collection<String> = emptyList()
     private val open = ArrayList<MatchTape>()
     private var failed: MatchTape? = null
 
-    /**
-     * Records from now on. [engine] boots a bundle, to run the masking in. [keep] names fields that go as they are because
-     * they say nothing about a person ("km", "status"); a password is masked whatever it says.
-     */
-    fun start(engine: (code: String, id: String) -> MatchSession?, keep: Collection<String> = emptyList()) {
+    /** Records the screens that open from now on. [engine] boots a bundle, to run the masking in. */
+    fun start(engine: (code: String, id: String) -> MatchSession?) {
         this.engine = engine
-        this.keep = keep
     }
 
-    /** Stops, and forgets what was recorded. */
+    /** Stops, also for the screens that are open, and forgets what was recorded. */
     fun stop() {
         engine = null
+        open.forEach { it.stop() }
         open.clear()
         failed = null
     }
 
-    /** The replay of the screen in front, masked, as JSON; of one that failed in the last five minutes, before that. */
-    fun take(): String? {
+    /**
+     * The replay of the screen in front as JSON; of one that failed in the last five minutes, before that. [state]: with the
+     * values in it, only when the person asked for that. What is named like a password is masked either way.
+     */
+    fun take(state: Boolean = false): String? {
         val boot = engine ?: return null
-        val tape = failed?.takeIf { System.currentTimeMillis() - it.failedAt < 5 * 60_000 } ?: open.lastOrNull() ?: return null
+        if (failed?.let { System.currentTimeMillis() - it.failedAt >= 5 * 60_000 } == true) failed = null
+        val tape = (failed ?: open.lastOrNull())?.json(state) ?: return null
         return runCatching {
-            boot(MATCH_REDACTOR, "match_redactor")!!.use { it.screenJson(tape.json(keep)) }.takeIf { it.length in 5..MatchTape.LIMIT * 2 }
+            boot(MATCH_REDACTOR, "match_redactor")!!.use { it.screenJson(tape) }.takeIf { it.length in 5..MatchTape.LIMIT * 2 }
         }.getOrNull()
     }
 
@@ -79,6 +80,7 @@ internal class MatchTape(private val id: String, private val code: String) {
     private var size = 0
     private val before = LinkedHashMap<String, Array<String>>()
     private var cut = false
+    private var stopped = false
     private var part = ""
     private var error: String? = null
     var failedAt = 0L
@@ -97,8 +99,15 @@ internal class MatchTape(private val id: String, private val code: String) {
 
     fun end() = MatchReplay.ended(this)
 
+    /** For good: a screen that was open when recording stopped never records again. */
+    fun stop() {
+        stopped = true
+        steps.clear()
+        before.clear()
+    }
+
     private inline fun <T> watched(run: () -> T): T = try { run() } catch (e: Exception) {
-        if (error == null) {
+        if (error == null && !stopped) {
             error = e.message ?: e.javaClass.simpleName
             failedAt = System.currentTimeMillis()
             MatchReplay.failed(this)
@@ -107,6 +116,9 @@ internal class MatchTape(private val id: String, private val code: String) {
     }
 
     private fun add(step: Array<String>) {
+        if (stopped) return
+        // One that is too large by itself is not kept, and the replay says that something is missing.
+        if (count(step) > LIMIT) { cut = true; return }
         val last = steps.lastOrNull()
         if (step[0] == "facts" && last != null && last.contentEquals(step)) return
         if (step[0] == "advance" && last != null && last[0] == "advance") {
@@ -115,10 +127,10 @@ internal class MatchTape(private val id: String, private val code: String) {
         }
         if (step[0] == "tap") MatchReplay.front(this)
         steps.addLast(step)
-        size += step.sumOf { it.length }
+        size += count(step)
         while (steps.size > 1 && (steps.size > STEPS || size > LIMIT)) {
             val old = steps.removeFirst()
-            size -= old.sumOf { it.length }
+            size -= count(old)
             when (old[0]) {
                 "config" -> before["config." + old[1]] = old
                 "facts" -> before["facts"] = old
@@ -127,9 +139,11 @@ internal class MatchTape(private val id: String, private val code: String) {
         }
     }
 
-    fun json(keep: Collection<String>): String = JSONObject()
+    private fun count(step: Array<String>) = step.sumOf { it.length }
+
+    fun json(state: Boolean): String? = if (size + before.values.sumOf(::count) > LIMIT * 2) null else JSONObject()
         .put("id", id).put("part", part).put("code", code).put("cut", cut).put("error", error ?: JSONObject.NULL)
-        .put("keep", JSONArray(keep)).put("weeks", kotlin.random.Random.nextInt(1, 521))
+        .put("state", state)
         .put("steps", JSONArray((before.values + steps).map { s ->
             JSONArray().apply { put(s[0]); if (s[0] == "advance") put(s[1].toDouble()) else for (i in 1 until s.size) put(s[i]) }
         }))

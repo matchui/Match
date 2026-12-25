@@ -4,32 +4,25 @@ import Foundation
 /// the report can then run the same thing again (`match replay`). docs/REPLAY.md
 ///
 /// It holds personal details, so it stays in memory, only for the screens that are open, and leaves this type only through
-/// `take`, with those details masked (packages/jsx/replay/redact.js). If they cannot be masked, there is no replay.
+/// `take`: every value masked (packages/jsx/replay/redact.js), or with the values when the person chose to send them. If the
+/// masking cannot run, there is no replay.
 ///
 ///     MatchReplay.start()
-///     AppDevFeedback.replay = { MatchReplay.take() }
+///     AppDevFeedback.replay = { MatchReplay.take(state: $0) }
 ///
 /// The Swift twin of MatchReplay.kt.
 @MainActor
 public enum MatchReplay {
-    private static var keep: [String] = []
+    /// Records the screens that open from now on.
+    public static func start() { MatchTape.recording = true }
 
-    /// Records from now on. `keep` names fields that go as they are because they say nothing about a person ("km",
-    /// "status"); a password is masked whatever it says.
-    public static func start(keep: [String] = []) {
-        self.keep = keep
-        MatchTape.recording = true
-    }
+    /// Stops, also for the screens that are open, and forgets what was recorded.
+    public static func stop() { MatchTape.recording = false }
 
-    /// Stops, and forgets what was recorded.
-    public static func stop() {
-        MatchTape.recording = false
-        MatchTape.forget()
-    }
-
-    /// The replay of the screen in front, masked, as JSON; of one that failed in the last five minutes, before that.
-    public static func take() -> String? {
-        guard let tape = MatchTape.current()?.json(keep: keep),
+    /// The replay of the screen in front as JSON; of one that failed in the last five minutes, before that. `state`: with the
+    /// values in it, only when the person asked for that. What is named like a password is masked either way.
+    public static func take(state: Bool = false) -> String? {
+        guard let tape = MatchTape.current()?.json(state: state),
               let redactor = try? MatchJSXRuntime(script: MURedactor.code, expectedId: MatchTape.redactor, initialUpdate: false) else { return nil }
         let out = redactor.screenJSON(tape)
         guard !redactor.hasFaulted, (5...MatchTape.limit * 2).contains(out.count) else { return nil }

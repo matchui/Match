@@ -40,7 +40,7 @@ Match/
 │   ├── CONTRACTS.md           # Typed commands and messages, `match prove`, `match break`
 │   ├── NATIVE_UX.md           # Chrome ownership, alerts, popups, glass per platform, navigation
 │   ├── DEV_SERVER.md          # Live reload, feedback inbox, OTA + patch tier, render service
-│   ├── REPLAY.md              # What was done on a screen, masked, in a feedback report
+│   ├── REPLAY.md              # What was done on a screen, in a feedback report: masked, or with values if the person says so
 │   ├── PUSH_SAFETY.md         # Signing, staged rollout, limits on pushed code
 │   ├── OTA_TARGETING.md       # requires, pinned builds, revoking a build
 │   ├── DATA.md                # Match Data: one store for both apps
