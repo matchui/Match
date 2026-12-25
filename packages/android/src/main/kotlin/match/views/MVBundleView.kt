@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.Configuration
 import android.widget.FrameLayout
+import match.MatchBundleMeta
 import match.MatchData
 import match.MatchDataBinding
 import match.MatchSession
@@ -34,6 +35,9 @@ class MVBundleView(
     private val onCommand: (name: String, fields: JSONObject) -> Unit,
 ) : FrameLayout(context) {
     private val session = match.MatchReplay.recorded(id, session)
+    /** The stored rows the bundle shows (its `data`). An engine that keeps no source hands them over by itself. */
+    private val data = MatchDataBinding(session.source?.let { MatchBundleMeta.read(it).data }.orEmpty())
+    private var stopData: (() -> Unit)? = null
     private val decoder = MatchWireDecoder()
     private val colors = session.themeJson?.let { runCatching { JSONObject(it) }.getOrNull() }
     private var facts = ""
@@ -77,8 +81,19 @@ class MVBundleView(
         set(v) { if (field != v) { field = v; if (!closed) guarded { env(); if (shown) settle() } } }
 
     init {
-        session.config("host", MatchVerbs.hostConfigJson(subject))
+        val about = MatchVerbs.hostConfigJson(subject)
+        data.noteHost(about)
+        session.config("host", about)
         env()
+        // After every write to the store, also this screen's own.
+        if (!data.isEmpty) stopData = MatchData.addListener { if (!closed && shown) guarded { rows(); settle() } }
+    }
+
+    /** Hands over the stored rows, if the store changed since. */
+    private fun rows() {
+        val json = data.pending() ?: return
+        session.config("data", json)
+        data.sent(json)
     }
 
     private fun env() = session.config("env", MVTheme.Env.json(context, locale = locale))
@@ -87,6 +102,7 @@ class MVBundleView(
         if (closed || factsJson == facts) return
         facts = factsJson
         guarded {
+            rows()
             session.update(factsJson)
             shown = true
             settle()
@@ -137,6 +153,7 @@ class MVBundleView(
     fun close() {
         if (closed) return
         closed = true
+        stopData?.invoke()
         removeCallbacks(timer)
         host.dismiss()
         session.close()

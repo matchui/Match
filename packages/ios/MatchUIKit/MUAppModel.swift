@@ -30,6 +30,7 @@ public final class MUAppModel {
     private var clockAt = Date()
     private var isActive = true
     private var patchObserver: NSObjectProtocol?
+    private var dataObserver: NSObjectProtocol?
 
     /// Disable the automatic hook snapshot when the host persists its own document.
     public let persistsSession: Bool
@@ -47,6 +48,15 @@ public final class MUAppModel {
         // a fix sent in a feedback reply or a push (MatchPatchStore) goes in, or goes away, at once
         patchObserver = NotificationCenter.default.addObserver(forName: MatchPatchStore.changedNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.boot(restoreSaved: false, onlyIfChanged: true) }
+        }
+        // Posted on the main queue, after every write to the store: also this screen's own.
+        dataObserver = NotificationCenter.default.addObserver(forName: MatchData.changedNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let runtime = self.runtime, runtime.showsData else { return }
+                self.syncClock()
+                runtime.sendDataIfChanged()
+                self.publishScreen()
+            }
         }
         #if DEBUG
         startLiveReloadIfNeeded()
@@ -129,6 +139,8 @@ public final class MUAppModel {
             }
             if currentFactsJson != "{}" {
                 rt.update(factsJson: currentFactsJson)
+            } else {
+                rt.sendDataIfChanged() // an app without facts still has stored rows to show
             }
             self.runtime = rt
             publishScreen()

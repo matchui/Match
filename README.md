@@ -44,6 +44,7 @@ Match/
 │   ├── PUSH_SAFETY.md         # Signing, staged rollout, limits on pushed code
 │   ├── OTA_TARGETING.md       # requires, pinned builds, revoking a build
 │   ├── DATA.md                # Match Data: one store for both apps
+│   ├── EXPERIMENTS.md         # Variants, who saw which, and what came of it
 │   ├── PURCHASES.md           # In-app purchases on both stores
 │   ├── AUDIO.md               # One audio player for the app: queue, lock screen, sleep timer
 │   └── WIDGETS.md             # Home-screen widgets from JSX
