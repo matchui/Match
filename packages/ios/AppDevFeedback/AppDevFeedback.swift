@@ -1904,7 +1904,7 @@ final class WhatsSentViewController: UITableViewController {
     init(device d: Device, voiceSeconds: Double? = nil) {
         let app = AppDevFeedback.appName
         let words = voiceSeconds == nil ? "your words" : "your words, your voice note"
-        intro = "With \(words) and the marked screen, these go to the makers of \(app) so they can find the problem. Never your name, contacts, location or anything else on the phone."
+        intro = "With \(words) and the marked screen, these go to the makers of \(app) so they can find the problem. Never your name, contacts, location or anything else on the phone\(AppDevFeedback.maskedReplay == nil ? "" : ", unless you include what the screen showed")."
         let lang = Locale.current.localizedString(forIdentifier: d.locale) ?? d.locale
         let network = ["wifi": "Wi-Fi", "cellular": "Cellular", "none": "Offline"][d.network] ?? "Unknown"
         var power = d.battery.map { "\(Int(($0 * 100).rounded()))%" + (d.charging == true ? " charging" : "") } ?? "Unknown"
