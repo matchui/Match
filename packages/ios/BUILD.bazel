@@ -26,6 +26,14 @@ swift_library(
     deps = [":MatchUIKit"],
 )
 
+# One audio player for the app behind the audio.* verbs (it needs the audio background mode).
+swift_library(
+    name = "MatchAudio",
+    srcs = glob(["MatchAudio/*.swift"]),
+    module_name = "MatchAudio",
+    deps = [":MatchUIKit"],
+)
+
 # The live camera behind <Camera>: only for an app that shows one (it needs NSCameraUsageDescription).
 swift_library(
     name = "MatchCamera",

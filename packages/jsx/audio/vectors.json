@@ -1,0 +1,3566 @@
+{
+ "urls": [
+  {
+   "url": "https://x.test/a.mp3",
+   "ok": true
+  },
+  {
+   "url": "HTTPS://x.test/a.mp3?t=1",
+   "ok": true
+  },
+  {
+   "url": "https://",
+   "ok": false
+  },
+  {
+   "url": "https:///a",
+   "ok": false
+  },
+  {
+   "url": "https://x.test/a b",
+   "ok": false
+  },
+  {
+   "url": "http://x.test/a.mp3",
+   "ok": false
+  },
+  {
+   "url": "file:///etc/passwd",
+   "ok": false
+  },
+  {
+   "url": "app:a.mp3",
+   "ok": true
+  },
+  {
+   "url": "app:My files/a.mp3",
+   "ok": true
+  },
+  {
+   "url": "app:",
+   "ok": false
+  },
+  {
+   "url": "app:/etc/passwd",
+   "ok": false
+  },
+  {
+   "url": "app:../a.mp3",
+   "ok": false
+  },
+  {
+   "url": "app:a/../../b",
+   "ok": false
+  },
+  {
+   "url": "app:a//b",
+   "ok": false
+  },
+  {
+   "url": "app:a\\b",
+   "ok": false
+  },
+  {
+   "url": "app:a\nb",
+   "ok": false
+  },
+  {
+   "url": "content://x/1",
+   "ok": false
+  },
+  {
+   "url": "javascript:1",
+   "ok": false
+  },
+  {
+   "url": "",
+   "ok": false
+  }
+ ],
+ "stories": [
+  {
+   "name": "plays, and the position follows the clock once it is ready",
+   "steps": [
+    {
+     "now": 0,
+     "input": {
+      "op": "load",
+      "items": [
+       {
+        "id": "a",
+        "url": "https://x.test/a.mp3",
+        "title": "A",
+        "artist": "X",
+        "duration": 60
+       }
+      ],
+      "play": true
+     },
+     "does": [
+      {
+       "do": "open",
+       "url": "https://x.test/a.mp3",
+       "id": "a",
+       "at": 0,
+       "play": true,
+       "rate": 1
+      }
+     ],
+     "then": {
+      "phase": "loading",
+      "playing": true,
+      "position": 0,
+      "duration": 60,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 500,
+     "input": {
+      "op": "ready",
+      "duration": 100
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 0,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 1500,
+     "input": {
+      "op": "tick"
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 1,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 2500,
+     "input": {
+      "op": "pause"
+     },
+     "does": [
+      {
+       "do": "pause"
+      }
+     ],
+     "then": {
+      "phase": "ready",
+      "playing": false,
+      "position": 2,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 9000,
+     "input": {
+      "op": "tick"
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": false,
+      "position": 2,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 10000,
+     "input": {
+      "op": "play"
+     },
+     "does": [
+      {
+       "do": "play",
+       "rate": 1
+      }
+     ],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 2,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 11000,
+     "input": {
+      "op": "tick"
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 3,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    }
+   ]
+  },
+  {
+   "name": "resumes at a place, paused",
+   "steps": [
+    {
+     "now": 0,
+     "input": {
+      "op": "load",
+      "items": [
+       {
+        "id": "a",
+        "url": "https://x.test/a.mp3",
+        "title": "A",
+        "artist": "X",
+        "duration": 60
+       }
+      ],
+      "play": false,
+      "pos": 30
+     },
+     "does": [
+      {
+       "do": "open",
+       "url": "https://x.test/a.mp3",
+       "id": "a",
+       "at": 30,
+       "play": false,
+       "rate": 1
+      }
+     ],
+     "then": {
+      "phase": "loading",
+      "playing": false,
+      "position": 30,
+      "duration": 60,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 100,
+     "input": {
+      "op": "ready",
+      "duration": 100
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": false,
+      "position": 30,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 5000,
+     "input": {
+      "op": "tick"
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": false,
+      "position": 30,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 6000,
+     "input": {
+      "op": "toggle"
+     },
+     "does": [
+      {
+       "do": "play",
+       "rate": 1
+      }
+     ],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 30,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 7000,
+     "input": {
+      "op": "toggle"
+     },
+     "does": [
+      {
+       "do": "pause"
+      }
+     ],
+     "then": {
+      "phase": "ready",
+      "playing": false,
+      "position": 31,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    }
+   ]
+  },
+  {
+   "name": "the position never passes the end",
+   "steps": [
+    {
+     "now": 0,
+     "input": {
+      "op": "load",
+      "items": [
+       {
+        "id": "a",
+        "url": "https://x.test/a.mp3",
+        "title": "A",
+        "artist": "X",
+        "duration": 60
+       }
+      ],
+      "play": true,
+      "pos": 95
+     },
+     "does": [
+      {
+       "do": "open",
+       "url": "https://x.test/a.mp3",
+       "id": "a",
+       "at": 60,
+       "play": true,
+       "rate": 1
+      }
+     ],
+     "then": {
+      "phase": "loading",
+      "playing": true,
+      "position": 60,
+      "duration": 60,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 0,
+     "input": {
+      "op": "ready",
+      "duration": 100
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 60,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 60000,
+     "input": {
+      "op": "tick"
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 100,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    }
+   ]
+  },
+  {
+   "name": "seek and skip stay inside",
+   "steps": [
+    {
+     "now": 0,
+     "input": {
+      "op": "load",
+      "items": [
+       {
+        "id": "a",
+        "url": "https://x.test/a.mp3",
+        "title": "A",
+        "artist": "X",
+        "duration": 60
+       }
+      ],
+      "play": true
+     },
+     "does": [
+      {
+       "do": "open",
+       "url": "https://x.test/a.mp3",
+       "id": "a",
+       "at": 0,
+       "play": true,
+       "rate": 1
+      }
+     ],
+     "then": {
+      "phase": "loading",
+      "playing": true,
+      "position": 0,
+      "duration": 60,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 0,
+     "input": {
+      "op": "ready",
+      "duration": 100
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 0,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 1000,
+     "input": {
+      "op": "skip",
+      "by": -15
+     },
+     "does": [
+      {
+       "do": "seek",
+       "at": 0
+      }
+     ],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 0,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 2000,
+     "input": {
+      "op": "seek",
+      "to": 90
+     },
+     "does": [
+      {
+       "do": "seek",
+       "at": 90
+      }
+     ],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 90,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 3000,
+     "input": {
+      "op": "skip",
+      "by": 30
+     },
+     "does": [
+      {
+       "do": "seek",
+       "at": 100
+      }
+     ],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 100,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 4000,
+     "input": {
+      "op": "seek",
+      "to": 10
+     },
+     "does": [
+      {
+       "do": "seek",
+       "at": 10
+      }
+     ],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 10,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    }
+   ]
+  },
+  {
+   "name": "a new speed counts from now on",
+   "steps": [
+    {
+     "now": 0,
+     "input": {
+      "op": "load",
+      "items": [
+       {
+        "id": "a",
+        "url": "https://x.test/a.mp3",
+        "title": "A",
+        "artist": "X",
+        "duration": 60
+       }
+      ],
+      "play": true
+     },
+     "does": [
+      {
+       "do": "open",
+       "url": "https://x.test/a.mp3",
+       "id": "a",
+       "at": 0,
+       "play": true,
+       "rate": 1
+      }
+     ],
+     "then": {
+      "phase": "loading",
+      "playing": true,
+      "position": 0,
+      "duration": 60,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 0,
+     "input": {
+      "op": "ready",
+      "duration": 100
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 0,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 10000,
+     "input": {
+      "op": "rate",
+      "rate": 2
+     },
+     "does": [
+      {
+       "do": "rate",
+       "rate": 2
+      }
+     ],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 10,
+      "duration": 100,
+      "rate": 2,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 15000,
+     "input": {
+      "op": "tick"
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 20,
+      "duration": 100,
+      "rate": 2,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 15000,
+     "input": {
+      "op": "pause"
+     },
+     "does": [
+      {
+       "do": "pause"
+      }
+     ],
+     "then": {
+      "phase": "ready",
+      "playing": false,
+      "position": 20,
+      "duration": 100,
+      "rate": 2,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 15000,
+     "input": {
+      "op": "rate",
+      "rate": 9
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": false,
+      "position": 20,
+      "duration": 100,
+      "rate": 3,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 16000,
+     "input": {
+      "op": "play"
+     },
+     "does": [
+      {
+       "do": "play",
+       "rate": 3
+      }
+     ],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 20,
+      "duration": 100,
+      "rate": 3,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    }
+   ]
+  },
+  {
+   "name": "the queue goes on by itself, and ends",
+   "steps": [
+    {
+     "now": 0,
+     "input": {
+      "op": "load",
+      "items": [
+       {
+        "id": "a",
+        "url": "https://x.test/a.mp3",
+        "title": "A",
+        "artist": "X",
+        "duration": 60
+       },
+       {
+        "id": "b",
+        "url": "https://x.test/b.mp3",
+        "title": "B"
+       }
+      ],
+      "play": true
+     },
+     "does": [
+      {
+       "do": "open",
+       "url": "https://x.test/a.mp3",
+       "id": "a",
+       "at": 0,
+       "play": true,
+       "rate": 1
+      }
+     ],
+     "then": {
+      "phase": "loading",
+      "playing": true,
+      "position": 0,
+      "duration": 60,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 2,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 0,
+     "input": {
+      "op": "ready",
+      "duration": 100
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 0,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 2,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 100000,
+     "input": {
+      "op": "ended"
+     },
+     "does": [
+      {
+       "do": "open",
+       "url": "https://x.test/b.mp3",
+       "id": "b",
+       "at": 0,
+       "play": true,
+       "rate": 1
+      }
+     ],
+     "then": {
+      "phase": "loading",
+      "playing": true,
+      "position": 0,
+      "duration": 0,
+      "rate": 1,
+      "item": {
+       "id": "b",
+       "title": "B",
+       "artist": ""
+      },
+      "index": 1,
+      "count": 2,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 100200,
+     "input": {
+      "op": "ready",
+      "duration": 50
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 0,
+      "duration": 50,
+      "rate": 1,
+      "item": {
+       "id": "b",
+       "title": "B",
+       "artist": ""
+      },
+      "index": 1,
+      "count": 2,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 150200,
+     "input": {
+      "op": "ended"
+     },
+     "does": [],
+     "then": {
+      "phase": "ended",
+      "playing": false,
+      "position": 50,
+      "duration": 50,
+      "rate": 1,
+      "item": {
+       "id": "b",
+       "title": "B",
+       "artist": ""
+      },
+      "index": 1,
+      "count": 2,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 160000,
+     "input": {
+      "op": "play"
+     },
+     "does": [
+      {
+       "do": "seek",
+       "at": 0
+      },
+      {
+       "do": "play",
+       "rate": 1
+      }
+     ],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 0,
+      "duration": 50,
+      "rate": 1,
+      "item": {
+       "id": "b",
+       "title": "B",
+       "artist": ""
+      },
+      "index": 1,
+      "count": 2,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 161000,
+     "input": {
+      "op": "tick"
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 1,
+      "duration": 50,
+      "rate": 1,
+      "item": {
+       "id": "b",
+       "title": "B",
+       "artist": ""
+      },
+      "index": 1,
+      "count": 2,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    }
+   ]
+  },
+  {
+   "name": "next and previous",
+   "steps": [
+    {
+     "now": 0,
+     "input": {
+      "op": "load",
+      "items": [
+       {
+        "id": "a",
+        "url": "https://x.test/a.mp3",
+        "title": "A",
+        "artist": "X",
+        "duration": 60
+       },
+       {
+        "id": "b",
+        "url": "https://x.test/b.mp3",
+        "title": "B"
+       }
+      ],
+      "play": true
+     },
+     "does": [
+      {
+       "do": "open",
+       "url": "https://x.test/a.mp3",
+       "id": "a",
+       "at": 0,
+       "play": true,
+       "rate": 1
+      }
+     ],
+     "then": {
+      "phase": "loading",
+      "playing": true,
+      "position": 0,
+      "duration": 60,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 2,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 0,
+     "input": {
+      "op": "ready",
+      "duration": 100
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 0,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 2,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 1000,
+     "input": {
+      "op": "next"
+     },
+     "does": [
+      {
+       "do": "open",
+       "url": "https://x.test/b.mp3",
+       "id": "b",
+       "at": 0,
+       "play": true,
+       "rate": 1
+      }
+     ],
+     "then": {
+      "phase": "loading",
+      "playing": true,
+      "position": 0,
+      "duration": 0,
+      "rate": 1,
+      "item": {
+       "id": "b",
+       "title": "B",
+       "artist": ""
+      },
+      "index": 1,
+      "count": 2,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 1500,
+     "input": {
+      "op": "next"
+     },
+     "does": [],
+     "then": {
+      "phase": "loading",
+      "playing": true,
+      "position": 0,
+      "duration": 0,
+      "rate": 1,
+      "item": {
+       "id": "b",
+       "title": "B",
+       "artist": ""
+      },
+      "index": 1,
+      "count": 2,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 2000,
+     "input": {
+      "op": "ready",
+      "duration": 100
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 0,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "b",
+       "title": "B",
+       "artist": ""
+      },
+      "index": 1,
+      "count": 2,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 4000,
+     "input": {
+      "op": "prev"
+     },
+     "does": [
+      {
+       "do": "open",
+       "url": "https://x.test/a.mp3",
+       "id": "a",
+       "at": 0,
+       "play": true,
+       "rate": 1
+      }
+     ],
+     "then": {
+      "phase": "loading",
+      "playing": true,
+      "position": 0,
+      "duration": 60,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 2,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 4000,
+     "input": {
+      "op": "ready",
+      "duration": 100
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 0,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 2,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 9000,
+     "input": {
+      "op": "prev"
+     },
+     "does": [
+      {
+       "do": "seek",
+       "at": 0
+      }
+     ],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 0,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 2,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 9000,
+     "input": {
+      "op": "pause"
+     },
+     "does": [
+      {
+       "do": "pause"
+      }
+     ],
+     "then": {
+      "phase": "ready",
+      "playing": false,
+      "position": 0,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 2,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 9500,
+     "input": {
+      "op": "next"
+     },
+     "does": [
+      {
+       "do": "open",
+       "url": "https://x.test/b.mp3",
+       "id": "b",
+       "at": 0,
+       "play": false,
+       "rate": 1
+      }
+     ],
+     "then": {
+      "phase": "loading",
+      "playing": false,
+      "position": 0,
+      "duration": 0,
+      "rate": 1,
+      "item": {
+       "id": "b",
+       "title": "B",
+       "artist": ""
+      },
+      "index": 1,
+      "count": 2,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    }
+   ]
+  },
+  {
+   "name": "the sleep timer pauses once",
+   "steps": [
+    {
+     "now": 0,
+     "input": {
+      "op": "load",
+      "items": [
+       {
+        "id": "a",
+        "url": "https://x.test/a.mp3",
+        "title": "A",
+        "artist": "X",
+        "duration": 60
+       }
+      ],
+      "play": true
+     },
+     "does": [
+      {
+       "do": "open",
+       "url": "https://x.test/a.mp3",
+       "id": "a",
+       "at": 0,
+       "play": true,
+       "rate": 1
+      }
+     ],
+     "then": {
+      "phase": "loading",
+      "playing": true,
+      "position": 0,
+      "duration": 60,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 0,
+     "input": {
+      "op": "ready",
+      "duration": 100
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 0,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 0,
+     "input": {
+      "op": "sleep",
+      "minutes": 1
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 0,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": 60000,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 59000,
+     "input": {
+      "op": "tick"
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 59,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": 1000,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 60000,
+     "input": {
+      "op": "tick"
+     },
+     "does": [
+      {
+       "do": "pause"
+      }
+     ],
+     "then": {
+      "phase": "ready",
+      "playing": false,
+      "position": 60,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 61000,
+     "input": {
+      "op": "play"
+     },
+     "does": [
+      {
+       "do": "play",
+       "rate": 1
+      }
+     ],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 60,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 62000,
+     "input": {
+      "op": "tick"
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 61,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 62000,
+     "input": {
+      "op": "sleep",
+      "minutes": 5
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 61,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": 300000,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 63000,
+     "input": {
+      "op": "sleep",
+      "minutes": 0
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 62,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    }
+   ]
+  },
+  {
+   "name": "sleep at the end keeps the next one from starting",
+   "steps": [
+    {
+     "now": 0,
+     "input": {
+      "op": "load",
+      "items": [
+       {
+        "id": "a",
+        "url": "https://x.test/a.mp3",
+        "title": "A",
+        "artist": "X",
+        "duration": 60
+       },
+       {
+        "id": "b",
+        "url": "https://x.test/b.mp3",
+        "title": "B"
+       }
+      ],
+      "play": true
+     },
+     "does": [
+      {
+       "do": "open",
+       "url": "https://x.test/a.mp3",
+       "id": "a",
+       "at": 0,
+       "play": true,
+       "rate": 1
+      }
+     ],
+     "then": {
+      "phase": "loading",
+      "playing": true,
+      "position": 0,
+      "duration": 60,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 2,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 0,
+     "input": {
+      "op": "ready",
+      "duration": 100
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 0,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 2,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 0,
+     "input": {
+      "op": "sleep",
+      "atEnd": true
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 0,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 2,
+      "sleep": null,
+      "sleepAtEnd": true,
+      "error": null
+     }
+    },
+    {
+     "now": 100000,
+     "input": {
+      "op": "ended"
+     },
+     "does": [],
+     "then": {
+      "phase": "ended",
+      "playing": false,
+      "position": 100,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 2,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 101000,
+     "input": {
+      "op": "next"
+     },
+     "does": [
+      {
+       "do": "open",
+       "url": "https://x.test/b.mp3",
+       "id": "b",
+       "at": 0,
+       "play": true,
+       "rate": 1
+      }
+     ],
+     "then": {
+      "phase": "loading",
+      "playing": true,
+      "position": 0,
+      "duration": 0,
+      "rate": 1,
+      "item": {
+       "id": "b",
+       "title": "B",
+       "artist": ""
+      },
+      "index": 1,
+      "count": 2,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    }
+   ]
+  },
+  {
+   "name": "a call holds it, and it goes on after",
+   "steps": [
+    {
+     "now": 0,
+     "input": {
+      "op": "load",
+      "items": [
+       {
+        "id": "a",
+        "url": "https://x.test/a.mp3",
+        "title": "A",
+        "artist": "X",
+        "duration": 60
+       }
+      ],
+      "play": true
+     },
+     "does": [
+      {
+       "do": "open",
+       "url": "https://x.test/a.mp3",
+       "id": "a",
+       "at": 0,
+       "play": true,
+       "rate": 1
+      }
+     ],
+     "then": {
+      "phase": "loading",
+      "playing": true,
+      "position": 0,
+      "duration": 60,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 0,
+     "input": {
+      "op": "ready",
+      "duration": 100
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 0,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 5000,
+     "input": {
+      "op": "interrupted"
+     },
+     "does": [
+      {
+       "do": "pause"
+      }
+     ],
+     "then": {
+      "phase": "ready",
+      "playing": false,
+      "position": 5,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 9000,
+     "input": {
+      "op": "uninterrupted",
+      "resume": true
+     },
+     "does": [
+      {
+       "do": "play",
+       "rate": 1
+      }
+     ],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 5,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 10000,
+     "input": {
+      "op": "tick"
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 6,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    }
+   ]
+  },
+  {
+   "name": "after a call that may not resume, or a pause during it, it stays quiet",
+   "steps": [
+    {
+     "now": 0,
+     "input": {
+      "op": "load",
+      "items": [
+       {
+        "id": "a",
+        "url": "https://x.test/a.mp3",
+        "title": "A",
+        "artist": "X",
+        "duration": 60
+       }
+      ],
+      "play": true
+     },
+     "does": [
+      {
+       "do": "open",
+       "url": "https://x.test/a.mp3",
+       "id": "a",
+       "at": 0,
+       "play": true,
+       "rate": 1
+      }
+     ],
+     "then": {
+      "phase": "loading",
+      "playing": true,
+      "position": 0,
+      "duration": 60,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 0,
+     "input": {
+      "op": "ready",
+      "duration": 100
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 0,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 5000,
+     "input": {
+      "op": "interrupted"
+     },
+     "does": [
+      {
+       "do": "pause"
+      }
+     ],
+     "then": {
+      "phase": "ready",
+      "playing": false,
+      "position": 5,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 6000,
+     "input": {
+      "op": "uninterrupted",
+      "resume": false
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": false,
+      "position": 5,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 7000,
+     "input": {
+      "op": "play"
+     },
+     "does": [
+      {
+       "do": "play",
+       "rate": 1
+      }
+     ],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 5,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 8000,
+     "input": {
+      "op": "interrupted"
+     },
+     "does": [
+      {
+       "do": "pause"
+      }
+     ],
+     "then": {
+      "phase": "ready",
+      "playing": false,
+      "position": 6,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 8500,
+     "input": {
+      "op": "pause"
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": false,
+      "position": 6,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 9000,
+     "input": {
+      "op": "uninterrupted",
+      "resume": true
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": false,
+      "position": 6,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    }
+   ]
+  },
+  {
+   "name": "headphones pulled out",
+   "steps": [
+    {
+     "now": 0,
+     "input": {
+      "op": "load",
+      "items": [
+       {
+        "id": "a",
+        "url": "https://x.test/a.mp3",
+        "title": "A",
+        "artist": "X",
+        "duration": 60
+       }
+      ],
+      "play": true
+     },
+     "does": [
+      {
+       "do": "open",
+       "url": "https://x.test/a.mp3",
+       "id": "a",
+       "at": 0,
+       "play": true,
+       "rate": 1
+      }
+     ],
+     "then": {
+      "phase": "loading",
+      "playing": true,
+      "position": 0,
+      "duration": 60,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 0,
+     "input": {
+      "op": "ready",
+      "duration": 100
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 0,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 5000,
+     "input": {
+      "op": "unplugged"
+     },
+     "does": [
+      {
+       "do": "pause"
+      }
+     ],
+     "then": {
+      "phase": "ready",
+      "playing": false,
+      "position": 5,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 6000,
+     "input": {
+      "op": "uninterrupted",
+      "resume": true
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": false,
+      "position": 5,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    }
+   ]
+  },
+  {
+   "name": "buffering stops the clock",
+   "steps": [
+    {
+     "now": 0,
+     "input": {
+      "op": "load",
+      "items": [
+       {
+        "id": "a",
+        "url": "https://x.test/a.mp3",
+        "title": "A",
+        "artist": "X",
+        "duration": 60
+       }
+      ],
+      "play": true
+     },
+     "does": [
+      {
+       "do": "open",
+       "url": "https://x.test/a.mp3",
+       "id": "a",
+       "at": 0,
+       "play": true,
+       "rate": 1
+      }
+     ],
+     "then": {
+      "phase": "loading",
+      "playing": true,
+      "position": 0,
+      "duration": 60,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 0,
+     "input": {
+      "op": "ready",
+      "duration": 100
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 0,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 5000,
+     "input": {
+      "op": "stalled"
+     },
+     "does": [],
+     "then": {
+      "phase": "buffering",
+      "playing": true,
+      "position": 5,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 8000,
+     "input": {
+      "op": "tick"
+     },
+     "does": [],
+     "then": {
+      "phase": "buffering",
+      "playing": true,
+      "position": 5,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 9000,
+     "input": {
+      "op": "moving",
+      "pos": 4.8
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 4.8,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 10000,
+     "input": {
+      "op": "sync",
+      "pos": 6
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 6,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 11000,
+     "input": {
+      "op": "tick"
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 7,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    }
+   ]
+  },
+  {
+   "name": "an error keeps the place, and play tries again there",
+   "steps": [
+    {
+     "now": 0,
+     "input": {
+      "op": "load",
+      "items": [
+       {
+        "id": "a",
+        "url": "https://x.test/a.mp3",
+        "title": "A",
+        "artist": "X",
+        "duration": 60
+       }
+      ],
+      "play": true
+     },
+     "does": [
+      {
+       "do": "open",
+       "url": "https://x.test/a.mp3",
+       "id": "a",
+       "at": 0,
+       "play": true,
+       "rate": 1
+      }
+     ],
+     "then": {
+      "phase": "loading",
+      "playing": true,
+      "position": 0,
+      "duration": 60,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 0,
+     "input": {
+      "op": "ready",
+      "duration": 100
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 0,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 20000,
+     "input": {
+      "op": "failed",
+      "message": "offline"
+     },
+     "does": [],
+     "then": {
+      "phase": "error",
+      "playing": false,
+      "position": 20,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": "offline"
+     }
+    },
+    {
+     "now": 30000,
+     "input": {
+      "op": "ready",
+      "duration": 100
+     },
+     "does": [],
+     "then": {
+      "phase": "error",
+      "playing": false,
+      "position": 20,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": "offline"
+     }
+    },
+    {
+     "now": 31000,
+     "input": {
+      "op": "play"
+     },
+     "does": [
+      {
+       "do": "open",
+       "url": "https://x.test/a.mp3",
+       "id": "a",
+       "at": 20,
+       "play": true,
+       "rate": 1
+      }
+     ],
+     "then": {
+      "phase": "loading",
+      "playing": true,
+      "position": 20,
+      "duration": 60,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 32000,
+     "input": {
+      "op": "ready",
+      "duration": 100
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 20,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    }
+   ]
+  },
+  {
+   "name": "the same thing asked for again only goes on",
+   "steps": [
+    {
+     "now": 0,
+     "input": {
+      "op": "load",
+      "items": [
+       {
+        "id": "a",
+        "url": "https://x.test/a.mp3",
+        "title": "A",
+        "artist": "X",
+        "duration": 60
+       }
+      ],
+      "play": true
+     },
+     "does": [
+      {
+       "do": "open",
+       "url": "https://x.test/a.mp3",
+       "id": "a",
+       "at": 0,
+       "play": true,
+       "rate": 1
+      }
+     ],
+     "then": {
+      "phase": "loading",
+      "playing": true,
+      "position": 0,
+      "duration": 60,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 0,
+     "input": {
+      "op": "ready",
+      "duration": 100
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 0,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 5000,
+     "input": {
+      "op": "pause"
+     },
+     "does": [
+      {
+       "do": "pause"
+      }
+     ],
+     "then": {
+      "phase": "ready",
+      "playing": false,
+      "position": 5,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 6000,
+     "input": {
+      "op": "load",
+      "items": [
+       {
+        "id": "a",
+        "url": "https://x.test/a.mp3",
+        "title": "A",
+        "artist": "X",
+        "duration": 60
+       },
+       {
+        "id": "b",
+        "url": "https://x.test/b.mp3",
+        "title": "B"
+       }
+      ],
+      "play": true
+     },
+     "does": [
+      {
+       "do": "play",
+       "rate": 1
+      }
+     ],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 5,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 2,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 7000,
+     "input": {
+      "op": "load",
+      "items": [
+       {
+        "id": "a",
+        "url": "https://x.test/a.mp3",
+        "title": "A",
+        "artist": "X",
+        "duration": 60
+       },
+       {
+        "id": "b",
+        "url": "https://x.test/b.mp3",
+        "title": "B"
+       }
+      ],
+      "play": true,
+      "pos": 50
+     },
+     "does": [
+      {
+       "do": "seek",
+       "at": 50
+      },
+      {
+       "do": "play",
+       "rate": 1
+      }
+     ],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 50,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 2,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 8000,
+     "input": {
+      "op": "load",
+      "items": [
+       {
+        "id": "a",
+        "url": "https://x.test/a.mp3",
+        "title": "A",
+        "artist": "X",
+        "duration": 60
+       },
+       {
+        "id": "b",
+        "url": "https://x.test/b.mp3",
+        "title": "B"
+       }
+      ],
+      "play": true,
+      "index": 1
+     },
+     "does": [
+      {
+       "do": "open",
+       "url": "https://x.test/b.mp3",
+       "id": "b",
+       "at": 0,
+       "play": true,
+       "rate": 1
+      }
+     ],
+     "then": {
+      "phase": "loading",
+      "playing": true,
+      "position": 0,
+      "duration": 0,
+      "rate": 1,
+      "item": {
+       "id": "b",
+       "title": "B",
+       "artist": ""
+      },
+      "index": 1,
+      "count": 2,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    }
+   ]
+  },
+  {
+   "name": "downloaded meanwhile: the file takes over where the stream was",
+   "steps": [
+    {
+     "now": 0,
+     "input": {
+      "op": "load",
+      "items": [
+       {
+        "id": "a",
+        "url": "https://x.test/a.mp3",
+        "title": "A",
+        "artist": "X",
+        "duration": 60
+       }
+      ],
+      "play": true
+     },
+     "does": [
+      {
+       "do": "open",
+       "url": "https://x.test/a.mp3",
+       "id": "a",
+       "at": 0,
+       "play": true,
+       "rate": 1
+      }
+     ],
+     "then": {
+      "phase": "loading",
+      "playing": true,
+      "position": 0,
+      "duration": 60,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 0,
+     "input": {
+      "op": "ready",
+      "duration": 100
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 0,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 5000,
+     "input": {
+      "op": "load",
+      "items": [
+       {
+        "id": "a",
+        "url": "app:downloads/a.mp3",
+        "title": "A",
+        "artist": "X",
+        "duration": 60
+       }
+      ],
+      "play": false
+     },
+     "does": [
+      {
+       "do": "open",
+       "url": "app:downloads/a.mp3",
+       "id": "a",
+       "at": 5,
+       "play": true,
+       "rate": 1
+      }
+     ],
+     "then": {
+      "phase": "loading",
+      "playing": true,
+      "position": 5,
+      "duration": 60,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 5100,
+     "input": {
+      "op": "ready",
+      "duration": 100
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 5,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 6100,
+     "input": {
+      "op": "tick"
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 6,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    }
+   ]
+  },
+  {
+   "name": "stop forgets everything but the speed",
+   "steps": [
+    {
+     "now": 0,
+     "input": {
+      "op": "load",
+      "items": [
+       {
+        "id": "a",
+        "url": "https://x.test/a.mp3",
+        "title": "A",
+        "artist": "X",
+        "duration": 60
+       }
+      ],
+      "play": true
+     },
+     "does": [
+      {
+       "do": "open",
+       "url": "https://x.test/a.mp3",
+       "id": "a",
+       "at": 0,
+       "play": true,
+       "rate": 1
+      }
+     ],
+     "then": {
+      "phase": "loading",
+      "playing": true,
+      "position": 0,
+      "duration": 60,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 0,
+     "input": {
+      "op": "ready",
+      "duration": 100
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 0,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 0,
+     "input": {
+      "op": "rate",
+      "rate": 1.5
+     },
+     "does": [
+      {
+       "do": "rate",
+       "rate": 1.5
+      }
+     ],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 0,
+      "duration": 100,
+      "rate": 1.5,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 0,
+     "input": {
+      "op": "sleep",
+      "minutes": 9
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 0,
+      "duration": 100,
+      "rate": 1.5,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": 540000,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 1000,
+     "input": {
+      "op": "stop"
+     },
+     "does": [
+      {
+       "do": "stop"
+      }
+     ],
+     "then": {
+      "phase": "idle",
+      "playing": false,
+      "position": 0,
+      "duration": 0,
+      "rate": 1.5,
+      "item": null,
+      "index": 0,
+      "count": 0,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 1500,
+     "input": {
+      "op": "play"
+     },
+     "does": [],
+     "then": {
+      "phase": "idle",
+      "playing": false,
+      "position": 0,
+      "duration": 0,
+      "rate": 1.5,
+      "item": null,
+      "index": 0,
+      "count": 0,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 1500,
+     "input": {
+      "op": "ended"
+     },
+     "does": [],
+     "then": {
+      "phase": "idle",
+      "playing": false,
+      "position": 0,
+      "duration": 0,
+      "rate": 1.5,
+      "item": null,
+      "index": 0,
+      "count": 0,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 2000,
+     "input": {
+      "op": "load",
+      "items": [
+       {
+        "id": "b",
+        "url": "https://x.test/b.mp3",
+        "title": "B"
+       }
+      ],
+      "play": true
+     },
+     "does": [
+      {
+       "do": "open",
+       "url": "https://x.test/b.mp3",
+       "id": "b",
+       "at": 0,
+       "play": true,
+       "rate": 1.5
+      }
+     ],
+     "then": {
+      "phase": "loading",
+      "playing": true,
+      "position": 0,
+      "duration": 0,
+      "rate": 1.5,
+      "item": {
+       "id": "b",
+       "title": "B",
+       "artist": ""
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    }
+   ]
+  },
+  {
+   "name": "what is not allowed changes nothing",
+   "steps": [
+    {
+     "now": 0,
+     "input": {
+      "op": "load",
+      "items": [
+       {
+        "id": "x",
+        "url": "http://x.test/a.mp3"
+       }
+      ],
+      "play": true
+     },
+     "does": [],
+     "then": {
+      "phase": "idle",
+      "playing": false,
+      "position": 0,
+      "duration": 0,
+      "rate": 1,
+      "item": null,
+      "index": 0,
+      "count": 0,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 0,
+     "input": {
+      "op": "load",
+      "items": [],
+      "play": true
+     },
+     "does": [],
+     "then": {
+      "phase": "idle",
+      "playing": false,
+      "position": 0,
+      "duration": 0,
+      "rate": 1,
+      "item": null,
+      "index": 0,
+      "count": 0,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 0,
+     "input": {
+      "op": "load",
+      "items": [
+       {
+        "id": "a",
+        "url": "https://x.test/a.mp3",
+        "title": "A",
+        "artist": "X",
+        "duration": 60
+       }
+      ],
+      "play": true
+     },
+     "does": [
+      {
+       "do": "open",
+       "url": "https://x.test/a.mp3",
+       "id": "a",
+       "at": 0,
+       "play": true,
+       "rate": 1
+      }
+     ],
+     "then": {
+      "phase": "loading",
+      "playing": true,
+      "position": 0,
+      "duration": 60,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 0,
+     "input": {
+      "op": "load",
+      "items": [
+       {
+        "id": "a",
+        "url": "https://x.test/a.mp3",
+        "title": "A",
+        "artist": "X",
+        "duration": 60
+       },
+       {
+        "id": "y",
+        "url": "file:///etc/passwd"
+       }
+      ],
+      "play": true
+     },
+     "does": [],
+     "then": {
+      "phase": "loading",
+      "playing": true,
+      "position": 0,
+      "duration": 60,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 0,
+     "input": {
+      "op": "nonsense"
+     },
+     "does": [],
+     "then": {
+      "phase": "loading",
+      "playing": true,
+      "position": 0,
+      "duration": 60,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    }
+   ]
+  }
+ ]
+}

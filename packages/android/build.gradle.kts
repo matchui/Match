@@ -21,13 +21,17 @@ tasks.test {
     if (vectors != null) {
         systemProperty("match.vectors", vectors)
     }
+    systemProperty("match.audio.vectors", "$projectDir/../jsx/audio/vectors.json")
 }
 
 // src/main is what apps compile in. This plain-JVM project tests the wire model and its decoder;
 // the stores, the feedback SDK and the views engine need android.*, so they stay out of it.
 sourceSets {
     main {
+        kotlin.srcDir("src/audio/kotlin")
         kotlin.exclude(
+            "match/MatchAudio.kt",
+            "match/MatchAudioService.kt",
             "**/*Store.kt",
             "app/**",
             "match/views/**",

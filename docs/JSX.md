@@ -100,6 +100,7 @@ All fields are optional.
 | Scrolling to a row | `<Scroll scrollTo="row-id" anchor="bottom">`: a scroll of its own inside the page, on both phones. A new `scrollTo` brings that row to the bottom edge; `anchor="bottom"` opens at the end and stays there as rows arrive. |
 | Colours | `createMatchBundle({ theme: { light: { background, raised, line, ink, soft, dim, tint }, dark: {…} } })`: what the engine draws by itself (words without a colour, buttons, sheets). Android's `MVBundleView` wears it without native code; on iPhone give `MUTheme.bundle(MatchBundleMeta.read(code).theme)` to the host. |
 | Purchases | `storeProducts`, `storeBuy`, `storeRestore`, `storeEntitlements`, `storeManage`, `canBuy`: see [PURCHASES.md](PURCHASES.md). |
+| Audio | `useAudio`, `audio`, `canAudio`, `clock`, from `match-jsx/audio`: see [AUDIO.md](AUDIO.md). |
 | Commands | `copyText(text)`, `haptic(style)`, `openLink(url)`, `share({ text?, url? })` emit host commands. |
 
 ```tsx

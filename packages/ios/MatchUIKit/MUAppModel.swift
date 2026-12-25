@@ -123,6 +123,7 @@ public final class MUAppModel {
                     UserDefaults.standard.set(scriptHash, forKey: stateHashKey)
                 }
             }
+            _ = rt.setConfig(key: "host", json: MUVerbs.hostConfigJSON(subject: nil))
             if let env = currentEnvJson {
                 _ = rt.setConfig(key: "env", json: env)
             }
@@ -415,6 +416,8 @@ public final class MUAppModel {
             default:
                 if onCommand?(name, cmd) == true {
                     reply(id: rid, ok: true, data: true)
+                } else if MUVerbs.handlers[name] != nil, let one = try? JSONSerialization.data(withJSONObject: [cmd]) {
+                    MUVerbs.perform(one, screenId: bundleName, subject: nil, presenter: nil) { [weak self] in self?.event(json: $0) }
                 } else if rid != nil {
                     reply(id: rid, ok: false, error: "Unsupported command: \(name)")
                 }

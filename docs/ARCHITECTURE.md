@@ -13,7 +13,7 @@ For a worked case, an app that also keeps a Rust core for some screens, see only
 | Piece | Where | Role |
 |---|---|---|
 | JSX runtime and compiler | `packages/jsx` (`match jsx`) | Hooks, primitives, decoders; compiles each screen to one ES2019 bundle |
-| iOS | `packages/ios`: `MatchUI` (`MatchJSXRuntime`, JavaScriptCore), `MatchUIKit` (the engine, entry `MUAppHostController`), `MatchUIKitSwiftUI` (`MUFragment` for SwiftUI shells), `MatchStore`, `MatchWidgetKit`, `AppDevFeedback` | Runs bundles, draws trees with UIKit |
+| iOS | `packages/ios`: `MatchUI` (`MatchJSXRuntime`, JavaScriptCore), `MatchUIKit` (the engine, entry `MUAppHostController`), `MatchUIKitSwiftUI` (`MUFragment` for SwiftUI shells), `MatchStore`, `MatchAudio`, `MatchWidgetKit`, `AppDevFeedback` | Runs bundles, draws trees with UIKit |
 | Android | `packages/android`: the views engine (`match/views`, entry `MVAppHost` / `MVBundleView`), `MatchQuickJs` (quickjs-ng from `src/quickjs-ng`) | Runs bundles, draws trees with Android Views |
 | macOS | `packages/macos`: `MatchAppKit` | Native AppKit rows, canvases and glass helpers; see its README |
 | Web | `packages/dev/web/renderer.js` | The fast loop and Match Canvas draw with it |
