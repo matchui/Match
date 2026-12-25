@@ -1,5 +1,7 @@
 package match
 
+import android.app.Activity
+import android.app.Application
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -134,6 +136,7 @@ object MatchAudio {
         this.speech = speech
         this.look = look
         this.engine = engine ?: MatchMediaPlayer(app, attributes())
+        (app as? Application)?.registerActivityLifecycleCallbacks(Back)
         session = MediaSession(app, "MatchAudio").apply { setCallback(Remote(), main) }
 
         MatchVerbs.registerRequest("audio.load") { c ->
@@ -248,6 +251,17 @@ object MatchAudio {
             }
             if (m.playing || m.sleepAt != null) main.postDelayed(this, 1000)
         }
+    }
+
+    /** A screen's clock may stand still while the phone sleeps, and with it the position it works out: it is told at once. */
+    private object Back : Application.ActivityLifecycleCallbacks {
+        override fun onActivityResumed(activity: Activity) { if (m.phase != MatchAudioPhase.Idle) tell() }
+        override fun onActivityCreated(activity: Activity, state: Bundle?) {}
+        override fun onActivityStarted(activity: Activity) {}
+        override fun onActivityPaused(activity: Activity) {}
+        override fun onActivityStopped(activity: Activity) {}
+        override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) {}
+        override fun onActivityDestroyed(activity: Activity) {}
     }
 
     private fun tell() {

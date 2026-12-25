@@ -337,6 +337,8 @@ public final class MatchAudio {
             let options = AVAudioSession.InterruptionOptions(rawValue: n.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
             me.did(me.m.uninterrupted(resume: options.contains(.shouldResume), me.now))
         }
+        // A screen's clock stands still behind the home screen, and with it the position it works out: it is told at once.
+        on(UIApplication.didBecomeActiveNotification) { me, _ in if me.m.phase != .idle { me.tell() } }
         on(AVAudioSession.routeChangeNotification) { me, n in
             guard let raw = n.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
                   AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable else { return }
