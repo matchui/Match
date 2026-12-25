@@ -122,3 +122,18 @@ node packages/dev/native-ux.mjs --root <app> --swift <ios source dir> \
 
 `--screens` defaults to `match-screens/screens`, and the default `--hosts` names onlyTrails' types, so
 pass your own. From code: `checkNativeUX({ root, swift, hosts, glass, popupShell: { name, allow }, baseline })`.
+
+### Keep content and editors stable during updates
+
+Both `match jsx` and `match ux-audit` replay interactions from fixture cases.
+
+- **status-layout-shift** flags a progress indicator or loading message inserted or removed above retained content in a vertical flow. Use the toolbar, a reserved slot or a trailing notice. Include a populated fixture with a refresh or tap action so the audit can compare the pending state with the original list.
+- **live-input-replaced** types a long value into a live text field and checks whether the same ID switches between single-line and multiline controls. Use one editor throughout a draft. A delayed send response should clear only the submitted draft and attachments.
+
+These checks compare rendered nodes. They cannot measure pixel movement or reproduce a native keyboard session.
+
+### Keyboard clearance
+
+On Apple silicon with Xcode, `match ux-audit` also runs the native **keyboard-overlap** check. Include fixtures with the root or pushed page's footer editor visible. Match lays out that footer in the UIKit page controller, sends keyboard frame changes for 320 and 390 pt keyboards and dismissal, and fails if an editor extends below the visible area. The test runs without a keystroke or model update. A field needs to move as soon as the keyboard appears.
+
+This probe covers fixed footer fields. Check scroll-to-focus in the body, sheet presentations, floating keyboards and Android IME behavior on device.

@@ -49,7 +49,7 @@ Commands:
   lint-vectors   Validate saved wire trees and catalog use [screen ...] [--write-baseline]
   prove          Prove that screens, core and both apps agree on what they send each other (docs/CONTRACTS.md)
   break          Break the code on purpose and see that a check notices [--only text] [--list]
-  ux-audit       Verify screen/sheet/page/dialog exitability & tap targets [screen ...]
+  ux-audit       Check exits, taps, layout shifts, live inputs and keyboard overlap [screen ...]
   render-service Start simulator-free Mac Catalyst + SF Symbols HTTP render service
   export-icons   Export real SF Symbol PNGs into Shared/match-icons/ for Linux/offline preview
   setup          Standardized bootstrap (fetches Match, installs esbuild/tsc, builds & audits)

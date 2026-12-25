@@ -318,3 +318,26 @@ export function runDesignAudit({ bundlesDir, fixturesDir, catalogPath, parts, sk
   });
   return findings;
 }
+
+/** Probe fixed footers in the native page controller. Keep scrollable body
+ * fields out of this test, since scrolling to focus requires a real responder. */
+export async function auditFooterKeyboards(cases, render) {
+  function editable(n) {
+    return (n.t === 'input' && !n.off && !n.disabled && ['text', 'multiline', 'search', 'email', 'password', 'url', 'number', 'phone'].includes(n.kind ?? 'text'))
+      || n.c?.some(editable);
+  }
+  const probes = [];
+  for (const { name, screen } of cases) {
+    if (screen.sheet || screen.dialog) continue;
+    const page = screen.pg?.at(-1) ?? screen;
+    if (!page.foot?.some(editable)) continue;
+    const { v, vecs, scheme } = screen;
+    const surface = { body: [], foot: page.foot, lay: page.lay, bleed: page.bleed };
+    probes.push({ name, screen: { v, vecs, scheme, body: [], peek: [], foot: [],
+      ...(page === screen ? { ...surface, footFloat: screen.footFloat } : { pg: [{ ...surface, id: page.id }] }) } });
+  }
+  if (!probes.length) return [];
+  const { issues } = await render(probes, { keyboardAudit: true });
+  return issues.flatMap((messages, i) => messages.filter(m => m.startsWith('keyboard-'))
+    .map(message => ({ name: probes[i].name, message })));
+}

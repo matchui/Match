@@ -223,7 +223,7 @@ function engineWords(strings) {
  * With `cacheDir` a picture is kept by what made it (the screen, its words, the look, the engine) and not drawn again;
  * `paths` are then files of that folder, not to be changed. `issues`: per item, what is wrong with it.
  * @param {Array<{name: string, screen: object}>} items
- * @param {{ width?: number, dark?: boolean, minHeight?: number, big?: boolean, locale?: string, rtl?: boolean, strings?: Record<string, string>, theme?: object, cacheDir?: string }} opts
+ * @param {{ width?: number, dark?: boolean, minHeight?: number, keyboardAudit?: boolean, big?: boolean, locale?: string, rtl?: boolean, strings?: Record<string, string>, theme?: object, cacheDir?: string }} opts
  */
 export async function renderIOS(items, opts = {}) {
   const t0 = Date.now()

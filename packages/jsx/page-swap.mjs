@@ -19,6 +19,8 @@
 // A screen that cannot move yet (its native host draws a single page) is named with its reason in match.config.json,
 // `"pageSwap": { "<screen id>": "<why>" }`, and warns on every build.
 
+import { statusShift } from './status-shift.mjs';
+
 const PHONE = { w: 390, h: 844, scheme: 'light', locale: 'en', dynamicType: 'large', sizeClass: 'compact' };
 /** Taps tried per case, so a long list stays quick: its rows do the same thing. */
 const MOST = 80;
@@ -27,6 +29,7 @@ const MOST = 80;
 export function tapsOf(screen) {
   const out = new Map();
   const add = (a, arg, label) => { if (typeof a === 'string' && a && !out.has(a + '\0' + arg)) out.set(a + '\0' + arg, { a, arg, label }); };
+  add(screen.rf, '', 'Refresh');
   add(screen.ba, '', 'Back');
   for (const p of screen.pg ?? []) add(p.back, p.id ?? '', 'Back');
   const walk = (v) => {
@@ -84,12 +87,29 @@ function at(bundle, c) {
   return { tap: (a, arg) => s.tap(a, arg), screen: () => JSON.parse(s.screenJson(part)) };
 }
 
+// Probe only live editors on the visible surface. Switching between the native
+// single-line and multiline controls loses selection and IME composition.
+function editors(surface) {
+  const fields = new Map();
+  function visit(n) {
+    if (n.t === 'input' && n.live && n.a && n.id && ['text', 'multiline'].includes(n.kind ?? 'text')) fields.set(n.id, n);
+    n.c?.forEach(visit);
+  }
+  surface.body?.forEach(visit);
+  surface.foot?.forEach(visit);
+  return fields;
+}
+
+const visible = s => s.sheet ?? s.pg?.at(-1) ?? s;
+
 /**
  * @param {{ createSession: Function }} bundle an evaluated bundle
  * @param {Array<object>} cases its fixture cases
- * @returns {string[]} one line per kind of swap
+ * @returns {{swaps: string[], shifts: string[], replacements: string[]}}
  */
-export function pageSwaps(bundle, cases) {
+export function auditInteractions(bundle, cases) {
+  const shifts = new Map();
+  const replacements = new Set();
   const found = new Map();
   for (const c of cases.length ? cases : [{ name: 'default' }]) {
     /** the screen after some taps on this case; null when it does not replay */
@@ -102,8 +122,21 @@ export function pageSwaps(bundle, cases) {
     };
     const first = after();
     if (!first) continue;
-    for (const t of tapsOf(first)) {
+    const surface = visible(first);
+    const actions = tapsOf(surface);
+    for (const [id, field] of editors(surface)) {
+      const next = after({ a: field.a, arg: (field.v ?? '') + 'a'.repeat(100) });
+      if (!next || visible(next).id !== surface.id) continue;
+      const updated = editors(visible(next)).get(id);
+      if (updated && (field.kind ?? 'text') !== (updated.kind ?? 'text')) {
+        replacements.add(`Input "${id}" switches native controls while typing (case "${c.name ?? 'default'}"). Keep its kind stable to preserve focus and selection.`);
+      }
+    }
+    const taps = surface === first ? actions : [...actions, ...tapsOf(first).filter(t => !actions.some(v => v.a === t.a && v.arg === t.arg))];
+    for (const t of taps) {
       const next = after(t);
+      const shift = next && actions.includes(t) && statusShift(first, next);
+      if (shift && !shifts.has(shift)) shifts.set(shift, `${shift} (case "${c.name ?? 'default'}", tap "${t.label || t.a}")`);
       const kind = next && swapped(first, next);
       if (!kind) continue;
       const step = `"${nameOf(first)}" becomes "${nameOf(next)}"`;
@@ -113,7 +146,11 @@ export function pageSwaps(bundle, cases) {
       found.set(step, `${step} in place (case "${c.name ?? 'default'}", tap "${t.label || t.a}")`);
     }
   }
-  return [...found.values()];
+  return { swaps: [...found.values()], shifts: [...shifts.values()], replacements: [...replacements] };
+}
+
+export function pageSwaps(bundle, cases) {
+  return auditInteractions(bundle, cases).swaps;
 }
 
 const nameOf = (s) => (s.tt ? wordsOf(s.tt)[0] ?? 'untitled' : 'untitled');

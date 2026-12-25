@@ -141,12 +141,22 @@ struct MUPageSpec: Equatable {
         guard isViewLoaded, let win = view.window else { return }
         var overlap: CGFloat = 0
         if n.name != UIResponder.keyboardWillHideNotification, let end = (n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue {
-            overlap = max(0, view.convert(view.bounds, to: win).maxY - end.minY - view.safeAreaInsets.bottom)
+            let frame = view.convert(end, from: win.screen.coordinateSpace)
+            if frame.intersects(view.bounds) {
+                overlap = max(0, view.bounds.maxY - frame.minY - view.safeAreaInsets.bottom)
+            }
         }
+        guard keyboardInset != overlap else { return }
         keyboardInset = overlap
-        scroll.contentInset.bottom = overlap
-        scroll.verticalScrollIndicatorInsets.bottom = overlap
-        table?.table?.contentInset.bottom = overlap
+        // A footer field can focus without a model update. Reposition the
+        // actual footer and fitted content in the keyboard's animation.
+        let duration = (n.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? 0
+        let curve = (n.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber)?.uintValue ?? 0
+        UIView.animate(withDuration: duration, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .init(rawValue: curve << 16)]) {
+            self.layoutContent()
+            self.scroll.verticalScrollIndicatorInsets.bottom = overlap
+            self.table?.table?.contentInset.bottom = overlap
+        }
     }
 
     func set(_ s: MUPageSpec) {

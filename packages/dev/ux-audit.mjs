@@ -11,7 +11,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
-import { pageSwaps } from '../jsx/page-swap.mjs';
+import { auditFooterKeyboards } from './design-audit.mjs';
+import { STATUS_HINT } from '../jsx/status-shift.mjs';
+import { auditInteractions } from '../jsx/page-swap.mjs';
 import { loadMatchConfig } from '../config/index.mjs';
 
 function walkNodes(nodes, visit) {
@@ -224,7 +226,7 @@ export function auditWidgetUX(screen) {
  * Interactive exitability check: replays tapping exit/dismiss handlers on any
  * presented sheet, cover, dialog, or pushed page to prove it actually exits or emits a dismiss command.
  */
-function verifyInteractiveExits(bundle, facts, env) {
+export function verifyInteractiveExits(bundle, facts, env) {
   const errors = [];
   const create = () => {
     const s = bundle.createSession(JSON.stringify({ env }));
@@ -242,18 +244,22 @@ function verifyInteractiveExits(bundle, facts, env) {
     const noSwipe = isCover || sh.dd === true || sh.dismissDisabled === true;
     if (noSwipe) {
       const actions = collectActions([...(sh.body || []), ...(sh.foot || [])]);
-      let canExit = false;
-      for (const act of actions) {
+      // Fullscreen controls can be collapsed. Try newly revealed actions
+      // one level deep, replaying from a fresh, rendered session each time.
+      const exits = (steps) => {
         const probe = create();
-        probe.tap(act.action, act.arg);
-        const after = JSON.parse(probe.screenJson());
-        const cmds = JSON.parse(probe.commandsJson() || '[]');
-        const emittedExit = cmds.some((c) => /dismiss|close|back|cancel|pop|exit/i.test(c.c || ''));
-        if (!after.sheet || after.sheet.id !== sh.id || emittedExit) {
-          canExit = true;
-          break;
+        let after = JSON.parse(probe.screenJson());
+        for (const act of steps) {
+          probe.tap(act.action, act.arg);
+          after = JSON.parse(probe.screenJson());
+          const cmds = JSON.parse(probe.commandsJson() || '[]');
+          if (!after.sheet || after.sheet.id !== sh.id || cmds.some(c => /dismiss|close|back|cancel|pop|exit/i.test(c.c || ''))) return true;
         }
-      }
+        if (steps.length === 2) return false;
+        const revealed = collectActions([...(after.sheet.body || []), ...(after.sheet.foot || [])]);
+        return revealed.some(a => !actions.some(b => b.action === a.action && b.arg === a.arg) && exits([...steps, a]));
+      };
+      const canExit = actions.some(act => exits([act]));
       if (!canExit) {
         errors.push({
           rule: 'sheet-unexitable',
@@ -294,7 +300,8 @@ function loadBundle(bundlePath) {
   return ctx.__MATCH_BUNDLE__ || ctx.__matchBundle;
 }
 
-function runCli() {
+async function runCli() {
+  const keyboardCases = [];
   const cfg = loadMatchConfig();
   const filter = process.argv.slice(2).filter((a) => !a.startsWith('-'));
   const bundlesDir = cfg.bundlesOut;
@@ -315,7 +322,16 @@ function runCli() {
       : [{ name: 'default', facts: {} }];
 
     const allowed = !!cfg.raw.pageSwap?.[id];
-    for (const s of pageSwaps(bundle, cases)) {
+    const { swaps, shifts, replacements } = auditInteractions(bundle, cases);
+    for (const issue of replacements) {
+      console.log(`\n${id}\n  FAIL [live-input-replaced] ${issue}`);
+      totalErrors++;
+    }
+    for (const shift of shifts) {
+      console.log(`\n${id}\n  FAIL [status-layout-shift] ${shift}. ${STATUS_HINT}`);
+      totalErrors++;
+    }
+    for (const s of swaps) {
       console.log(`\n${id}\n  ${allowed ? 'WARN' : 'FAIL'} [page-swap] ${s}`);
       if (allowed) totalWarnings++; else totalErrors++;
     }
@@ -327,6 +343,7 @@ function runCli() {
       s.update(JSON.stringify(c.facts || {}));
       const screen = JSON.parse(s.screenJson());
 
+      keyboardCases.push({ name: `${id} · ${c.name}`, screen });
       const { errors, warnings } = auditScreenUX(screen);
       const replayErrors = verifyInteractiveExits(bundle, c.facts || {}, env);
       const allErrors = [...errors, ...replayErrors];
@@ -341,9 +358,16 @@ function runCli() {
     }
   }
 
+  if (process.platform === 'darwin' && process.arch === 'arm64') {
+    const { renderIOS } = await import('./ios-catalyst/runner.mjs');
+    for (const issue of await auditFooterKeyboards(keyboardCases, renderIOS)) {
+      console.log(`\n${issue.name}\n  FAIL ${issue.message}`);
+      totalErrors++;
+    }
+  } else console.log('Skipped native keyboard audit (requires Apple silicon and Xcode).');
   console.log(`\nux-audit: ${totalCases} case(s) checked — ${totalErrors} error(s), ${totalWarnings} warning(s)`);
   if (totalErrors > 0) process.exit(1);
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
-if (isMain) runCli();
+if (isMain) await runCli();

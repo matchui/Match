@@ -8,6 +8,8 @@ import android.graphics.drawable.GradientDrawable
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ScrollView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import match.MatchButton
 import match.MatchNode
 import match.MatchNodeKind
@@ -379,11 +381,12 @@ class MVAppHost(context: Context) : ViewGroup(context) {
     private var lastBarH = 0
 
     init {
-        setOnApplyWindowInsetsListener { _, ins ->
-            @Suppress("DEPRECATION")
-            val top = ins.systemWindowInsetTop
-            @Suppress("DEPRECATION")
-            val bottom = ins.systemWindowInsetBottom
+        ViewCompat.setOnApplyWindowInsetsListener(this) { _, ins ->
+            // Edge-to-edge windows can stay full height while the IME is up.
+            // The keyboard already includes the navigation bar area.
+            val bars = ins.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val top = bars.top
+            val bottom = maxOf(bars.bottom, ins.getInsets(WindowInsetsCompat.Type.ime()).bottom)
             if (top != sysTop || bottom != sysBottom) { sysTop = top; sysBottom = bottom; requestLayout() }
             ins
         }

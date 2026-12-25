@@ -31,7 +31,8 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { loadMatchConfig } from '../config/index.mjs';
 import { svgPlugin } from './svg.mjs';
-import { HOW, pageSwaps, sourceSwaps } from './page-swap.mjs';
+import { STATUS_HINT } from './status-shift.mjs';
+import { HOW, auditInteractions, sourceSwaps } from './page-swap.mjs';
 import { addPin, bundleMeta, metaErrors, metaHeader, readPins, removePin } from './bundle-meta.mjs';
 
 const cfg = loadMatchConfig();
@@ -349,10 +350,16 @@ const matchJsxResolvePlugin = {
 function checkPages(screenId, bundle) {
   const file = cfg.fixtures ? path.join(cfg.fixtures, `${screenId}.json`) : '';
   const cases = file && fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).cases ?? [] : [];
+  const { swaps, shifts, replacements } = auditInteractions(bundle, cases);
+  const errors = [
+    ...shifts.map(s => `status-layout-shift: ${s}. ${STATUS_HINT}`),
+    ...replacements.map(s => `live-input-replaced: ${s}`),
+  ];
+  if (errors.length) throw new Error(`match-jsx/${screenId}: ${errors.join('\n  ')}`);
   const found = [
     ...screenFiles(screenId).flatMap((f) => sourceSwaps(fs.readFileSync(f, 'utf8'))
       .map((s) => `${path.relative(ROOT, f)}:${s.line}: ${s.code} shows and hides the back button by page`)),
-    ...pageSwaps(bundle, cases),
+    ...swaps,
   ];
   if (!found.length) return;
   const why = cfg.raw.pageSwap?.[screenId];

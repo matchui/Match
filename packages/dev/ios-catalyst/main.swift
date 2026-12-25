@@ -14,6 +14,7 @@ struct CatalystRequest: Decodable {
     let dark: Bool?
     let width: Double?
     let minHeight: Double?
+    let keyboardAudit: Bool?
     /// Large text (accessibility2), as the web renderer's `--big`.
     let big: Bool?
     let locale: String?
@@ -40,6 +41,52 @@ struct CatalystRequest: Decodable {
 @MainActor enum CatalystAudit {
     static var missingKeys = Set<String>(), missingIcons = Set<String>()
     static func start() { missingKeys = []; missingIcons = [] }
+
+    // The gallery lays everything out in one long picture. Use the app's real
+    // controller for keyboard checks, without a JS action or an extra layout pass.
+    static func keyboardIssues(_ screen: MatchScreen, window: UIWindow, width: CGFloat, theme: MUTheme) -> [String] {
+        let ctx = MUContext()
+        ctx.theme = theme
+        ctx.vectors = screen.vecs ?? [:]
+        let controller = MUScreenController(ctx: ctx)
+        let page = screen.pages?.last.map { MUPageSpec.page($0, screen: screen) }
+            ?? MUPageSpec.root(screen, customBackground: false, backgroundScrollable: false)
+        controller.set(page)
+        let view = controller.view!
+        view.frame = CGRect(x: 0, y: 0, width: width, height: 844)
+        window.addSubview(view)
+        defer { view.removeFromSuperview() }
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+        var fields: [UIView] = []
+        func walk(_ v: UIView) {
+            if v.isHidden || v.alpha == 0 { return }
+            if v is UITextField || (v as? UITextView)?.isEditable == true {
+                fields.append(v)
+                return
+            }
+            v.subviews.forEach(walk)
+        }
+        walk(view)
+        guard !fields.isEmpty else { return ["keyboard-audit: no editable field rendered"] }
+        var failures: [String] = []
+        for height in [CGFloat(320), 390, 0] {
+            let keyboard = CGRect(x: 0, y: view.bounds.height - height, width: width, height: height)
+            let frame = view.convert(keyboard, to: window.screen.coordinateSpace)
+            NotificationCenter.default.post(name: height == 0 ? UIResponder.keyboardWillHideNotification : UIResponder.keyboardWillChangeFrameNotification,
+                object: nil, userInfo: [UIResponder.keyboardFrameEndUserInfoKey: NSValue(cgRect: frame),
+                                        UIResponder.keyboardAnimationDurationUserInfoKey: 0.0])
+            for field in fields {
+                let rect = field.convert(field.bounds, to: view)
+                if rect.maxY > keyboard.minY + 0.5 {
+                    failures.append("keyboard-overlap: " + (field.accessibilityIdentifier ?? "input")
+                        + " ends at " + String(Int(rect.maxY)) + "pt, keyboard starts at " + String(Int(keyboard.minY)) + "pt")
+                }
+            }
+        }
+        withExtendedLifetime(controller) {}
+        return failures
+    }
 
     static func issues(_ root: UIView) -> [String] {
         var past: [String] = []
@@ -305,7 +352,10 @@ final class CatalystScreenView: UIView {
                 let height = min(max(host.height(forWidth: width), minH ?? 0, 120), 8000)
                 host.frame = CGRect(x: 0, y: 0, width: width, height: height)
                 host.layoutIfNeeded()
-                let found = CatalystAudit.issues(host)
+                var found = CatalystAudit.issues(host)
+                if r.keyboardAudit == true {
+                    found += CatalystAudit.keyboardIssues(r.items[end].screen, window: window, width: width, theme: isDark ? night : light)
+                }
                 if !found.isEmpty { issues[safe[end]] = found }
                 hosts.append(host)
                 tall += height
