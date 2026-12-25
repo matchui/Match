@@ -27,7 +27,7 @@ data class MVEnv(val expand: Boolean = false, val redacted: Boolean = false, val
 
 enum class MVKind {
     VStack, ZStack, Row, Flow, Spacer, Text, RichText, Icon, Avatar, UrlImage, Vector, Button, HoldButton,
-    Input, Toggle, Grid, HList, VList, WindowList, SVList, Table, Sticky, Chart, Map, Camera, Slot, Disclosure, Unknown;
+    Input, Toggle, Grid, HList, VList, WindowList, SVList, Table, Sticky, Chart, Canvas, Map, Camera, Slot, Disclosure, Unknown;
 
     companion object {
         fun of(node: MatchNode): MVKind = when (val k = node.kind) {
@@ -55,6 +55,7 @@ enum class MVKind {
                 else -> VList
             }
             is MatchNodeKind.Chart -> Chart
+            is MatchNodeKind.Canvas -> Canvas
             is MatchNodeKind.Input -> Input
             is MatchNodeKind.Toggle -> Toggle
             is MatchNodeKind.Slot -> when (k.v.name) { "__map__" -> Map; "__camera__" -> Camera; else -> Slot }

@@ -599,6 +599,20 @@ public struct MatchSlot: Codable, Equatable, Sendable {
     }
 }
 
+/// `t:"canvas"`: the drawing's program (MUCanvasCore.swift), and the nodes placed on it.
+public struct MatchCanvas: Codable, Equatable, Sendable {
+    public let program: String
+    public let children: [MatchNode]?
+
+    public init(program: String, children: [MatchNode]? = nil) {
+        self.program = program; self.children = children
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case program = "cv", children = "c"
+    }
+}
+
 public struct MatchDialog: Codable, Equatable, Sendable {
     public let id: String
     public let title: MatchText
@@ -1007,6 +1021,7 @@ public struct MatchNode: Codable, Equatable, Sendable {
         case list(MatchList)
         case chart(MatchChart)
         case slot(MatchSlot)
+        case canvas(MatchCanvas)
         case unknown(String)
     }
 
@@ -1104,6 +1119,10 @@ public struct MatchNode: Codable, Equatable, Sendable {
             h.combine(10)
             h.combine(sl.name)
             h.combine(sl.state)
+        case .canvas(let cv):
+            h.combine(12)
+            h.combine(cv.program)
+            h.combine(cv.children?.count ?? 0)
         case .unknown(let u):
             h.combine(11)
             h.combine(u)
@@ -1317,6 +1336,7 @@ public struct MatchNode: Codable, Equatable, Sendable {
         case "list": kind = .list(try MatchList(from: decoder))
         case "chart": kind = .chart(try MatchChart(from: decoder))
         case "slot": kind = .slot(try MatchSlot(from: decoder))
+        case "canvas": kind = .canvas(try MatchCanvas(from: decoder))
         default: kind = .unknown(t)
         }
         self.init(kind: kind, id: id, tone: tone, modifiers: mods)

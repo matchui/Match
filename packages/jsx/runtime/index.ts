@@ -5,6 +5,7 @@
 // browser (match-dev), iOS JavaScriptCore, and Android quickjs-ng (rust/match-js).
 
 import { hue as computeHue, initials as computeInitials } from './format';
+import { canvasProgram, canvasShape } from './canvas';
 import type { CatalogArgs, Key } from 'match-jsx/catalog';
 import type {
   Align,
@@ -1262,6 +1263,11 @@ function renderIntrinsic(
   ctx: RenderContext,
   key?: string | number,
 ): MatchNodeWire | null {
+  if (tag.startsWith('cv.')) {
+    const c: MatchNodeWire[] = [];
+    flattenChildren(props.children, ctx, c);
+    return canvasShape(tag, props, c);
+  }
   // Resolve layout overrides before encoding. Hosts still receive ordinary nodes and actions.
   if (props.largeText && isLargeText(ctx.env)) {
     const overrides = props.largeText;
@@ -2213,6 +2219,14 @@ function renderIntrinsic(
         flattenChildren(props.children, ctx, c);
         if (c.length > 0) base.c = c;
       }
+      return base;
+    }
+    case 'canvas': {
+      const shapes: MatchNodeWire[] = [];
+      flattenChildren(props.children, ctx, shapes);
+      const { cv, c } = canvasProgram(props, shapes);
+      base.cv = cv;
+      if (c.length) base.c = c;
       return base;
     }
     case 'bar': {

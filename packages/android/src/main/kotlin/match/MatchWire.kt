@@ -548,6 +548,7 @@ sealed interface MatchNodeKind {
     data class ListNode(val v: MatchList) : MatchNodeKind
     data class Chart(val v: MatchChart) : MatchNodeKind
     data class Slot(val v: MatchSlot) : MatchNodeKind
+    data class Canvas(val v: MatchCanvas) : MatchNodeKind
     data class Unknown(val tag: String) : MatchNodeKind
 }
 

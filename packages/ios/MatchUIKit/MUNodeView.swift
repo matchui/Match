@@ -113,7 +113,7 @@ struct MUEnv: Equatable {
 
 enum MUKind {
     case vstack, zstack, row, flow, spacer, text, richText, icon, avatar, urlImage, vector, button, holdButton
-    case input, toggle, grid, hlist, vlist, windowList, svlist, table, sticky, chart, map, camera, slot, disclosure, unknown
+    case input, toggle, grid, hlist, vlist, windowList, svlist, table, sticky, chart, canvas, map, camera, slot, disclosure, unknown
 
     static func of(_ node: MatchNode) -> MUKind {
         switch node.kind {
@@ -144,6 +144,7 @@ enum MUKind {
             if let s = l.style, s == "inset" || s == "grouped" || (s == "plain" && l.sticky != true) { return .table }
             return l.sticky == true ? .sticky : .vlist
         case .chart: return .chart
+        case .canvas: return .canvas
         case .input: return .input
         case .toggle: return .toggle
         case .slot(let s):

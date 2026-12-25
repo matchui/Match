@@ -402,6 +402,7 @@ class MVFragmentView(context: Context, val theme: MVTheme = MVTheme.standard) : 
             is match.MatchNodeKind.Button -> k.v.children
             is match.MatchNodeKind.ListNode -> k.v.children
             is match.MatchNodeKind.Chart -> k.v.children
+            is match.MatchNodeKind.Canvas -> k.v.children
             else -> null
         }
         kids?.forEach { collectIds(it, out) }

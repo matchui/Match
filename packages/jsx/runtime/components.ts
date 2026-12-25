@@ -5,6 +5,7 @@
 // or double-VNode allocations.
 
 import { jsx, keyText, lit, useLargeText, type Child, type VNode } from './index';
+import type { CanvasPaint } from './canvas';
 import type { CatalogArgs, Key } from 'match-jsx/catalog';
 import type {
   Align,
@@ -542,6 +543,60 @@ export const Chart = 'chart' as unknown as Primitive<VisualProps & {
   onScrub?: (index: number) => void;
   children?: Child;
 }>;
+
+/** What every shape of a `<Canvas>` takes. Lengths and positions are in view-box units. */
+export type CanvasShapeProps = {
+  /** Which shape this is from one render to the next, for `animate`; without it, its place in the drawing. */
+  id?: string;
+  /** With neither `fill` nor `stroke`, a line is stroked and an area filled in the text colour. */
+  fill?: CanvasPaint;
+  stroke?: CanvasPaint;
+  strokeWidth?: number;
+  dash?: number[];
+  cap?: 'round' | 'square';
+  join?: 'round' | 'bevel';
+  miter?: number;
+  opacity?: number;
+  /** The part of the stroke to draw, as shares of its length: `[0, 0.4]`. */
+  trim?: [from: number, to: number];
+  /** Draws the stroke in when the shape first appears. */
+  drawIn?: boolean;
+};
+
+/** Custom graphics, drawn natively (docs/JSX.md, Canvas). Gate it on `canDraw('canvas')`: an older engine draws
+ *  nothing. Its children are its own shapes, or components that return them. */
+export const Canvas = /* @__PURE__ */ Object.assign(
+  (props: VisualProps & {
+    id?: string;
+    /** The drawing's own coordinates, `[x, y, width, height]` or `[width, height]`. Without `h` the canvas takes this shape. */
+    viewBox: [number, number, number, number] | [number, number];
+    /** `contain` (the default) scales the whole drawing, like a picture. `stretch` fills the canvas both ways and keeps
+     *  strokes, dashes, circles and corners in points: for a chart whose width isn't known. */
+    fit?: 'contain' | 'stretch';
+    /** Move from the last render's drawing to this one, for 350 ms or this many (2000 at most). Off under reduced motion. */
+    animate?: boolean | number;
+    weight?: number;
+    children?: Child;
+  }): VNode => jsx('canvas', props),
+  {
+    /** Straight lines through `points`, or `d`: absolute `M L C Z` only, as in a compiled SVG. */
+    Path: 'cv.path' as unknown as Primitive<CanvasShapeProps & { d?: string; points?: ReadonlyArray<readonly [x: number, y: number]>; close?: boolean; evenOdd?: boolean }>,
+    Line: 'cv.line' as unknown as Primitive<CanvasShapeProps & { x1: number; y1: number; x2: number; y2: number }>,
+    /** `radius` may be `[topLeft, topRight, bottomRight, bottomLeft]`. */
+    Rect: 'cv.rect' as unknown as Primitive<CanvasShapeProps & { x?: number; y?: number; w: number; h: number; radius?: number | [number, number, number, number] }>,
+    Circle: 'cv.circle' as unknown as Primitive<CanvasShapeProps & { cx: number; cy: number; r: number }>,
+    /** Degrees, clockwise from 12 o'clock. `wedge` closes it through the centre (a pie slice). */
+    Arc: 'cv.arc' as unknown as Primitive<CanvasShapeProps & { cx: number; cy: number; r: number; start?: number; sweep: number; wedge?: boolean }>,
+    /** Moves, turns (degrees) and scales its shapes round `origin`, fades them, or clips them to a box or a path. */
+    Group: 'cv.group' as unknown as Primitive<{
+      id?: string; x?: number; y?: number; rotate?: number; scale?: number | [number, number]; origin?: [number, number]; opacity?: number;
+      clip?: [x: number, y: number, w: number, h: number] | string; clipRadius?: number; evenOdd?: boolean; children?: Child;
+    }>,
+    /** Any Match node (a Text, an Icon) at a point, above the drawing: `anchor` is the part of it that sits there,
+     *  `dx`/`dy` move it in points. It is not turned, faded or clipped by a Group. */
+    At: 'cv.at' as unknown as Primitive<{ id?: string; x: number; y: number; anchor?: BoxAlign | 'start' | 'end'; dx?: number; dy?: number; children?: Child }>,
+  },
+);
 
 export const Section = 'section' as unknown as Primitive<VisualProps & {
   id?: string;

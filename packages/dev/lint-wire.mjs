@@ -14,6 +14,7 @@ import path from 'node:path';
 import { tapPair } from './fixture-taps.mjs';
 import vm from 'node:vm';
 import { isMain } from '../config/index.mjs';
+import { parseCanvas } from './web/canvas.js';
 
 const BAD_TEXT = /(\[object [A-Za-z]+\]|\bNaN\b|\bundefined\b|\bInfinity\b)/;
 
@@ -110,6 +111,11 @@ export function lintWire({ bundlesDir, fixturesDir, screens }) {
       if (typeof val === 'number' && !Number.isFinite(val)) {
         issues.push(`${loc}.${nk}: non-finite number (${val})`);
       }
+    }
+    if (obj.t === 'canvas' && !parseCanvas(obj.cv)) {
+      issues.push(`${loc}.cv: this <Canvas> draws nothing on the phones. Its viewBox needs a size, paths take absolute M L C Z only, and a drawing holds at most 2000 shapes and 40000 numbers`);
+    } else if (typeof obj.t === 'string' && obj.t.startsWith('cv.')) {
+      issues.push(`${loc}: a Canvas shape (${obj.t}) outside a <Canvas> draws nothing`);
     }
     if (Array.isArray(obj.pts)) {
       for (let i = 0; i < obj.pts.length; i++) {
