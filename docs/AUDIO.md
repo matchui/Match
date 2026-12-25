@@ -89,9 +89,9 @@ Google Play asks for a declaration of the `mediaPlayback` service type when the 
 - `load`, `play`, `pause`, `seek`, … are there for native code too. All of it runs on the main thread.
 - An app that already ships ExoPlayer can keep it: implement `MatchAudioEngine` and pass it to `install(engine = …)`.
 
-**Which hosts can draw it.** `useAudio()` waits for answers from the phone, so the screen must run where its answers arrive:
-`MUAppHostController` (iPhone) and `MVAppHost` and `MVBundleView` (Android) do this. In a screen that a native core draws (`MUScreenDriver`, `MVCoreSource`) the buttons
-work, but `useAudio()` does not follow the player.
+**Which hosts can draw it.** `MUAppHostController` (iPhone), and `MVAppHost` and `MVBundleView` (Android), run a bundle's timers.
+`MUScreenDriver` and `MVCoreSource` do not: there the buttons, the title and the phase follow, but the time moves only when the
+phone says something, every ten seconds.
 
 **An `onCommand` of your own** must return true for what it performed. If it performs `audio.skip` and returns false, Match performs
 it too, and it skips twice.
