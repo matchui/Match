@@ -4,6 +4,7 @@ plugins {
 
 dependencies {
     testImplementation(kotlin("test"))
+    testImplementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
 }
 
 kotlin {
@@ -38,6 +39,7 @@ sourceSets {
             "match/widget/MatchWidgetCanvasRenderer.kt",
             "match/widget/MatchWidgetProvider.kt",
             "match/MatchData.kt",
+            "match/MatchOutbox.kt",
             "match/MatchRequirements.kt",
             "match/MatchVerbs.kt",
         )
