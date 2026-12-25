@@ -6,6 +6,7 @@
     ".": "./runtime/index.ts",
     "./jsx-runtime": "./runtime/jsx-runtime.ts",
     "./components": "./runtime/components.ts",
+    "./audio": "./runtime/audio.ts",
     "./decode": "./runtime/decode.ts",
     "./format": "./runtime/format.ts",
     "./experiments": "./runtime/experiments.ts",

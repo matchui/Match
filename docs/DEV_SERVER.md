@@ -89,6 +89,7 @@ Each report lands in `.match-dev/feedback/<id>/`:
 - `report.json`
 - `annotation.md`: a hand-off written for an agent, with the screen, the part, the facts, the text and paths
 - `screenshot.jpg`
+- `replay.json`, when the app records: [REPLAY.md](REPLAY.md)
 - `voice.m4a`
 
 To watch for reports:

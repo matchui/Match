@@ -113,6 +113,7 @@ that compares them (`cmp`), so a fix lands in Match first and is copied back.
       "match-jsx/format": ["../match/packages/jsx/runtime/format.ts"],
       "match-jsx/experiments": ["../match/packages/jsx/runtime/experiments.ts"],
       "match-jsx/types": ["../match/packages/jsx/runtime/types.ts"],
+      "match-jsx/audio": ["../match/packages/jsx/runtime/audio.ts"],
       "match-jsx/decode": ["../match/packages/jsx/runtime/decode.ts"],
       "match-jsx/catalog": ["./generated/catalog.d.ts"]
     }

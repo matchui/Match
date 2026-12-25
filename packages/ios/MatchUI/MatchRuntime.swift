@@ -80,6 +80,122 @@ final class MatchHangGuard: @unchecked Sendable {
     }
 }
 
+/// One screen's session as it was driven: the last `limit` characters of it, on top of the facts and config it had by
+/// then. `MatchReplay` (MatchUIKit) turns recording on and is the only way out, masked unless the person chose otherwise.
+final class MatchTape: @unchecked Sendable {
+    static let limit = 200_000
+    static let redactor = "match_redactor"
+    private static let maxSteps = 400
+
+    // Bundles are also tried out off the main thread, so everything here is behind one lock.
+    private static let lock = NSRecursiveLock()
+    nonisolated(unsafe) private static var on = false
+    private struct Open { weak var tape: MatchTape? }
+    /// The screens that are open; the one used last at the end.
+    nonisolated(unsafe) private static var open: [Open] = []
+    nonisolated(unsafe) private static var failed: (tape: MatchTape, at: Date)?
+
+    /// Goes up when recording stops: a screen that was open then never records again.
+    nonisolated(unsafe) private static var run = 0
+
+    static var recording: Bool {
+        get { lock.withLock { on } }
+        set {
+            lock.withLock {
+                on = newValue
+                if !newValue { run += 1; open = []; failed = nil }
+            }
+        }
+    }
+
+    static func start(id: String, code: String) -> MatchTape? {
+        lock.withLock {
+            guard on, id != redactor else { return nil }
+            let tape = MatchTape(id: id, code: code)
+            open.removeAll { $0.tape == nil }
+            open.append(Open(tape: tape))
+            return tape
+        }
+    }
+
+    static func current() -> MatchTape? {
+        lock.withLock {
+            guard on else { return nil }
+            if let failed, Date().timeIntervalSince(failed.at) < 300 { return failed.tape }
+            failed = nil
+            return open.last { $0.tape?.used == true }?.tape
+        }
+    }
+
+    private let id: String
+    private let code: String
+    private let run = MatchTape.run
+    private var steps: [[String]] = []
+    private var size = 0
+    private var before: [(key: String, step: [String])] = []
+    private var cut = false
+    private var part = ""
+    private var error: String?
+    /// A screen on a phone is told about the phone (config) before anything else; a bundle that is only tried out is not.
+    private var used = false
+
+    private init(id: String, code: String) {
+        self.id = id
+        self.code = code
+    }
+
+    func add(_ step: String...) {
+        Self.lock.withLock {
+            guard run == Self.run else { return steps = [] }
+            if step[0] == "config" || step[0] == "tap" { used = true }
+            // One that is too large by itself is not kept, and the replay says that something is missing.
+            guard Self.count(step) <= Self.limit else { return cut = true }
+            if step[0] == "facts", steps.last == step { return }
+            if step[0] == "advance", let last = steps.last, last[0] == "advance" {
+                steps[steps.count - 1][1] = String((Double(last[1]) ?? 0) + (Double(step[1]) ?? 0))
+                return
+            }
+            if step[0] == "tap", Self.open.last?.tape !== self {
+                Self.open.removeAll { $0.tape === self || $0.tape == nil }
+                Self.open.append(Open(tape: self))
+            }
+            steps.append(step)
+            size += Self.count(step)
+            while steps.count > 1, steps.count > Self.maxSteps || size > Self.limit {
+                let old = steps.removeFirst()
+                size -= Self.count(old)
+                if old[0] == "config" || old[0] == "facts" {
+                    let key = old[0] == "config" ? "config." + old[1] : "facts"
+                    before.removeAll { $0.key == key }
+                    before.append((key, old))
+                }
+                cut = true
+            }
+        }
+    }
+
+    func draw(_ part: String) { Self.lock.withLock { self.part = part } }
+
+    func fail(_ message: String) {
+        Self.lock.withLock {
+            guard run == Self.run, error == nil else { return }
+            error = message
+            if used { Self.failed = (self, Date()) }
+        }
+    }
+
+    private static func count(_ step: [String]) -> Int { step.reduce(0) { $0 + $1.utf16.count } }
+
+    func json(state: Bool) -> String? {
+        Self.lock.withLock {
+            guard before.reduce(size, { $0 + Self.count($1.step) }) <= Self.limit * 2 else { return nil }
+            let all: [[Any]] = (before.map(\.step) + steps).map { s in s[0] == "advance" ? [s[0], Double(s[1]) ?? 0] : s }
+            let tape: [String: Any] = ["id": id, "part": part, "code": code, "cut": cut, "error": error ?? NSNull(), "state": state, "steps": all]
+            return (try? JSONSerialization.data(withJSONObject: tape)).flatMap { String(data: $0, encoding: .utf8) }
+        }
+    }
+}
+
 /// High-performance JavaScriptCore runner for any compiled Match JSX bundle (`globalThis.__MATCH_BUNDLE__`).
 /// Uses direct JSC C-API (`JSObjectRef`) decoding to bypass `JSON.stringify` + UTF-8 copy + `JSONDecoder`
 /// whenever the bundle exposes `session.screenObject()`, falling back to `screenJson()` for older bundles.
@@ -91,6 +207,7 @@ public final class MatchJSXRuntime: MatchCoreSession {
     private let ctx: JSContext
     /// The SHA-256 of a pushed bundle, whose calls are watched (`MatchHangGuard`); nil for the app's own copy.
     private let pushedSha: String?
+    private let tape: MatchTape?
     private let session: JSValue
     private let ctxRef: JSContextRef
     private let sessionObj: JSObjectRef
@@ -162,6 +279,7 @@ public final class MatchJSXRuntime: MatchCoreSession {
               let sessObj = JSValueToObject(ctxRef, sess.jsValueRef, nil) else {
             throw NSError(domain: "MatchKit", code: 3, userInfo: [NSLocalizedDescriptionKey: bootErr ?? "Missing __MATCH_BUNDLE__.createSession"])
         }
+        self.tape = !MatchTape.recording ? nil : MatchTape.start(id: bundle.objectForKeyedSubscript("id")?.toString() ?? "", code: script)
         self.session = sess
         self.ctxRef = ctxRef
         self.sessionObj = sessObj
@@ -286,6 +404,7 @@ public final class MatchJSXRuntime: MatchCoreSession {
         let first = !hasFaulted
         hasFaulted = true
         lastJsError = msg
+        tape?.fail(msg)
         NSLog("[MatchJS] %@", msg)
         onRuntimeError?(msg)
         if first { onFault?() }
@@ -312,6 +431,7 @@ public final class MatchJSXRuntime: MatchCoreSession {
 
     public func update(factsJson: String) {
         guard !hasFaulted else { return }
+        tape?.add("facts", factsJson)
         if let updateFn {
             var arg: JSValueRef? = makeJSString(factsJson)
             var ex: JSValueRef?
@@ -331,6 +451,7 @@ public final class MatchJSXRuntime: MatchCoreSession {
             _ = setConfig(key: "env", json: env)
         }
         sendDataIfChanged()
+        tape?.add("facts", factsJSON)
         if let updateFn {
             var arg: JSValueRef? = makeJSString(factsJSON)
             var ex: JSValueRef?
@@ -345,6 +466,7 @@ public final class MatchJSXRuntime: MatchCoreSession {
     @discardableResult
     public func setConfig(key: String, json: String) -> Bool {
         guard !hasFaulted else { return false }
+        tape?.add("config", key, json)
         if key == "host", !dataBindings.isEmpty { noteSubject(json) }
         return MatchHangGuard.watch(pushedSha, { session.invokeMethod("setConfig", withArguments: [key, json]) })?.toBool() ?? false
     }
@@ -368,11 +490,13 @@ public final class MatchJSXRuntime: MatchCoreSession {
         sentDataKey = key
         let json = MatchData.shared.bindingsJSON(dataBindings, subject: dataSubject)
         guard json != sentData else { return }
+        tape?.add("config", "data", json)
         if MatchHangGuard.watch(pushedSha, { session.invokeMethod("setConfig", withArguments: ["data", json]) })?.toBool() == true { sentData = json }
     }
 
     @discardableResult
     public func event(json: String) -> Bool {
+        tape?.add("event", json)
         let ok: Bool
         if let eventFn {
             var arg: JSValueRef? = makeJSString(json)
@@ -389,6 +513,7 @@ public final class MatchJSXRuntime: MatchCoreSession {
 
     @discardableResult
     public func advance(ms: Double) -> Bool {
+        tape?.add("advance", String(ms))
         let ok: Bool
         if let advanceFn {
             var arg: JSValueRef? = JSValueMakeNumber(ctxRef, ms)
@@ -416,6 +541,7 @@ public final class MatchJSXRuntime: MatchCoreSession {
     @discardableResult
     public func tap(action: String, arg: String = "") -> Bool {
         guard !hasFaulted else { return false }
+        tape?.add("tap", action, arg)
         let ok: Bool
         if let tapFn {
             var args: [JSValueRef?] = [makeJSString(action), makeJSString(arg)]
@@ -450,6 +576,7 @@ public final class MatchJSXRuntime: MatchCoreSession {
 
     public func screen(part: String = "") -> MatchScreen? {
         guard !hasFaulted else { return nil }
+        tape?.draw(part)
         // Fast path: direct JSC C-API decode (zero JSON.stringify, zero UTF-8 copy, zero JSONDecoder)
         if let screenObjectFn {
             var arg: JSValueRef? = makeJSString(part)

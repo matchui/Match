@@ -20,6 +20,21 @@ interface MVCoreSession {
     fun event(json: String): Boolean
     fun commandsJson(): String
     fun close()
+    /** The bundle's code, for a replay ([match.MatchReplay]); null for a core that has none, which is then not recorded. */
+    val source: String? get() = null
+}
+
+/** [core] with what is done to it on tape, when the app records. */
+private fun recorded(id: String, core: MVCoreSession): MVCoreSession {
+    val tape = match.MatchReplay.tape(id, core.source) ?: return core
+    return object : MVCoreSession by core {
+        override fun setConfig(key: String, json: String) = tape.step("config", key, json) { core.setConfig(key, json) }
+        override fun update(factsJson: String) = tape.step("facts", factsJson) { core.update(factsJson) }
+        override fun screenJson(part: String) = tape.draw(part) { core.screenJson(part) }
+        override fun tap(action: String, arg: String) = tape.step("tap", action, arg) { core.tap(action, arg) }
+        override fun event(json: String) = tape.step("event", json) { core.event(json) }
+        override fun close() { tape.end(); core.close() }
+    }
 }
 
 /**
@@ -87,7 +102,7 @@ open class MVCoreSource(
 
     override fun start(show: (MatchScreen) -> Unit) {
         this.show = show
-        val c = makeCore()
+        val c = recorded(screenId, makeCore())
         core = c
         sentConfig.clear()
         lastJson = ""

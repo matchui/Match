@@ -18,4 +18,6 @@ interface MatchSession : AutoCloseable {
     fun commandsJson(): String
     /** The colours the bundle declares (`createMatchBundle({theme})`), or null. */
     val themeJson: String?
+    /** The bundle's code, for a replay ([MatchReplay]): what it says itself is not anyone's. Null where a session has none. */
+    val source: String? get() = null
 }

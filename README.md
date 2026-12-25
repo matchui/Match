@@ -22,7 +22,7 @@ Match/
 │   ├── codegen/               # @matchui/codegen — schema.json -> Swift & Kotlin types
 │   ├── dev/                   # @matchui/dev — fast loop, studio, web/native render harnesses
 │   ├── server/                # @matchui/server — zero-dep OTA manifest + ETag bundle store
-│   ├── ios/                   # MatchUIKit engine, MatchUI runtime, MatchUIKitSwiftUI, MatchStore, MatchCamera, MatchWidgetKit, AppDevFeedback
+│   ├── ios/                   # MatchUIKit engine, MatchUI runtime, MatchUIKitSwiftUI, MatchStore, MatchAudio, MatchCamera, MatchWidgetKit, AppDevFeedback
 │   ├── android/               # Android Views engine, MatchQuickJs, widgets & AppDevFeedback
 │   └── macos/                 # MatchAppKit: rows, canvases, Liquid Glass helpers
 ├── crates/
@@ -40,11 +40,13 @@ Match/
 │   ├── CONTRACTS.md           # Typed commands and messages, `match prove`, `match break`
 │   ├── NATIVE_UX.md           # Chrome ownership, alerts, popups, glass per platform, navigation
 │   ├── DEV_SERVER.md          # Live reload, feedback inbox, OTA + patch tier, render service
+│   ├── REPLAY.md              # What was done on a screen, in a feedback report: masked, or with values if the person says so
 │   ├── PUSH_SAFETY.md         # Signing, staged rollout, limits on pushed code
 │   ├── OTA_TARGETING.md       # requires, pinned builds, revoking a build
 │   ├── DATA.md                # Match Data: one store for both apps
 │   ├── EXPERIMENTS.md         # Variants, who saw which, and what came of it
 │   ├── PURCHASES.md           # In-app purchases on both stores
+│   ├── AUDIO.md               # One audio player for the app: queue, lock screen, sleep timer
 │   └── WIDGETS.md             # Home-screen widgets from JSX
 ├── packages/macos/README.md   # Match on macOS, including Liquid Glass know-how
 └── skills/match-ui/           # Agent skill: the screen loop, parity, live reload + feedback

@@ -17,6 +17,18 @@ const crate = path.resolve(here, '../../crates/match-js')
 const TIMEOUT_MS = 10_000
 const MAX_OUTPUT = 64 << 20
 
+/** Another process's cargo takes the file away for a moment while it puts a new one there. */
+async function there(bin) {
+  for (let i = 0; i < 100; i++) {
+    if (fs.existsSync(bin)) return true
+    await new Promise((r) => setTimeout(r, 20))
+  }
+  return false
+}
+
+/** Which build of the evaluator this is; '' while it is being replaced. */
+const stamp = (bin) => { const s = fs.statSync(bin, { throwIfNoEntry: false }); return s ? `${s.ino} ${s.mtimeMs}` : '' }
+
 let building = null
 /** Builds crates/match-js's match-eval once per process (cargo skips what is current); answers its path. */
 export function ensureEvaluator() {
@@ -25,9 +37,9 @@ export function ensureEvaluator() {
     let err = ''
     child.stderr.on('data', (d) => { err = (err + d).slice(-4000) })
     child.on('error', (/** @type {NodeJS.ErrnoException} */ e) => reject(new Error(e.code === 'ENOENT' ? 'running bundles needs Rust (cargo) to build crates/match-js; send `items` or `screen` (wire JSON) instead' : String(e))))
-    child.on('exit', (code) => {
+    child.on('exit', async (code) => {
       const bin = path.join(process.env.CARGO_TARGET_DIR ? path.resolve(process.env.CARGO_TARGET_DIR) : path.join(crate, 'target'), 'release/match-eval')
-      if (code === 0 && fs.existsSync(bin)) resolve(bin)
+      if (code === 0 && await there(bin)) resolve(bin)
       else reject(new Error('crates/match-js did not build:\n' + err))
     })
   })
@@ -35,24 +47,20 @@ export function ensureEvaluator() {
   return building
 }
 
-async function execute(ops) {
+/** Runs operations (match-eval.rs) in one process; an answer each, in order: `{ok, text}`. */
+export async function execute(ops) {
   const bin = await ensureEvaluator()
   const chunks = []
   for (const [op, a = '', b = ''] of ops) {
     const x = Buffer.from(String(a)), y = Buffer.from(String(b))
     chunks.push(Buffer.from(`${op} ${x.length} ${y.length}\n`), x, y)
   }
-  const out = await new Promise((resolve, reject) => {
-    const child = spawn(bin, [], { stdio: ['pipe', 'pipe', 'ignore'], env: {}, cwd: '/' })
-    const got = []
-    let size = 0
-    const stop = (why) => { child.kill('SIGKILL'); reject(new Error(why)) }
-    const timer = setTimeout(() => stop(`the bundle did not finish in ${TIMEOUT_MS / 1000} s`), TIMEOUT_MS)
-    child.stdout.on('data', (d) => { size += d.length; if (size > MAX_OUTPUT) stop('the bundle made too much output'); else got.push(d) })
-    child.stdin.on('error', () => {})
-    child.on('error', reject)
-    child.on('close', (code) => { clearTimeout(timer); code === 0 ? resolve(Buffer.concat(got)) : reject(new Error('the bundle stopped the JavaScript engine')) })
-    child.stdin.end(Buffer.concat(chunks))
+  const input = Buffer.concat(chunks)
+  const before = stamp(bin)
+  const out = await run(bin, input).catch(async (e) => {
+    // Replaced while it started: that says nothing about the bundle. Once more, with the new one.
+    if (!await there(bin) || stamp(bin) === before) throw e
+    return run(bin, input)
   })
   const answers = []
   for (let at = 0; at < out.length;) {
@@ -62,6 +70,22 @@ async function execute(ops) {
     at = nl + 1 + Number(len)
   }
   return answers
+}
+
+/** @returns {Promise<Buffer>} */
+function run(bin, input) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(bin, [], { stdio: ['pipe', 'pipe', 'ignore'], env: {}, cwd: '/' })
+    const got = []
+    let size = 0
+    const stop = (why) => { child.kill('SIGKILL'); reject(new Error(why)) }
+    const timer = setTimeout(() => stop(`the bundle did not finish in ${TIMEOUT_MS / 1000} s`), TIMEOUT_MS)
+    child.stdout.on('data', (d) => { size += d.length; if (size > MAX_OUTPUT) stop('the bundle made too much output'); else got.push(d) })
+    child.stdin.on('error', () => {})
+    child.on('error', reject)
+    child.on('close', (code) => { clearTimeout(timer); code === 0 ? resolve(Buffer.concat(got)) : reject(new Error('the bundle stopped the JavaScript engine')) })
+    child.stdin.end(input)
+  })
 }
 
 /** A fixture tap: [action, arg?, 'refused'?], as fixtures write it; a bare action; or {action, arg}. */
