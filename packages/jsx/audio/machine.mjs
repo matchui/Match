@@ -47,7 +47,8 @@ export class AudioMachine {
 
   #open(index, pos, play, now) {
     this.index = index;
-    this.duration = this.item.duration > 0 ? this.item.duration : 0;
+    // The app's word for the length is not taken when it says the place asked for is past the end.
+    this.duration = this.item.duration > Math.max(0, pos) ? this.item.duration : 0;
     this.phase = 'loading';
     this.error = null;
     this.held = false;

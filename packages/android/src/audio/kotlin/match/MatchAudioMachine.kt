@@ -62,7 +62,8 @@ class MatchAudioMachine {
     private fun open(i: Int, from: Double, go: Boolean, now: Double): List<MatchAudioDo> {
         index = i
         val it = queue[i]
-        duration = maxOf(0.0, it.duration)
+        // The app's word for the length is not taken when it says the place asked for is past the end.
+        duration = if (it.duration > maxOf(0.0, from)) it.duration else 0.0
         phase = MatchAudioPhase.Loading
         error = null
         held = false

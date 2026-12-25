@@ -33,7 +33,8 @@ public final class MatchAudio {
     private var forward = 30.0
     private var speech = true
 
-    private let player = AVPlayer()
+    /// Another one after the system's media services restart: the old one never plays again.
+    private var player = AVPlayer()
     /// What is open; whatever an earlier one still reports is not heard.
     private var current: AVPlayerItem?
     /// AVPlayer seeks and starts reliably only once its item is ready: until then what is wanted is kept.
@@ -155,7 +156,7 @@ public final class MatchAudio {
             }
         }
         if !may { _ = m.pause(now) } // a phone call has the sound
-        if m.phase == .idle || m.phase == .ended { deactivate() }
+        if m.phase == .idle || m.phase == .ended || m.phase == .error { deactivate() }
         if m.phase == .ready || !m.playing { endBackground() }
         tell()
         clock()
@@ -323,9 +324,7 @@ public final class MatchAudio {
     }
 
     private func listen() {
-        playerObserver = player.observe(\.timeControlStatus) { [weak self] _, _ in
-            Task { @MainActor in self?.flow() }
-        }
+        watchPlayer()
         on(.AVPlayerItemDidPlayToEndTime) { me, n in
             if n.object as? AVPlayerItem === me.current, me.current != nil { me.wantPlay = false; me.did(me.m.ended(me.now)) }
         }
@@ -345,7 +344,17 @@ public final class MatchAudio {
         }
         // Everything AVFoundation held is gone: play opens it again where it was.
         on(AVAudioSession.mediaServicesWereResetNotification) { me, _ in
-            if me.m.phase != .idle { me.fail(MatchAudioError("media services were reset")) }
+            let held = me.current != nil
+            me.close()
+            me.player = AVPlayer()
+            me.watchPlayer()
+            if held { me.fail(MatchAudioError("media services were reset")) }
+        }
+    }
+
+    private func watchPlayer() {
+        playerObserver = player.observe(\.timeControlStatus) { [weak self] _, _ in
+            Task { @MainActor in self?.flow() }
         }
     }
 

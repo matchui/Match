@@ -192,6 +192,26 @@ test('it plays on when the bundle is replaced, and the next one picks it up', op
   assert.deepEqual([second.text('title'), second.text('time')], ['Market day', '1:30 / 10:00']);
 });
 
+test('a screen that was quiet for long still hears the next change', opts, async () => {
+  const phone = new AudioPhone();
+  const s = new ScreenOn(await load(), phone);
+  await s.settle();
+  await s.tap('play');
+  phone.apply({ op: 'ready', duration: 600 });
+  await s.settle();
+  await s.tap('play');
+  await s.pass(300_000);
+  phone.apply({ op: 'next' }); // from the lock screen
+  await s.settle();
+  assert.equal(s.text('title'), 'The ferry');
+});
+
+test('a place past a wrong length is kept', () => {
+  const m = new AudioMachine();
+  const [open] = m.apply({ op: 'load', items: [{ ...a, duration: 60 }], pos: 80, play: true }, 0);
+  assert.equal(open.at, 80);
+});
+
 test('an app without the player gets the fallback, and is asked nothing', opts, async () => {
   const phone = new AudioPhone();
   const s = new ScreenOn(await load(), phone, ['link.open']);

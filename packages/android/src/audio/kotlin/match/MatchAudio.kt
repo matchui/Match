@@ -429,8 +429,18 @@ class MatchMediaPlayer(private val context: Context, private val attributes: Aud
     private var wantRate = 1.0
     private var sped = false
 
+    /** MediaPlayer keeps the phone awake only while it plays: between two items, and while one loads, this does. */
+    private val awake by lazy {
+        (context.getSystemService(Context.POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "match:audio")
+            .apply { setReferenceCounted(false) }
+    }
+    private fun awake(on: Boolean) {
+        runCatching { if (on) awake.acquire(LOAD_MS) else if (awake.isHeld) awake.release() } // no WAKE_LOCK permission: said in open
+    }
+
     override fun open(uri: Uri, at: Double, play: Boolean, rate: Double, listener: MatchAudioEngine.Listener) {
-        stop()
+        awake(play)
+        drop()
         wantPlay = play
         wantAt = at
         wantRate = rate
@@ -445,6 +455,7 @@ class MatchMediaPlayer(private val context: Context, private val attributes: Aud
             prepared = true
             if (wantAt > 0) seek(wantAt)
             if (wantPlay) go()
+            awake(false)
             listener.ready(maxOf(0, p.duration) / 1000.0)
         }
         p.setOnInfoListener { _, what, _ ->
@@ -455,7 +466,7 @@ class MatchMediaPlayer(private val context: Context, private val attributes: Aud
             true
         }
         p.setOnSeekCompleteListener { if (p === player) listener.sought() }
-        p.setOnCompletionListener { if (p === player) { wantPlay = false; listener.ended() } }
+        p.setOnCompletionListener { if (p === player) { wantPlay = false; awake(true); listener.ended(); if (p === player) awake(false) } }
         p.setOnErrorListener { _, what, extra ->
             if (p === player) listener.failed("MediaPlayer $what/$extra")
             true
@@ -483,11 +494,12 @@ class MatchMediaPlayer(private val context: Context, private val attributes: Aud
     override fun play(rate: Double) {
         wantPlay = true
         wantRate = rate
-        if (prepared) runCatching { go() }
+        if (prepared) runCatching { go() } else if (player != null) awake(true)
     }
 
     override fun pause() {
         wantPlay = false
+        awake(false)
         if (prepared) runCatching { player?.run { if (isPlaying) pause() } }
     }
 
@@ -507,10 +519,17 @@ class MatchMediaPlayer(private val context: Context, private val attributes: Aud
     }
 
     override fun stop() {
+        drop()
+        awake(false)
+    }
+
+    private fun drop() {
         player?.let { p -> runCatching { p.reset() }; p.release() }
         player = null
         prepared = false
     }
 
     override val position: Double? get() = if (prepared) runCatching { player?.let { it.currentPosition / 1000.0 } }.getOrNull() else null
+
+    private companion object { const val LOAD_MS = 60_000L }
 }

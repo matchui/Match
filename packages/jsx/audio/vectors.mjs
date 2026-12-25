@@ -13,6 +13,7 @@ const ready = { op: 'ready', duration: 100 };
 const STORIES = {
   'plays, and the position follows the clock once it is ready': [[0, load([a])], [500, ready], [1500, { op: 'tick' }], [2500, { op: 'pause' }], [9000, { op: 'tick' }], [10000, { op: 'play' }], [11000, { op: 'tick' }]],
   'resumes at a place, paused': [[0, load([a], { play: false, pos: 30 })], [100, ready], [5000, { op: 'tick' }], [6000, { op: 'toggle' }], [7000, { op: 'toggle' }]],
+  'a length that is wrong does not move the place': [[0, load([a], { pos: 80 })], [100, ready], [1100, { op: 'tick' }], [2000, load([{ ...file, duration: 5 }])], [2100, ready]],
   'the position never passes the end': [[0, load([a], { pos: 95 })], [0, ready], [60000, { op: 'tick' }]],
   'seek and skip stay inside': [[0, load([a])], [0, ready], [1000, { op: 'skip', by: -15 }], [2000, { op: 'seek', to: 90 }], [3000, { op: 'skip', by: 30 }], [4000, { op: 'seek', to: 10 }]],
   'a new speed counts from now on': [[0, load([a])], [0, ready], [10000, { op: 'rate', rate: 2 }], [15000, { op: 'tick' }], [15000, { op: 'pause' }], [15000, { op: 'rate', rate: 9 }], [16000, { op: 'play' }]],

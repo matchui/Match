@@ -436,6 +436,172 @@
    ]
   },
   {
+   "name": "a length that is wrong does not move the place",
+   "steps": [
+    {
+     "now": 0,
+     "input": {
+      "op": "load",
+      "items": [
+       {
+        "id": "a",
+        "url": "https://x.test/a.mp3",
+        "title": "A",
+        "artist": "X",
+        "duration": 60
+       }
+      ],
+      "play": true,
+      "pos": 80
+     },
+     "does": [
+      {
+       "do": "open",
+       "url": "https://x.test/a.mp3",
+       "id": "a",
+       "at": 80,
+       "play": true,
+       "rate": 1
+      }
+     ],
+     "then": {
+      "phase": "loading",
+      "playing": true,
+      "position": 80,
+      "duration": 0,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 100,
+     "input": {
+      "op": "ready",
+      "duration": 100
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 80,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 1100,
+     "input": {
+      "op": "tick"
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 81,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 2000,
+     "input": {
+      "op": "load",
+      "items": [
+       {
+        "id": "a",
+        "url": "app:downloads/a.mp3",
+        "title": "A",
+        "artist": "X",
+        "duration": 5
+       }
+      ],
+      "play": true
+     },
+     "does": [
+      {
+       "do": "open",
+       "url": "app:downloads/a.mp3",
+       "id": "a",
+       "at": 81.9,
+       "play": true,
+       "rate": 1
+      }
+     ],
+     "then": {
+      "phase": "loading",
+      "playing": true,
+      "position": 81.9,
+      "duration": 0,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    },
+    {
+     "now": 2100,
+     "input": {
+      "op": "ready",
+      "duration": 100
+     },
+     "does": [],
+     "then": {
+      "phase": "ready",
+      "playing": true,
+      "position": 81.9,
+      "duration": 100,
+      "rate": 1,
+      "item": {
+       "id": "a",
+       "title": "A",
+       "artist": "X"
+      },
+      "index": 0,
+      "count": 1,
+      "sleep": null,
+      "sleepAtEnd": false,
+      "error": null
+     }
+    }
+   ]
+  },
+  {
    "name": "the position never passes the end",
    "steps": [
     {
@@ -459,7 +625,7 @@
        "do": "open",
        "url": "https://x.test/a.mp3",
        "id": "a",
-       "at": 60,
+       "at": 95,
        "play": true,
        "rate": 1
       }
@@ -467,8 +633,8 @@
      "then": {
       "phase": "loading",
       "playing": true,
-      "position": 60,
-      "duration": 60,
+      "position": 95,
+      "duration": 0,
       "rate": 1,
       "item": {
        "id": "a",
@@ -492,7 +658,7 @@
      "then": {
       "phase": "ready",
       "playing": true,
-      "position": 60,
+      "position": 95,
       "duration": 100,
       "rate": 1,
       "item": {

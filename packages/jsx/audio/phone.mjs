@@ -5,6 +5,8 @@ import { AudioMachine, playable } from './machine.mjs';
 export const VERBS = ['load', 'play', 'pause', 'toggle', 'stop', 'seek', 'skip', 'next', 'prev', 'rate', 'sleep', 'watch'].map((v) => `audio.${v}`);
 /** The phone's own word every so often, also when nothing changes: clocks drift. */
 const SYNC_MS = 10000;
+/** A question is answered after this long also when nothing changed, as the phones do. */
+const WATCH_MS = 120000;
 
 export class AudioPhone {
   machine = new AudioMachine();
@@ -24,7 +26,7 @@ export class AudioPhone {
   #tell() {
     this.rev++;
     this.#told = this.now;
-    for (const answer of this.#waiting.splice(0)) answer(this.state());
+    for (const w of this.#waiting.splice(0)) w.answer(this.state());
   }
 
   state() { return { rev: this.rev, ...this.machine.wire(this.now) }; }
@@ -35,6 +37,9 @@ export class AudioPhone {
       this.now = Math.min(end, this.now + 500);
       this.apply({ op: 'tick' });
       if (this.machine.playing && this.now - this.#told >= SYNC_MS) this.#tell();
+      const late = this.#waiting.filter((w) => this.now - w.at >= WATCH_MS);
+      this.#waiting = this.#waiting.filter((w) => !late.includes(w));
+      for (const w of late) w.answer(this.state());
     }
   }
 
@@ -43,7 +48,7 @@ export class AudioPhone {
     const op = c.c.slice('audio.'.length);
     const answer = (ok, data) => { if (c._rid) reply({ e: '@reply', id: c._rid, ok, ...(ok ? { data } : { error: data }) }); };
     if (op === 'watch') {
-      if (Number(c.after) === this.rev) this.#waiting.push((s) => answer(true, s)); else answer(true, this.state());
+      if (Number(c.after) === this.rev) this.#waiting.push({ at: this.now, answer: (s) => answer(true, s) }); else answer(true, this.state());
       return;
     }
     if (op === 'load') {

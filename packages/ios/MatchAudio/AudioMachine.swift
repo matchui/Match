@@ -73,7 +73,8 @@ struct AudioMachine {
     private mutating func open(_ i: Int, _ from: Double, _ go: Bool, _ now: Double) -> [AudioDo] {
         index = i
         let it = queue[i]
-        duration = max(0, it.duration)
+        // The app's word for the length is not taken when it says the place asked for is past the end.
+        duration = it.duration > max(0, from) ? it.duration : 0
         phase = .loading
         error = nil
         held = false

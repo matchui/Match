@@ -40,7 +40,7 @@ such an app at all, put `requires: { caps: ['audio.load'] }` in it.
 An item is `{ id, url, title, artist?, album?, artwork?, duration? }`. The `id` names the recording whatever its address:
 ask for the same `id` with another `url` (it was downloaded meanwhile) and it goes on where it was. Two kinds of address
 are allowed: `https://…`, and `app:<path>` for a file of the app's own (Application Support, then the app's resources on
-iPhone; the files folder, then the assets on Android).
+iPhone; the files folder, then the assets on Android). `duration` is a hint, used until the recording is loaded.
 
 `useAudio()` gives `phase` (`idle`, `loading`, `ready`, `buffering`, `ended`, `error`), `playing` (what a play button
 shows, also while it loads), `position`, `duration`, `progress`, `rate`, `item`, `index`, `count`, `sleep`, `sleepAtEnd`
@@ -89,6 +89,13 @@ Google Play asks for a declaration of the `mediaPlayback` service type when the 
 - `load`, `play`, `pause`, `seek`, … are there for native code too. All of it runs on the main thread.
 - An app that already ships ExoPlayer can keep it: implement `MatchAudioEngine` and pass it to `install(engine = …)`.
 
+**Which hosts can draw it.** `useAudio()` waits for answers from the phone, so the screen must run where its answers arrive:
+`MUAppHostController` (iPhone) and `MVAppHost` and `MVBundleView` (Android) do this. In a screen that a native core draws (`MUScreenDriver`, `MVCoreSource`) the buttons
+work, but `useAudio()` does not follow the player.
+
+**An `onCommand` of your own** must return true for what it performed. If it performs `audio.skip` and returns false, Match performs
+it too, and it skips twice.
+
 ## What it does by itself
 
 | When | It |
@@ -98,7 +105,7 @@ Google Play asks for a declaration of the `mediaPlayback` service type when the 
 | Headphones pulled out, Bluetooth gone | Pauses |
 | The end of an item | Plays the next one; after the last, `ended`, and `play` starts it again |
 | An error | Keeps the place; `play` opens it again there. It does not try again by itself, and does not skip to the next |
-| Paused for ten minutes (Android) | Lets the service go; the notification stays and still plays |
+| Paused for ten minutes (Android) | Lets the service go. The notification stays, and plays on as long as the system keeps the app; once it has ended the app, the place is only where the app kept it |
 
 ## Against Fang's own players
 

@@ -62,13 +62,14 @@ export function useAudio({ every = 500 }: { every?: number | null } = {}): Audio
   const now = useNow();
   const on = canAudio();
   const rev = held ? held.s.rev : -1;
-  // Waits for the next change; the phone answers at once when this is not what it has now.
+  // Waits for the next change; the phone answers at once when this is not what it has now. It also answers when nothing
+  // changed for two minutes, so every answer asks again, not only one with another number.
   useEffect(() => {
     if (!on) return undefined;
     let here = true;
     request<AudioWire>('audio.watch', { after: rev }).then((s) => { if (here && s) setHeld({ s, at: -1 }); }).catch(() => {});
     return () => { here = false; };
-  }, [on, rev]);
+  }, [on, held]);
   const s = held?.s;
   const moving = !!s && s.playing && s.phase === 'ready';
   useInterval(every !== null && (moving || s?.sleep != null) ? every : null, () => redraw((n) => n + 1));
