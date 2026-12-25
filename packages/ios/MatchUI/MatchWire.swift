@@ -599,6 +599,20 @@ public struct MatchSlot: Codable, Equatable, Sendable {
     }
 }
 
+/// `t:"canvas"`: the drawing's program (MUCanvasCore.swift), and the nodes placed on it.
+public struct MatchCanvas: Codable, Equatable, Sendable {
+    public let program: String
+    public let children: [MatchNode]?
+
+    public init(program: String, children: [MatchNode]? = nil) {
+        self.program = program; self.children = children
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case program = "cv", children = "c"
+    }
+}
+
 public struct MatchDialog: Codable, Equatable, Sendable {
     public let id: String
     public let title: MatchText
@@ -891,6 +905,7 @@ public final class MatchNodeModifiers: Equatable, Sendable {
     public let zoomId: String?
     /// Deep-link URL for widget nodes (iOS WidgetKit `Link` / Android `PendingIntent`).
     public let linkUrl: String?
+    public let gesture: MatchGesture?
 
     public init(
         tap: MatchTap? = nil, flex: Int? = nil, opacity: Double? = nil, rotate: Double? = nil,
@@ -909,8 +924,9 @@ public final class MatchNodeModifiers: Equatable, Sendable {
         scrollEffect: String? = nil, popover: [MatchNode]? = nil, actionSheet: MatchDialog? = nil, redacted: Bool? = nil,
         sensory: String? = nil, badge: String? = nil, tint: String? = nil,
         hitTest: Bool? = nil, blend: String? = nil, mask: String? = nil, loop: String? = nil, zoomId: String? = nil,
-        linkUrl: String? = nil
+        linkUrl: String? = nil, gesture: MatchGesture? = nil
     ) {
+        self.gesture = gesture
         self.tap = tap; self.flex = flex; self.opacity = opacity; self.rotate = rotate
         self.scale = scale; self.clip = clip; self.z = z; self.layer = layer
         self.aspect = aspect; self.maxW = maxW; self.backdropBlur = backdropBlur
@@ -948,7 +964,7 @@ public final class MatchNodeModifiers: Equatable, Sendable {
         if matchId != nil || zoomId != nil { f.insert(.matchedGeo) }
         if transition != nil { f.insert(.transition) }
         if anim != nil { f.insert(.anim) }
-        if on != nil { f.insert(.events) }
+        if on != nil || gesture != nil { f.insert(.events) }
         if let cm = contextMenu, !cm.isEmpty { f.insert(.contextMenu) }
         if swipeActions != nil { f.insert(.swipeActions) }
         if (popover != nil && !popover!.isEmpty) || actionSheet != nil || sensory != nil { f.insert(.popoverOrSensory) }
@@ -989,7 +1005,7 @@ public final class MatchNodeModifiers: Equatable, Sendable {
             lhs.badge == rhs.badge && lhs.tint == rhs.tint &&
             lhs.padEdges == rhs.padEdges && lhs.radiusCorners == rhs.radiusCorners &&
             lhs.hitTest == rhs.hitTest && lhs.blend == rhs.blend &&
-            lhs.mask == rhs.mask && lhs.loop == rhs.loop && lhs.zoomId == rhs.zoomId && lhs.linkUrl == rhs.linkUrl
+            lhs.mask == rhs.mask && lhs.loop == rhs.loop && lhs.zoomId == rhs.zoomId && lhs.linkUrl == rhs.linkUrl && lhs.gesture == rhs.gesture
     }
 }
 
@@ -1005,6 +1021,7 @@ public struct MatchNode: Codable, Equatable, Sendable {
         case list(MatchList)
         case chart(MatchChart)
         case slot(MatchSlot)
+        case canvas(MatchCanvas)
         case unknown(String)
     }
 
@@ -1102,6 +1119,10 @@ public struct MatchNode: Codable, Equatable, Sendable {
             h.combine(10)
             h.combine(sl.name)
             h.combine(sl.state)
+        case .canvas(let cv):
+            h.combine(12)
+            h.combine(cv.program)
+            h.combine(cv.children?.count ?? 0)
         case .unknown(let u):
             h.combine(11)
             h.combine(u)
@@ -1171,6 +1192,7 @@ public struct MatchNode: Codable, Equatable, Sendable {
     @inlinable public var loop: String? { modifiers?.loop }
     @inlinable public var zoomId: String? { modifiers?.zoomId }
     @inlinable public var linkUrl: String? { modifiers?.linkUrl }
+    @inlinable public var gesture: MatchGesture? { modifiers?.gesture }
 
     public static func == (lhs: MatchNode, rhs: MatchNode) -> Bool {
         if lhs.structuralHash != rhs.structuralHash { return false }
@@ -1189,7 +1211,7 @@ public struct MatchNode: Codable, Equatable, Sendable {
         case on = "ev", contextMenu = "cm", swipeActions = "sw"
         case priority = "pri", fixedSize = "fix", ignoresSafeArea = "ed", place = "pl"
         case scrollEffect = "se", popover = "pop", redacted = "red", sensory = "sen", badge = "bdg", tint = "tnt"
-        case actionSheet = "as", hitTest = "ht", blend = "bm", mask = "mk", loop = "lp", zoomId = "zm", linkUrl = "lu"
+        case actionSheet = "as", hitTest = "ht", blend = "bm", mask = "mk", loop = "lp", zoomId = "zm", linkUrl = "lu", gesture = "gs"
     }
 
     public init(from decoder: Decoder) throws {
@@ -1217,6 +1239,7 @@ public struct MatchNode: Codable, Equatable, Sendable {
         var scrollEffect: String?; var popover: [MatchNode]?; var redacted: Bool?
         var sensory: String?; var badge: String?; var tint: String?
         var actionSheet: MatchDialog?; var hitTest: Bool?; var blend: String?; var mask: String?; var loop: String?; var zoomId: String?; var linkUrl: String?
+        var gesture: MatchGesture?
         var hasAnyMod = false
 
         for key in c.allKeys {
@@ -1282,6 +1305,7 @@ public struct MatchNode: Codable, Equatable, Sendable {
             case .loop: loop = try c.decodeIfPresent(String.self, forKey: .loop); hasAnyMod = true
             case .zoomId: zoomId = try c.decodeIfPresent(String.self, forKey: .zoomId); hasAnyMod = true
             case .linkUrl: linkUrl = try c.decodeIfPresent(String.self, forKey: .linkUrl); hasAnyMod = true
+            case .gesture: gesture = try? c.decodeIfPresent(MatchGesture.self, forKey: .gesture); if gesture != nil { hasAnyMod = true }
             }
         }
 
@@ -1297,7 +1321,7 @@ public struct MatchNode: Codable, Equatable, Sendable {
             matchId: matchId, on: on, contextMenu: contextMenu, swipeActions: swipeActions,
             priority: priority, fixedSize: fixedSize, ignoresSafeArea: ignoresSafeArea, place: place,
             scrollEffect: scrollEffect, popover: popover, actionSheet: actionSheet, redacted: redacted, sensory: sensory,
-            badge: badge, tint: tint, hitTest: hitTest, blend: blend, mask: mask, loop: loop, zoomId: zoomId, linkUrl: linkUrl
+            badge: badge, tint: tint, hitTest: hitTest, blend: blend, mask: mask, loop: loop, zoomId: zoomId, linkUrl: linkUrl, gesture: gesture
         ) : nil
 
         let kind: Kind
@@ -1312,6 +1336,7 @@ public struct MatchNode: Codable, Equatable, Sendable {
         case "list": kind = .list(try MatchList(from: decoder))
         case "chart": kind = .chart(try MatchChart(from: decoder))
         case "slot": kind = .slot(try MatchSlot(from: decoder))
+        case "canvas": kind = .canvas(try MatchCanvas(from: decoder))
         default: kind = .unknown(t)
         }
         self.init(kind: kind, id: id, tone: tone, modifiers: mods)
@@ -1477,5 +1502,37 @@ public struct MatchScreen: Codable, Equatable, Sendable {
         try c.encodeIfPresent(fit, forKey: .fit)
         try c.encodeIfPresent(barOver, forKey: .barOver)
         try c.encodeIfPresent(widget, forKey: .widget)
+    }
+}
+
+/// A live gesture (`gs`): what the finger may do to the view, and which events the bundle wants.
+public struct MatchGesture: Codable, Equatable, Sendable {
+    /// "x", "y" or "xy".
+    public let axis: String?
+    /// How far it goes left, up, right and down, pt; -1 = no limit.
+    public let bounds: [Double]?
+    public let noRubber: Bool?
+    /// x, y, x, y, …
+    public let snap: [Double]?
+    public let end: String?
+    public let pinch: [Double]?
+    public let rotate: Bool?
+    /// Resting x, y, scale, rotation in degrees.
+    public let at: [Double]?
+    public let every: Double?
+    /// b(egin), c(hange), e(nd).
+    public let events: String?
+    public let action: String?
+
+    public init(
+        axis: String? = nil, bounds: [Double]? = nil, noRubber: Bool? = nil, snap: [Double]? = nil, end: String? = nil,
+        pinch: [Double]? = nil, rotate: Bool? = nil, at: [Double]? = nil, every: Double? = nil, events: String? = nil, action: String? = nil
+    ) {
+        self.axis = axis; self.bounds = bounds; self.noRubber = noRubber; self.snap = snap; self.end = end
+        self.pinch = pinch; self.rotate = rotate; self.at = at; self.every = every; self.events = events; self.action = action
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case axis = "d", bounds = "b", noRubber = "nr", snap = "sn", end = "e", pinch = "p", rotate = "r", at, every = "ms", events = "on", action = "a"
     }
 }

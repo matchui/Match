@@ -27,6 +27,7 @@ fun makeContent(kind: MVKind, host: MVNodeView): MVContent = when (kind) {
     MVKind.HList -> MVHListContent(host)
     MVKind.Grid -> MVGridContent(host)
     MVKind.Chart -> MVChartContent(host)
+    MVKind.Canvas -> MVCanvasContent(host)
     MVKind.Text, MVKind.RichText -> MVTextContent(host)
     MVKind.Icon -> MVIconContent(host)
     MVKind.Vector -> MVVectorContent(host)

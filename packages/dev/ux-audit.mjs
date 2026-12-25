@@ -132,6 +132,13 @@ export function auditScreenUX(screen) {
     ...pages.flatMap((p) => [...(p.body || []), ...(p.foot || [])]),
   ];
   walkNodes(allTrees, (n) => {
+    // A drawing says nothing to VoiceOver or TalkBack by itself.
+    if (n.t === 'canvas' && !n.al && !n.ahl) {
+      warnings.push({
+        rule: 'canvas-no-label',
+        message: `Canvas${n.id ? ` "${n.id}"` : ''} has no a11yLabel — say what the drawing shows, or set a11yHidden when the text beside it already does.`,
+      });
+    }
     const hasTap = !!(n.a || n.action);
     if (!hasTap) return;
     const w = typeof n.w === 'number' ? n.w : null;
@@ -154,7 +161,7 @@ export function auditScreenUX(screen) {
   return { errors, warnings };
 }
 
-const WIDGET_UNSUPPORTED_PRIMITIVES = new Set(['input', 'toggle', 'list', 'slot']);
+const WIDGET_UNSUPPORTED_PRIMITIVES = new Set(['input', 'toggle', 'list', 'slot', 'canvas']);
 
 /**
  * Audit a rendered Match widget wire object for iOS WidgetKit and Android AppWidget constraints.
