@@ -34,6 +34,7 @@ sourceSets {
             "match/widget/MatchWidgetCanvasRenderer.kt",
             "match/widget/MatchWidgetProvider.kt",
             "match/MatchData.kt",
+            "match/MatchReplay.kt",
             "match/MatchRequirements.kt",
             "match/MatchVerbs.kt",
         )
