@@ -121,6 +121,34 @@ function LiveCard() {
 
 ---
 
+### Gestures that follow the finger
+
+`gesture` on any element lets the app move the view with the finger by itself, frame by frame. The
+bundle hears a begin, a throttled change (every 100 ms at most) and an end, never every frame. Gate it on
+`canDraw('gesture.live')`; an older engine skips it and the element stays put.
+
+```tsx
+const [at, setAt] = useState<GestureState | undefined>(undefined);
+<Stack gesture={{ drag: 'x', bounds: { left: 80, right: 0 }, snap: [-80, 0], at, onEnd: (g) => setAt(g.to) }}>…</Stack>
+```
+
+| Prop | Meaning |
+|---|---|
+| `drag` | `'x'`, `'y'` or `'both'`. With one axis, a swipe across it still scrolls the page. |
+| `bounds`, `rubber` | How far it goes each way, in pt. Past that it stretches and comes back; `rubber: false` stops dead. Left is left in RTL too. |
+| `snap`, `end` | Where it settles: the snap point it was thrown towards, else back to `at` (default) or, with `end: 'stay'`, where it was let go. |
+| `pinch`, `rotate` | Two fingers scale (`min` 0.5, `max` 4) and turn it, around its centre. |
+| `at` | Where it rests: `{x, y, scale, rotation}`. When the value changes the view springs there; the same value again moves nothing, so with `snap` or `'stay'` keep `g.to` and pass it back. |
+| `onBegin`, `onChange`, `onEnd`, `every` | `onEnd` has the place and speed at release, the `snap` index and `to`, where it comes to rest. Pass `onChange` only when something listens: each one is a render. |
+
+- A scroller inside the element scrolls first. A drag in one element, `onTap`, `onDoubleTap` and
+  `onLongPress` work together; with `onDoubleTap` a single tap waits for the second one to not come.
+  A `contextMenu` replaces `onLongPress`, and `gesture.drag` replaces `onDragEnd`.
+- Android acts on `onDoubleTap`, `onLongPress` and `onDragEnd` from the same engine on, so
+  `canDraw('gesture.live')` tells whether it does.
+- VoiceOver and TalkBack users cannot drag or pinch: always offer the same thing as a button or menu.
+- A view dragged outside its parent can't be grabbed there. Give it a parent as large as its bounds.
+
 ## Wide screens, bars at the side, the fold
 
 `useEnv()` tells a screen where it is drawn. On iPhone Duo the system puts the bars at the side; the host keeps the

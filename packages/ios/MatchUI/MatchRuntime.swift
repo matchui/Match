@@ -914,6 +914,34 @@ private enum MatchJSCDecoder {
         return MatchEvents(longPress: lp, doubleTap: dt, appear: ap, disappear: dis, dragEnd: dg)
     }
 
+    static func decodeGesture(_ ctx: JSContextRef, _ val: JSValueRef) -> MatchGesture? {
+        guard JSValueIsObject(ctx, val), let obj = JSValueToObject(ctx, val, nil) else { return nil }
+        let names = JSObjectCopyPropertyNames(ctx, obj)
+        defer { JSPropertyNameArrayRelease(names) }
+        var axis: String?; var bounds: [Double]?; var noRubber: Bool?; var snap: [Double]?; var end: String?
+        var pinch: [Double]?; var rotate: Bool?; var at: [Double]?; var every: Double?; var events: String?; var action: String?
+        for i in 0..<JSPropertyNameArrayGetCount(names) {
+            let keyRef = JSPropertyNameArrayGetNameAtIndex(names, i)!
+            guard let pv = JSObjectGetProperty(ctx, obj, keyRef, nil) else { continue }
+            switch packKey(keyRef) {
+            case k("d"): axis = jsString(ctx, pv)
+            case k("b"): bounds = decodeDoubleArray(ctx, pv)
+            case k("nr"): noRubber = jsBool(ctx, pv)
+            case k("sn"): snap = decodeDoubleArray(ctx, pv)
+            case k("e"): end = jsString(ctx, pv)
+            case k("p"): pinch = decodeDoubleArray(ctx, pv)
+            case k("r"): rotate = jsBool(ctx, pv)
+            case k("at"): at = decodeDoubleArray(ctx, pv)
+            case k("ms"): every = jsDouble(ctx, pv)
+            case k("on"): events = jsString(ctx, pv)
+            case k("a"): action = jsString(ctx, pv)
+            default: break
+            }
+        }
+        return MatchGesture(axis: axis, bounds: bounds, noRubber: noRubber, snap: snap, end: end, pinch: pinch, rotate: rotate,
+                            at: at, every: every, events: events, action: action)
+    }
+
     static func decodeSwipeActions(
         _ ctx: JSContextRef,
         _ val: JSValueRef,
@@ -1349,6 +1377,7 @@ private enum MatchJSCDecoder {
         var scrollEffect: String?; var popover: [MatchNode]?; var actionSheet: MatchDialog?; var redacted: Bool?
         var sensory: String?; var badge: String?; var tint: String?
         var hitTest: Bool?; var blend: String?; var mask: String?; var loop: String?; var zoomId: String?
+        var gesture: MatchGesture?
         var hasAnyMod = false
 
         // Kind-specific fields (shared local slots, zero heap allocation)
@@ -1468,6 +1497,7 @@ private enum MatchJSCDecoder {
             case k("mk"): mask = jsString(ctx, pv); hasAnyMod = true
             case k("lp"): loop = jsString(ctx, pv); hasAnyMod = true
             case k("zm"): zoomId = jsString(ctx, pv); hasAnyMod = true
+            case k("gs"): if let g = decodeGesture(ctx, pv) { gesture = g; hasAnyMod = true }
             // Kind-specific keys
             case k("dir"): dir = jsString(ctx, pv)
             case k("gap"): gap = jsDouble(ctx, pv)
@@ -1610,7 +1640,7 @@ private enum MatchJSCDecoder {
             matchId: matchId, on: on, contextMenu: contextMenu, swipeActions: swipeActions,
             priority: priority, fixedSize: fixedSize, ignoresSafeArea: ignoresSafeArea, place: place,
             scrollEffect: scrollEffect, popover: popover, actionSheet: actionSheet, redacted: redacted, sensory: sensory,
-            badge: badge, tint: tint, hitTest: hitTest, blend: blend, mask: mask, loop: loop, zoomId: zoomId
+            badge: badge, tint: tint, hitTest: hitTest, blend: blend, mask: mask, loop: loop, zoomId: zoomId, gesture: gesture
         ) : nil
 
         let kind: MatchNode.Kind
