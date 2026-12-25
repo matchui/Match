@@ -5,11 +5,15 @@
 // browser (match-dev), iOS JavaScriptCore, and Android quickjs-ng (rust/match-js).
 
 import { hue as computeHue, initials as computeInitials } from './format';
+import { canvasProgram, canvasShape } from './canvas';
 import type { CatalogArgs, Key } from 'match-jsx/catalog';
 import type {
   Align,
   ChoiceItemSpec,
   ChoiceItemWire,
+  GestureSpec,
+  GestureState,
+  MatchGestureWire,
   MatchCollection,
   MatchCommandWire,
   MatchBundleTheme,
@@ -736,7 +740,7 @@ export function canHost(verb: string): boolean {
 }
 
 /** Whether this app's engine draws a newer wire feature (`chart.segments`, `chart.bands`,
- *  `chart.scrub`). Gate the props on it and keep the older drawing for engines without it. */
+ *  `chart.scrub`, `gesture.live`). Gate the props on it and keep the older drawing for engines without it. */
 export function canDraw(feature: string): boolean {
   return requireCtx('canDraw').host.ui.indexOf(feature) >= 0;
 }
@@ -955,6 +959,55 @@ function registerTap(
   ctx.tapHandlers.set(id, handler);
   ctx.tapLog.push([id, handler]);
   return id;
+}
+
+const whole = (v: number): number => Math.floor(v + 0.5) || 0;
+
+/** `gesture` for the wire: the engine's limits, and one action that carries every event. */
+function gestureWire(g: GestureSpec, ctx: RenderContext, nodeId?: string): MatchGestureWire | undefined {
+  if (!g.drag && !g.pinch && !g.rotate) return undefined;
+  const gs: MatchGestureWire = {};
+  if (g.drag) gs.d = g.drag === 'both' ? 'xy' : g.drag;
+  const b = g.bounds;
+  if (b) {
+    const side = (n?: number) => (n === undefined ? -1 : Math.max(0, n));
+    gs.b = [side(b.left), side(b.top), side(b.right), side(b.bottom)];
+  }
+  if (g.rubber === false) gs.nr = true;
+  if (g.drag && g.snap && g.snap.length) {
+    gs.sn = [];
+    for (const p of g.snap) {
+      if (typeof p !== 'number') gs.sn.push(p[0], p[1]);
+      else if (g.drag === 'y') gs.sn.push(0, p);
+      else gs.sn.push(p, 0);
+    }
+  }
+  if (g.end === 'stay') gs.e = 'stay';
+  if (g.pinch) {
+    const { min = 0.5, max = 4 } = g.pinch === true ? {} : g.pinch;
+    gs.p = [min, Math.max(min, max)];
+  }
+  if (g.rotate) gs.r = true;
+  const at = g.at;
+  if (at) {
+    const rest: [number, number, number, number] = [at.x ?? 0, at.y ?? 0, at.scale ?? 1, at.rotation ?? 0];
+    if (rest[0] || rest[1] || rest[2] !== 1 || rest[3]) gs.at = rest;
+  }
+  const on = (g.onBegin ? 'b' : '') + (g.onChange ? 'c' : '') + (g.onEnd ? 'e' : '');
+  if (!on) return gs;
+  if (g.onChange && g.every !== undefined) gs.ms = Math.max(50, whole(g.every));
+  gs.on = on;
+  // 'b', 'c:x,y,scale,rotation' or 'e:x,y,scale,rotation,vx,vy,snap,x,y,scale,rotation (at rest)',
+  // whole numbers: scale in thousandths, rotation in tenths of a degree.
+  gs.a = registerTap(ctx, (arg) => {
+    if (arg === 'b') return g.onBegin?.();
+    const n = arg.slice(2).split(',').map(Number);
+    if (n.some((q) => !Number.isFinite(q))) return;
+    const state = (i: number): GestureState => ({ x: n[i], y: n[i + 1], scale: n[i + 2] / 1000, rotation: n[i + 3] / 10 });
+    if (arg[0] === 'c' && n.length >= 4) g.onChange?.(state(0));
+    else if (arg[0] === 'e' && n.length >= 11) g.onEnd?.({ ...state(0), vx: n[4], vy: n[5], snap: n[6], to: state(7) });
+  }, undefined, nodeId ? `${nodeId}:gs` : undefined);
+  return gs;
 }
 
 function resolveVNode(node: any, ctx: RenderContext): any {
@@ -1210,6 +1263,11 @@ function renderIntrinsic(
   ctx: RenderContext,
   key?: string | number,
 ): MatchNodeWire | null {
+  if (tag.startsWith('cv.')) {
+    const c: MatchNodeWire[] = [];
+    flattenChildren(props.children, ctx, c);
+    return canvasShape(tag, props, c);
+  }
   // Resolve layout overrides before encoding. Hosts still receive ordinary nodes and actions.
   if (props.largeText && isLargeText(ctx.env)) {
     const overrides = props.largeText;
@@ -1320,6 +1378,11 @@ function renderIntrinsic(
           )!;
         }
         break;
+      case 'gesture': {
+        const gs = v && gestureWire(v, ctx, base.id);
+        if (gs) base.gs = gs;
+        break;
+      }
       case 'contextMenu':
         if (v) {
           const cm: MatchNodeWire[] = [];
@@ -2156,6 +2219,14 @@ function renderIntrinsic(
         flattenChildren(props.children, ctx, c);
         if (c.length > 0) base.c = c;
       }
+      return base;
+    }
+    case 'canvas': {
+      const shapes: MatchNodeWire[] = [];
+      flattenChildren(props.children, ctx, shapes);
+      const { cv, c } = canvasProgram(props, shapes);
+      base.cv = cv;
+      if (c.length) base.c = c;
       return base;
     }
     case 'bar': {

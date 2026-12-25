@@ -97,6 +97,7 @@ All fields are optional.
 | Screen | `bleed` drops the host body horizontal padding; `scheme="light" \| "dark" \| "system"`; `back` is a fixed full-bleed node behind all content; `fit` disables scrolling and fills the viewport so flex children can expand. `Sheet bleed` drops sheet padding. |
 | Chart | `domain={[lo, hi]}` clamps an explicit y-domain; `domain="padded"` pads the data range by 10%; `axis="none"` hides grid/rules/labels; `area` adds a gradient fill. The kit's `Sparkline` is the compact axisless line. |
 | Chart layers | On a single line (`kind="line" \| "area"`, no `series`, no `onSelect`): `segments={[{from, to, color, dash?}]}` colours stretches of points (indices, inclusive; the line at full strength, dashed with `dash`, an area's fill as given, so `#5AAE2ECC` fills at 80%; the plain line shows only where no stretch covers it); `bands={[{from, to, color?, label?}]}` fills y ranges behind the line (data units; an opaque colour is drawn faint) with the label at the trailing edge; `scrub={{labels}}` shows a guide, a dot and a dark callout with `labels[i]` ("\n" breaks a line) while a finger is down, yielding to the page's scroll on a vertical drag; `onScrub(index)` hears the point as it changes and `-1` when the finger lifts (only pass it when something listens: each change is a round trip). Wire: `seg: [{f,t,c,d}]`, `bnd: [{f,t,c,l}]`, `scl`, `ska`. Engines list them in `host.ui` (`chart.segments`, `chart.bands`, `chart.scrub`); gate with `canDraw(feature)` and keep the older drawing otherwise. An older engine skips the keys and draws the plain line. |
+| Canvas | `<Canvas viewBox h fit animate a11yLabel>`: custom graphics from shapes, drawn natively. See [Canvas](#canvas). |
 | Scrolling to a row | `<Scroll scrollTo="row-id" anchor="bottom">`: a scroll of its own inside the page, on both phones. A new `scrollTo` brings that row to the bottom edge; `anchor="bottom"` opens at the end and stays there as rows arrive. |
 | Colours | `createMatchBundle({ theme: { light: { background, raised, line, ink, soft, dim, tint }, dark: {…} } })`: what the engine draws by itself (words without a colour, buttons, sheets). Android's `MVBundleView` wears it without native code; on iPhone give `MUTheme.bundle(MatchBundleMeta.read(code).theme)` to the host. |
 | Purchases | `storeProducts`, `storeBuy`, `storeRestore`, `storeEntitlements`, `storeManage`, `canBuy`: see [PURCHASES.md](PURCHASES.md). |
@@ -120,6 +121,34 @@ function LiveCard() {
 ```
 
 ---
+
+### Gestures that follow the finger
+
+`gesture` on any element lets the app move the view with the finger by itself, frame by frame. The
+bundle hears a begin, a throttled change (every 100 ms at most) and an end, never every frame. Gate it on
+`canDraw('gesture.live')`; an older engine skips it and the element stays put.
+
+```tsx
+const [at, setAt] = useState<GestureState | undefined>(undefined);
+<Stack gesture={{ drag: 'x', bounds: { left: 80, right: 0 }, snap: [-80, 0], at, onEnd: (g) => setAt(g.to) }}>…</Stack>
+```
+
+| Prop | Meaning |
+|---|---|
+| `drag` | `'x'`, `'y'` or `'both'`. With one axis, a swipe across it still scrolls the page. |
+| `bounds`, `rubber` | How far it goes each way, in pt. Past that it stretches and comes back; `rubber: false` stops dead. Left is left in RTL too. |
+| `snap`, `end` | Where it settles: the snap point it was thrown towards, else back to `at` (default) or, with `end: 'stay'`, where it was let go. |
+| `pinch`, `rotate` | Two fingers scale (`min` 0.5, `max` 4) and turn it, around its centre. |
+| `at` | Where it rests: `{x, y, scale, rotation}`. When the value changes the view springs there; the same value again moves nothing, so with `snap` or `'stay'` keep `g.to` and pass it back. |
+| `onBegin`, `onChange`, `onEnd`, `every` | `onEnd` has the place and speed at release, the `snap` index and `to`, where it comes to rest. Pass `onChange` only when something listens: each one is a render. |
+
+- A scroller inside the element scrolls first. A drag in one element, `onTap`, `onDoubleTap` and
+  `onLongPress` work together; with `onDoubleTap` a single tap waits for the second one to not come.
+  A `contextMenu` replaces `onLongPress`, and `gesture.drag` replaces `onDragEnd`.
+- Android acts on `onDoubleTap`, `onLongPress` and `onDragEnd` from the same engine on, so
+  `canDraw('gesture.live')` tells whether it does.
+- VoiceOver and TalkBack users cannot drag or pinch: always offer the same thing as a button or menu.
+- A view dragged outside its parent can't be grabbed there. Give it a parent as large as its bounds.
 
 ## Wide screens, bars at the side, the fold
 
@@ -165,3 +194,40 @@ The kit is pure JSX composition over primitives and hooks. Use core when behavio
 - `SectionHead` — section title with optional trailing action.
 
 Every kit component exposes color overrides and defaults to `kitColors` (`ink`, `muted`, `surface`, `active`, `border`, `accent`).
+
+## Canvas
+
+`<Canvas>` draws what no other primitive does: a comparison chart, a gauge, a small diagram. Use `Chart` when it
+fits, and a compiled SVG (the `svg` prop) for artwork that never changes.
+
+```tsx
+const at = ([d, e]) => [d, 5 + (1 - (e - min) / (max - min)) * 122];
+{canDraw('canvas') && (
+  <Canvas viewBox={[miles, 132]} fit="stretch" h={132} animate a11yLabel="Your climb against the route">
+    <Canvas.Path points={planned.map(at)} stroke="ink@0.42" strokeWidth={1.5} dash={[4, 3]} />
+    <Canvas.Path id="me" points={walked.map(at)} stroke="green" strokeWidth={2.5} cap="round" drawIn />
+    <Canvas.At x={miles} y={0} anchor="top-end"><Text n={high} style="caption" /></Canvas.At>
+  </Canvas>
+)}
+```
+
+- **Shapes:** `Canvas.Path` (`points`, or `d` with absolute `M L C Z`), `Line`, `Rect`, `Circle`, `Arc` (degrees,
+  clockwise from 12 o'clock), and `Group` (`x`, `y`, `rotate`, `scale`, `origin`, `opacity`, `clip`). They may come
+  from components, `map` and fragments. Later shapes cover earlier ones, and the canvas clips to its box.
+- **Size:** coordinates are in `viewBox` units. `fit="contain"` scales everything like a picture; `fit="stretch"` fills the
+  box both ways and keeps strokes, dashes, circle radii and corners in points. Without `h` the canvas takes the view box's shape.
+- **Paint:** a hex or `rgba()` colour, a tone (`ink`, `green`, `accent`), either with an alpha (`green@0.4`),
+  `{ light, dark }`, or a gradient: `{ linear: [x1, y1, x2, y2], stops: [[0, 'green@0.4'], [1, 'green@0']] }`, `{ radial: [cx, cy, r], stops }`.
+- **Words and icons:** `Canvas.At` puts any node at a point, so text keeps its font, translation and text size. It sits
+  above the drawing, and a group moves its point but doesn't turn, fade or clip it.
+- **Motion:** with `animate` the phone moves from the last drawing to the new one. Shapes are matched by `id`, else by place;
+  numbers move when the shape has as many points as before, otherwise it jumps. `trim={[0, 0.4]}` draws part of a stroke,
+  `drawIn` draws it in the first time. Reduced motion shows the end at once.
+- **Limits:** 2000 shapes, 40000 numbers, 64 gradients, 16 groups deep, 200 placed nodes. Over one, or with a path that doesn't
+  parse, the phones draw nothing and `match lint-wire` says so. A shape with a number that isn't one is left out. A group's
+  `opacity` fades each shape on its own, so shapes that overlap show through each other.
+- **Older engines** draw nothing and take no space: gate on `canDraw('canvas')` or `requires.ui`. The older SwiftUI renderer and home
+  screen widgets don't draw it. `match ux-audit` warns about a canvas without `a11yLabel` or `a11yHidden`.
+
+What a drawing means is defined by `packages/dev/web/canvas.js`; the web, `MUCanvasCore.swift` and `MatchCanvas.kt` must all
+pass `packages/jsx/test/canvas.vectors.json`. Example: `packages/jsx/test/fixtures/elevation.tsx`.

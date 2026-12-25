@@ -73,6 +73,70 @@ export interface ChartScrub {
   labels?: string[];
 }
 
+/** Where a live gesture has the view: `x`/`y` in pt from its laid-out place, `scale` 1 = natural size,
+ *  `rotation` in degrees clockwise. */
+export interface GestureState {
+  x: number;
+  y: number;
+  scale: number;
+  rotation: number;
+}
+
+export interface GestureEnd extends GestureState {
+  /** Speed at release, pt per second. */
+  vx: number;
+  vy: number;
+  /** Which `snap` point it goes to, or -1. */
+  snap: number;
+  /** Where it comes to rest. With `snap` or `end: 'stay'`, keep it and pass it back as `at`. */
+  to: GestureState;
+}
+
+/** A live gesture: the app moves the view with the finger by itself and tells the bundle when it
+ *  begins, now and then while it runs, and when it ends. Engine feature `gesture.live`. */
+export interface GestureSpec {
+  /** Drag along one axis (a swipe along the other still scrolls) or both. */
+  drag?: 'x' | 'y' | 'both';
+  /** How far it may be dragged each way, in pt; a side left out has no limit. Left is left in RTL too. */
+  bounds?: { left?: number; right?: number; top?: number; bottom?: number };
+  /** Stretch past the bounds and pinch limits, and come back (default). `false` stops dead there. */
+  rubber?: boolean;
+  /** Points it settles on: the one nearest to where the finger was throwing it. A plain number is
+   *  along the drag's axis (x for 'both'). */
+  snap?: Array<number | [number, number]>;
+  /** Without `snap`: spring back to `at` (default), or stay where it was let go. */
+  end?: 'back' | 'stay';
+  /** Two fingers scale it, between `min` (0.5) and `max` (4), around its centre. */
+  pinch?: boolean | { min?: number; max?: number };
+  /** Two fingers turn it, around its centre. */
+  rotate?: boolean;
+  /** Where it rests. When this changes the view springs there; the same value again moves nothing. */
+  at?: Partial<GestureState>;
+  /** The least time between two `onChange` calls, ms (default 100, at least 50). */
+  every?: number;
+  onBegin?: () => void;
+  onChange?: (g: GestureState) => void;
+  onEnd?: (g: GestureEnd) => void;
+}
+
+/** GestureSpec on the wire (`gs`). */
+export interface MatchGestureWire {
+  d?: 'x' | 'y' | 'xy';
+  /** left, top, right, bottom; -1 = no limit. */
+  b?: number[];
+  nr?: boolean;
+  /** x, y, x, y, … */
+  sn?: number[];
+  e?: 'stay';
+  p?: [number, number];
+  r?: boolean;
+  at?: [number, number, number, number];
+  ms?: number;
+  /** Which events the bundle wants: b(egin), c(hange), e(nd). */
+  on?: string;
+  a?: string;
+}
+
 export type WidgetFamily =
   | 'small'
   | 'medium'
@@ -133,7 +197,7 @@ export interface MatchHostInfo {
   v: number;
   /** The app-wide verbs this app performs (`link.open`, `gpx.share`, …). */
   caps: string[];
-  /** What the app's engine draws beyond the first wire (`chart.segments`, `chart.bands`, `chart.scrub`). */
+  /** What the app's engine draws beyond the first wire (`canvas`, `chart.segments`, `chart.bands`, `chart.scrub`). */
   ui: string[];
   subject: MatchSubject | null;
   /** The data collections this app holds and their versions (`{trails: 2}`); empty without Match Data. */

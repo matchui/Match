@@ -505,6 +505,7 @@ data class MatchNodeModifiers(
     val loop: String? = null,
     val zoomId: String? = null,
     val linkUrl: String? = null,
+    val gesture: MatchGesture? = null,
 ) {
     val chromeFlags: Int
         get() {
@@ -523,7 +524,7 @@ data class MatchNodeModifiers(
             if (matchId != null || zoomId != null) f = f or MatchChromeFlag.MATCHED_GEO
             if (transition != null) f = f or MatchChromeFlag.TRANSITION
             if (anim != null) f = f or MatchChromeFlag.ANIM
-            if (on != null) f = f or MatchChromeFlag.EVENTS
+            if (on != null || gesture != null) f = f or MatchChromeFlag.EVENTS
             if (!contextMenu.isNullOrEmpty()) f = f or MatchChromeFlag.CONTEXT_MENU
             if (swipeActions != null) f = f or MatchChromeFlag.SWIPE_ACTIONS
             if (!popover.isNullOrEmpty() || actionSheet != null || sensory != null) f = f or MatchChromeFlag.POPOVER_OR_SENSORY
@@ -547,6 +548,7 @@ sealed interface MatchNodeKind {
     data class ListNode(val v: MatchList) : MatchNodeKind
     data class Chart(val v: MatchChart) : MatchNodeKind
     data class Slot(val v: MatchSlot) : MatchNodeKind
+    data class Canvas(val v: MatchCanvas) : MatchNodeKind
     data class Unknown(val tag: String) : MatchNodeKind
 }
 
@@ -629,6 +631,7 @@ class MatchNode(
     val loop: String? get() = modifiers?.loop
     val zoomId: String? get() = modifiers?.zoomId
     val linkUrl: String? get() = modifiers?.linkUrl
+    val gesture: MatchGesture? get() = modifiers?.gesture
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
