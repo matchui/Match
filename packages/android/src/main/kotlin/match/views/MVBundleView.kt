@@ -27,12 +27,13 @@ import org.json.JSONObject
 class MVBundleView(
     context: Context,
     private val id: String,
-    private val session: MatchSession,
+    session: MatchSession,
     private val subject: MatchSubject? = null,
     look: ((dark: Boolean) -> MVTheme)? = null,
     /** A command of the screen's own (`emitCommand('play', {…})`): its name and all its fields. */
     private val onCommand: (name: String, fields: JSONObject) -> Unit,
 ) : FrameLayout(context) {
+    private val session = match.MatchReplay.recorded(id, session)
     private val decoder = MatchWireDecoder()
     private val colors = session.themeJson?.let { runCatching { JSONObject(it) }.getOrNull() }
     private var facts = ""
