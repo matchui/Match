@@ -72,7 +72,7 @@ class MatchWireDecoder {
             "sf", "bg", "r", "bd", "bw", "dash", "sh", "bl", "hid", "off",
             "al", "ah", "ahd", "ahl", "tr", "an", "mg", "ev", "cm", "sw",
             "pri", "fix", "ed", "pl", "se", "pop", "red", "sen", "bdg", "tnt",
-            "as", "ht", "bm", "mk", "lp", "zm",
+            "as", "ht", "bm", "mk", "lp", "zm", "gs",
         )
         private val nodeBaseKeys = modifierKeys + setOf("t", "id", "tone")
 
@@ -137,6 +137,7 @@ class MatchWireDecoder {
             "textObject" to textKeys,
             "buttonObject" to buttonKeys,
             "events" to setOf("lp", "dt", "ap", "dis", "dg"),
+            "gesture" to setOf("d", "b", "nr", "sn", "e", "p", "r", "at", "ms", "on", "a"),
             "shadow" to setOf("y", "b", "c"),
             "swipeActions" to setOf("l", "t"),
             "share" to setOf("text", "url"),
@@ -1031,6 +1032,7 @@ class MatchWireDecoder {
         var loop: String? = null
         var zoomIdMod: String? = null
         var linkUrlMod: String? = null
+        var gesture: MatchGesture? = null
 
         // Kind locals (shared wire keys are captured once and fanned out by type,
         // matching Swift where node modifiers and the kind both decode the same key).
@@ -1400,6 +1402,10 @@ class MatchWireDecoder {
                     linkUrlMod = strOrNull()
                     hasMod = true
                 }
+                "gs" -> {
+                    gesture = parseGesture()
+                    if (gesture != null) hasMod = true
+                }
 
                 // Kind keys
                 "dir" -> dir = strOrNull()
@@ -1638,7 +1644,7 @@ class MatchWireDecoder {
             priority = priority, fixedSize = fixedSize, ignoresSafeArea = ignoresSafeArea, place = place,
             scrollEffect = scrollEffect, popover = popover, actionSheet = actionSheet, redacted = redacted,
             sensory = sensory, badge = badge, tint = tintMod,
-            hitTest = hitTest, blend = blend, mask = mask, loop = loop, zoomId = zoomIdMod, linkUrl = linkUrlMod,
+            hitTest = hitTest, blend = blend, mask = mask, loop = loop, zoomId = zoomIdMod, linkUrl = linkUrlMod, gesture = gesture,
         )
 
         val kind: MatchNodeKind = when (t) {
@@ -2279,6 +2285,32 @@ class MatchWireDecoder {
             }
             else -> num()
         }
+    }
+
+    private fun parseGesture(): MatchGesture? {
+        ws()
+        if (peek() != '{') {
+            skipValue()
+            return null
+        }
+        var g = MatchGesture()
+        objEntries { k ->
+            when (k) {
+                "d" -> g = g.copy(axis = strOrNull())
+                "b" -> g = g.copy(bounds = doubleArrOrNull())
+                "nr" -> g = g.copy(noRubber = boolOrNull() == true)
+                "sn" -> g = g.copy(snap = doubleArrOrNull())
+                "e" -> g = g.copy(end = strOrNull())
+                "p" -> g = g.copy(pinch = doubleArrOrNull())
+                "r" -> g = g.copy(rotate = boolOrNull() == true)
+                "at" -> g = g.copy(at = doubleArrOrNull())
+                "ms" -> g = g.copy(every = numOrNull())
+                "on" -> g = g.copy(events = strOrNull())
+                "a" -> g = g.copy(action = strOrNull())
+                else -> skipValue()
+            }
+        }
+        return g
     }
 }
 

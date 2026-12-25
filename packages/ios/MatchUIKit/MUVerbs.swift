@@ -111,7 +111,7 @@ public enum MUVerbs {
 
     /// What this engine draws beyond the first wire, sent as `host.ui`: bundles gate newer props on it
     /// (`canDraw`) and keep an older path for engines that lack them.
-    public static let engineFeatures = ["chart.bands", "chart.scrub", "chart.segments"]
+    public static let engineFeatures = ["chart.bands", "chart.scrub", "chart.segments", "gesture.live"]
 
     /// The `host` config for a screen showing `subject`.
     public static func hostConfigJSON(subject: MUSubject?) -> String {

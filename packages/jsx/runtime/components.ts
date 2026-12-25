@@ -18,6 +18,7 @@ import type {
   ChartSegment,
   ChartBand,
   ChartScrub,
+  GestureSpec,
   ChoiceItemSpec,
   EdgeInsets4,
   ImageFit,
@@ -108,6 +109,8 @@ type VisualProps = {
   onAppear?: () => void;
   onDisappear?: () => void;
   onDragEnd?: (dx: number, dy: number) => void;
+  /** The view follows the finger (drag, pinch, rotate). Gate it on `canDraw('gesture.live')`. */
+  gesture?: GestureSpec;
   contextMenu?: Child;
   swipeActions?: { leading?: Child; trailing?: Child };
   // Layout extras (P8)

@@ -252,9 +252,11 @@ class MVContext {
         val id = (v as? MVNodeView)?.node?.id ?: return
         if (id in prev) return
         v.alpha = 0f
-        v.translationY = MV.dp(8f)
+        // A live gesture owns its view's translation.
+        val rises = v.node.gesture == null
+        if (rises) v.translationY = MV.dp(8f)
         val target = (v as MVNodeView).let { if (it.node.hidden == true) 0f else ((it.node.opacity ?: 1.0).toFloat()) }
-        v.animate().alpha(target).translationY(0f).setDuration(250).start()
+        v.animate().alpha(target).setDuration(250).also { if (rises) it.translationY(0f) }.start()
     }
     var invalidate: () -> Unit = {}
     var theme: MVTheme = MVTheme.standard
