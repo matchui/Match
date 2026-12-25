@@ -3,6 +3,7 @@ package match.views
 import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
@@ -15,7 +16,7 @@ import kotlin.math.min
 // The node view: chrome, modifiers, child reconciliation and the measure/place recursion.
 // Port of MUNodeView.swift. Layout math is in px; wire values convert at configure time.
 // TODO(port): transitions/animations, loop, blend, mask, badge, backdrop blur, dashed borders,
-// uneven corner radii, popover/actionSheet, a11y hints, hitTest/extra gestures, glass surfaces.
+// uneven corner radii, popover/actionSheet, a11y hints, glass surfaces.
 
 class MVProposal(var w: Float? = null, var h: Float? = null) {
     override fun equals(o: Any?) = o is MVProposal && o.w == w && o.h == h
@@ -133,6 +134,10 @@ class MVNodeView(context: Context, var node: MatchNode, var env: MVEnv, val ctx:
     private var fxA = 1f
     private var fxS = 1f
     private var fxTy = 0f
+    // Where a live gesture has the view (MVGestures), over all of the above: px, factor, degrees.
+    private var liveX = 0f; private var liveY = 0f
+    private var liveS = 1f; private var liveR = 0f
+    private var gestures: MVGestures? = null
     private val bg = GradientDrawable()
     /** This node cuts off what its children draw outside it (the clip audit checks against it). */
     var clips = false; private set
@@ -337,23 +342,34 @@ class MVNodeView(context: Context, var node: MatchNode, var env: MVEnv, val ctx:
         fxBaseAlpha = ((n.opacity ?: 1.0) * (if (n.hidden == true) 0.0 else 1.0)).toFloat() * off
         alpha = fxBaseAlpha * fxA
         // Wire rotate/scale, degrees/factor around the centre (the View pivot default), as MUNodeView applies them.
-        rotation = (n.rotate ?: 0.0).toFloat()
+        rotation = (n.rotate ?: 0.0).toFloat() + liveR
         modScale = (n.scale ?: 1.0).toFloat()
-        val msc = modScale * fxS
+        val msc = modScale * fxS * liveS
         scaleX = msc; scaleY = msc
         if (n.scrollEffect != null) ctx.registerFx(this) else ctx.unregisterFx(this)
         val interactive = n.hitTest != false && n.disabled != true && !buttonOff
+        val doubleTap = n.on?.doubleTap?.takeIf { it.isNotEmpty() }
+        val longPress = n.on?.longPress?.takeIf { it.isNotEmpty() }
         if (n.tap != null && !content.handlesTap) {
             tapAction = n.tap?.action; tapArg = n.tap?.arg
             setOnClickListener { ctx.onTap(tapAction ?: "", tapArg ?: "") }
+        } else if (doubleTap != null && !content.handlesTap) {
+            // For TalkBack and the keyboard: what a double tap does is this node's one action. Fingers go through MVGestures.
+            setOnClickListener { ctx.onTap(doubleTap, "") }
         } else if (!content.handlesTap) setOnClickListener(null) // a button/input set its own in content.configure
         val cm = n.contextMenu
         if (!cm.isNullOrEmpty()) setOnLongClickListener { anchor -> showButtonMenu(anchor, cm, ctx); true }
+        else if (longPress != null) setOnLongClickListener { ctx.onTap(longPress, ""); true }
         else setOnLongClickListener(null)
         // After the listeners: setting one, even to null, makes a view clickable, and a clickable
         // text or stack would take the touch from the row that owns the tap.
-        isClickable = interactive && (n.tap != null || content.handlesTap)
-        isLongClickable = interactive && !cm.isNullOrEmpty()
+        isClickable = interactive && (n.tap != null || content.handlesTap || doubleTap != null)
+        isLongClickable = interactive && (!cm.isNullOrEmpty() || longPress != null)
+        if (MVGestures.wanted(n)) {
+            val g = gestures ?: MVGestures(this).also { gestures = it }
+            g.configure(n)
+            g.enabled = interactive
+        } else gestures?.let { it.configure(n); it.cancel(); gestures = null }
         val combined = n.combinedTapLabel()
         groupForAccessibility = combined != null
         contentDescription = combined ?: n.a11yLabel ?: (n.kind as? MatchNodeKind.Button)?.v?.label?.renderedString
@@ -365,6 +381,40 @@ class MVNodeView(context: Context, var node: MatchNode, var env: MVEnv, val ctx:
 
         greedyW = computeGreedyW()
         greedyH = fixedH == null && content.greedyH
+    }
+
+    /** A node with gestures of its own sees every event first; taking one cancels the children's. */
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        val g = gestures?.takeIf { it.enabled } ?: return super.dispatchTouchEvent(ev)
+        val had = g.hasTouch
+        if (g.feed(ev)) {
+            if (!had) cancelChildren()
+            return true
+        }
+        val handled = super.dispatchTouchEvent(ev)
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) g.downHandled(handled)
+        return true
+    }
+
+    /** With gestures of its own the node's tap and long press are theirs to tell apart, not View's. */
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(ev: MotionEvent): Boolean = if (gestures?.enabled == true) false else super.onTouchEvent(ev)
+
+    internal fun cancelChildren() {
+        val now = android.os.SystemClock.uptimeMillis()
+        val c = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0)
+        super.dispatchTouchEvent(c)
+        c.recycle()
+    }
+
+    override fun requestDisallowInterceptTouchEvent(disallowIntercept: Boolean) {
+        gestures?.childHolds(disallowIntercept)
+        super.requestDisallowInterceptTouchEvent(disallowIntercept)
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        gestures?.cancel()
     }
 
     override fun addChildrenForAccessibility(outChildren: ArrayList<View>) {
@@ -384,17 +434,27 @@ class MVNodeView(context: Context, var node: MatchNode, var env: MVEnv, val ctx:
     fun setFx(a: Float, s: Float, ty: Float) {
         fxA = a; fxS = s; fxTy = ty
         alpha = fxBaseAlpha * a
-        val sc = modScale * s
+        val sc = modScale * s * liveS
         scaleX = sc; scaleY = sc
-        translationY = ty
+        translationY = ty + liveY
     }
 
     fun resetFx() {
         if (fxA == 1f && fxS == 1f && fxTy == 0f) return
         fxA = 1f; fxS = 1f; fxTy = 0f
         alpha = fxBaseAlpha
-        scaleX = modScale; scaleY = modScale
-        translationY = 0f
+        scaleX = modScale * liveS; scaleY = modScale * liveS
+        translationY = liveY
+    }
+
+    /** Moves the view for a live gesture: [x]/[y] in px from its laid-out place. */
+    fun setLive(x: Float, y: Float, scale: Float, degrees: Float) {
+        liveX = x; liveY = y; liveS = scale; liveR = degrees
+        translationX = x
+        translationY = fxTy + y
+        val sc = modScale * fxS * scale
+        scaleX = sc; scaleY = sc
+        rotation = (node.rotate ?: 0.0).toFloat() + degrees
     }
 
     private fun computeGreedyW(): Boolean {

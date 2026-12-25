@@ -44,7 +44,8 @@ lists, cards, forms, multi-step flows, and copy-heavy screens shared by both pho
 
 Keep these out of the JSON tree:
 - Per-frame work at 10 to 120 Hz: gestures, AR, camera HUDs, map interaction, waveforms. Use a
-  slot, or binary FFI for the math.
+  slot, or binary FFI for the math. A drag, pinch or turn of one element needs no slot: the
+  [`gesture`](JSX.md#gestures-that-follow-the-finger) prop runs it natively and reports the result.
 - OS chrome: tab bars, navigation bars, toolbars, alerts. Screens declare them and hosts draw the
   real ones ([NATIVE_UX.md](NATIVE_UX.md)).
 

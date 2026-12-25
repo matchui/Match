@@ -3,6 +3,7 @@
 
 import { createIcon } from './icons.js'
 import { largeTextMetrics } from './typography.js'
+import { attachGestures, gestureTurn } from './gesture.js'
 import { applyLiquidGlass } from './liquid-glass.js'
 import { renderSlot } from './slots.js'
 import { renderCanvas, resetCanvasAnim } from './canvas.js'
@@ -694,6 +695,7 @@ export function renderMatchScreen(
     return label
   }
   const ctx = { ...fmt, onTap: onTap || (() => {}), measures, platform, slotMode, big }
+  gestureTurn(container)
 
   // `on:<tone>`: the ink on a solid fill of that tone (a solid badge's words), white on the web.
   const cssColor = (c) => (c.startsWith('on:') ? 'var(--m-on-fill, #fff)' : c)
@@ -791,6 +793,7 @@ export function renderMatchScreen(
         if (n.ev.lp) out.addEventListener('contextmenu', (ev) => { ev.preventDefault(); ev.stopPropagation(); ctx.onTap(n.ev.lp, '') })
         if (n.ev.ap) measures.push(() => ctx.onTap(n.ev.ap, ''))
       }
+      if (n.gs || n.ev?.dg) attachGestures(out, n, container, ctx.onTap)
       if (Array.isArray(n.cm) && n.cm.length) {
         out.addEventListener('contextmenu', (ev) => {
           ev.preventDefault()
