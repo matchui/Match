@@ -162,7 +162,7 @@ test('seen once, results once, through a dead phone and a lost answer', opts, as
   await p.tap('pay');
   await p.wait();
   const all = got.flatMap((b) => reader.readBatch(b, [checkout]));
-  const r = reader.tally(checkout, all, { metric: 'paid', phones: 10 });
+  const r = reader.tally(checkout, all, { metric: 'paid', phones: 10, days: 7 });
   assert.equal(r.phones, 1);
   assert.equal(r.metrics.paid.variants[variant].mean, 1);
   assert.equal(r.metrics.spent.variants[variant].mean, 25);
@@ -234,6 +234,16 @@ test('the server turns an experiment off with its answer', opts, async (t) => {
   await p.start();
   await p.open();
   assert.match(p.words, /today/, 'and it stays off');
+});
+
+test('consent taken back: what was not sent yet stays on the phone', opts, async (t) => {
+  let hits = 0;
+  const p = await phone(t, () => { hits++; return { status: 200, answer: {} }; }, me);
+  await p.open();
+  await p.store({ op: 'put', c: 'experiment_me', id: 'me', doc: { ...me, consent: false } });
+  await p.show();
+  await p.wait();
+  assert.equal(hits, 0);
 });
 
 test('the deal: as asked for, the same every time, and no two experiments alike', opts, async () => {

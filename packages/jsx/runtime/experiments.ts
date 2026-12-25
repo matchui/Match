@@ -78,7 +78,8 @@ export interface InExperiment<V extends string, M extends string> {
 
 /**
  * The variant to draw. Call it in the component that draws the difference: drawing that component is what counts as
- * having seen it. `shown: false` holds that back, for a part that is drawn before it is on screen.
+ * having seen it. `shown: false` holds that back, for a part that is drawn before it is on screen: further down a page, in
+ * a tab behind. Counting too early makes a difference look smaller, never one that is not there.
  */
 export function useExperiment<V extends string, M extends string>(
   x: Experiment<V, M>, { shown = true }: { shown?: boolean } = {},
@@ -112,7 +113,7 @@ export function useExperiment<V extends string, M extends string>(
 
   // Kept one by one, sent together. A batch is named after what is in it, so one that is made twice is one.
   const loose = points.filter((p) => !p.batch);
-  useTimeout(ready && loose.length > 0 ? BATCH_AFTER_MS : null, () => {
+  useTimeout(ready && me?.consent === true && loose.length > 0 ? BATCH_AFTER_MS : null, () => {
     for (const b of batches) if (b._send?.state === 'done' && !b.off?.length) dataDelete('experiment_batches', b.id).catch(() => {});
     for (let i = 0; i < loose.length; i += BATCH_MOST) {
       const some = loose.slice(i, i + BATCH_MOST);

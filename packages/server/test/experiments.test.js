@@ -2,7 +2,11 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { readBatch, tally, phonesNeeded, welch, chiP } = require('../experiments.js');
+const { experimentEndpoint, readBatch, tally: tallyAt, phonesNeeded, welch, chiP } = require('../experiments.js');
+
+const DAY = 86_400_000;
+const NOW = 20_010 * DAY;
+const tally = (x, points, plan, now = NOW) => tallyAt(x, points, plan, now);
 
 const X = { id: 'checkout', variants: { today: 1, short: 1 }, metrics: { paid: 'once', spent: 'sum' } };
 
@@ -22,7 +26,7 @@ function phones(n, rate, rnd, split = 0.5) {
   }
   return out;
 }
-const plan = (phones) => ({ metric: 'paid', phones });
+const plan = (phones, days = 7) => ({ metric: 'paid', phones, days });
 
 test('the tests agree with known values', () => {
   const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-4, `${a} is not ${b}`);
@@ -83,11 +87,55 @@ test('repeats, strays and phones that saw both', () => {
 });
 
 test('a batch is read for what was declared and nothing else', () => {
-  const good = point(1, 'short', 'spent', 9.5);
-  const read = (...points) => readBatch({ v: 1, id: 'b', points }, [X]);
+  const good = { ...point(1, 'short', 'spent', 9.5), id: `checkout.1-${unit(1)}-spent-0a1b` };
+  const read = (...points) => readBatch({ v: 1, id: 'b', points }, [X], NOW);
+  assert.deepEqual(read(point(1, 'short', '@seen'), point(1, 'short', 'paid')).length, 2);
   assert.deepEqual(read({ ...good, email: 'a@b.c' }), [good]);
-  for (const bad of [{ x: 'other.1' }, { v: 'toString' }, { m: 'clicked' }, { n: 'x' }, { n: Infinity }, { u: 'anna' }, { id: 'a b' }, { d: 1.5 }]) {
+  for (const bad of [{ x: 'other.1' }, { v: 'toString' }, { m: 'clicked' }, { n: 'x' }, { n: Infinity }, { u: 'anna' }, { id: 'a b' }, { d: 1.5 }, { d: 20_012 }, { d: 19_900 },
+    { id: good.id.replace(unit(1), unit(2)) }, { id: `checkout.1-${unit(1)}-spent` }, { m: 'paid' }, { m: '@seen' }]) {
     assert.deepEqual(read({ ...good, ...bad }), [], JSON.stringify(bad));
   }
   for (const body of [null, {}, { v: 2, points: [] }, { v: 1, points: Array(101).fill(good) }]) assert.equal(readBatch(body, [X]), null);
+});
+
+test('everyone gets the same days, and there is no verdict before the last one had them', () => {
+  const at = (p, d) => ({ ...p, d });
+  const pts = [
+    point(1, 'today', '@seen'), at(point(1, 'today', 'paid'), 20007), // the last day that counts
+    point(2, 'short', '@seen'), at(point(2, 'short', 'paid'), 20008), // a day late
+    point(3, 'today', '@seen'), at(point(3, 'today', 'paid'), 19999), // before it was seen
+    at(point(4, 'short', '@seen'), 20003), at(point(4, 'short', 'paid'), 20003), at(point(4, 'short', 'paid'), 20030), // said again later
+  ];
+  const day = (d) => tally(X, pts, plan(4), d * DAY);
+  assert.equal(day(20012).state, 'waiting');
+  assert.equal(day(20012).metrics.paid.compared, undefined);
+  const r = day(20013);
+  assert.equal(r.state, 'done');
+  assert.deepEqual([r.metrics.paid.variants.today.mean, r.metrics.paid.variants.short.mean], [0.5, 0.5]);
+  assert.equal(tally(X, pts, plan(5), 30_000 * DAY).state, 'running');
+  for (const bad of [{ metric: 'paid', phones: 4 }, { metric: 'paid', phones: 4, days: -1 }, { metric: 'toString', phones: 4, days: 1 }]) assert.throws(() => tally(X, pts, bad));
+});
+
+test('the endpoint: points to keep, a stop, and a limit per address', () => {
+  let t = NOW;
+  let off = [];
+  const receive = experimentEndpoint({ experiments: [X], off: () => off, perHour: 3, most: 3, now: () => t });
+  const body = { v: 1, id: 'b', points: [point(1, 'short', '@seen'), { ...point(2, 'short', '@seen'), x: 'gone.1' }] };
+  assert.deepEqual(receive(body, '1.2.3.4'), { status: 200, answer: {}, points: [body.points[0]] });
+  off = ['checkout'];
+  assert.deepEqual(receive(body, '::ffff:1.2.3.4').answer, { off: ['checkout'] });
+  assert.deepEqual(receive({ v: 1 }, '1.2.3.4'), { status: 410, answer: {}, points: [] });
+  assert.equal(receive(body, '1.2.3.4').status, 429);
+  // One IPv6 network is one sender, however it is written.
+  for (const a of ['2001:db8:0:1::1', '2001:0db8::1:aaaa:0:0:1', '2001:db8:0:1:ffff::']) assert.equal(receive(body, a).status, 200, a);
+  assert.equal(receive(body, '2001:db8:0:1::2').status, 429);
+  assert.equal(receive(body, '2001:db8:0:2::1').status, 200);
+  assert.equal(receive(body, '5.6.7.8').status, 429, 'no room for more addresses');
+  t += HOUR;
+  assert.equal(receive(body, '1.2.3.4').status, 200);
+});
+const HOUR = 3_600_000;
+
+test('the package exports it', () => {
+  assert.equal(require('@matchui/server/experiments.js').tally, tallyAt);
 });

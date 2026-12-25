@@ -8,6 +8,12 @@ const ID = /^[A-Za-z0-9@._-]{1,120}$/;
 const MOST_POINTS = 100;
 /** Microsoft's bar for a split that did not come out as dealt. */
 const SRM_P = 0.0005;
+/** Points wait on a phone for 30 days at most; its clock may be a day ahead. */
+const OLDEST_DAYS = 40;
+/** Results of the last day get this long to arrive before there is a verdict. */
+const LATE_DAYS = 2;
+const HOUR_MS = 3_600_000;
+const today = (now) => Math.floor(now / 86_400_000);
 
 /** The collections and the endpoint an app adds to its schema. `to` is the app's own: Match runs no server for this. */
 function experimentSchema({ to = 'POST /api/experiments', auth = false } = {}) {
@@ -24,17 +30,64 @@ function experimentSchema({ to = 'POST /api/experiments', auth = false } = {}) {
 
 const keyOf = (x) => `${x.id}.${x.run ?? 1}`;
 
+/** A point is named after what it says, so nobody can send one that takes the place of another. */
+function named(p, x) {
+  const id = `${p.x}-${p.u}-${p.m === SEEN ? 'seen' : p.m}`;
+  return p.m !== SEEN && x.metrics[p.m] === 'sum' ? p.id.startsWith(`${id}-`) : p.id === id;
+}
+
 /** The points of a batch that belong to a known experiment, with nothing in them that was not declared. */
-function readBatch(body, experiments) {
+function readBatch(body, experiments, now = Date.now()) {
   if (body?.v !== 1 || !Array.isArray(body.points) || body.points.length > MOST_POINTS) return null;
   const known = new Map(experiments.map((x) => [keyOf(x), x]));
   return body.points.flatMap((p) => {
     const x = known.get(p?.x);
     const ok = x && Object.hasOwn(x.variants, p.v) && (p.m === SEEN || Object.hasOwn(x.metrics, p.m))
       && typeof p.id === 'string' && ID.test(p.id) && typeof p.u === 'string' && /^[0-9a-f]{16}$/.test(p.u)
-      && Number.isFinite(p.n) && Number.isInteger(p.d);
+      && Number.isFinite(p.n) && Number.isInteger(p.d) && p.d <= today(now) + 1 && p.d >= today(now) - OLDEST_DAYS
+      && named(p, x);
     return ok ? [{ id: p.id, x: p.x, v: p.v, u: p.u, m: p.m, n: p.n, d: p.d }] : [];
   });
+}
+
+// ── The endpoint ───────────────────────────────────────────────────────────────────────
+
+/** Who an address belongs to: a home or a phone holds a whole IPv6 /64. */
+function neighbour(address) {
+  const a = String(address ?? '').toLowerCase().split('%')[0].replace(/^::ffff:(?=\d+\.)/, '');
+  if (!a.includes(':')) return a;
+  const [head, tail] = a.split('::');
+  const left = head ? head.split(':') : [];
+  const right = tail ? tail.split(':') : [];
+  const all = tail === undefined ? left : [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right];
+  return all.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, '')).join(':');
+}
+
+/**
+ * Answers `POST /api/experiments`: `receive(body, address)` gives `{ status, answer, points }`. Store the points, one per
+ * `id` and the FIRST one kept, before the answer is sent: a phone that hears 200 forgets them.
+ *
+ * Anyone can post here. An address (an IPv6 /64) may send `perHour` batches; mobile networks put many phones behind one,
+ * so the limit is far above what a phone sends. Over it the answer is 429, and phones try again later. The count is kept in
+ * this process. Behind a proxy, `address` must be what the proxy says it is, not a header anybody can write.
+ *
+ * @param {{ experiments: Array<object>, off?: () => string[], perHour?: number, now?: () => number }} options
+ */
+function experimentEndpoint({ experiments, off = () => [], perHour = 600, most = 100_000, now = Date.now }) {
+  let hour = -1;
+  let counts = new Map();
+  return function receive(body, address) {
+    const t = now();
+    if (Math.floor(t / HOUR_MS) !== hour) { hour = Math.floor(t / HOUR_MS); counts = new Map(); }
+    const who = neighbour(address);
+    const n = (counts.get(who) ?? 0) + 1;
+    if (n > perHour || (n === 1 && counts.size >= most)) return { status: 429, answer: {}, points: [] };
+    counts.set(who, n);
+    const points = readBatch(body, experiments, t);
+    if (!points) return { status: 410, answer: {}, points: [] }; // it will not get better by trying again
+    const stopped = off();
+    return { status: 200, answer: stopped.length ? { off: stopped } : {}, points };
+  };
 }
 
 // ── The tests ──────────────────────────────────────────────────────────────────────────
@@ -105,30 +158,35 @@ function phonesNeeded(from, to) {
 
 /**
  * What the points say about one run. `plan` is made before the start: `metric` decides, and only once `phones` have
- * been seen, all variants together. Until then there are counts and no verdict: looking every day and stopping on a
- * good one finds winners that are not there. Only the first `phones` count, so that looking later changes nothing.
+ * been seen, all variants together, and each of them has had its `days`. Until then there are counts and no verdict:
+ * looking every day and stopping on a good one finds winners that are not there. Only the first `phones` count, and only
+ * what each did on the day it saw its variant and the `days` after, so everyone gets the same time.
  *
  * @param {Array<object>} points in the order they arrived, repeats and all
- * @param {{ metric: string, phones: number }} plan
+ * @param {{ metric: string, phones: number, days: number }} plan `days`: 0 is the same day only
  */
-function tally(x, points, plan) {
-  if (!x.metrics[plan?.metric] || !(plan.phones > 0)) throw new Error('a plan names one of the metrics and a number of phones');
+function tally(x, points, plan, now = Date.now()) {
+  if (!Object.hasOwn(x.metrics, plan?.metric ?? '') || !(plan.phones > 0) || !Number.isInteger(plan.days) || plan.days < 0) {
+    throw new Error('a plan names one of the metrics, a number of phones and how many days after seeing it count');
+  }
   const names = Object.keys(x.variants);
-  const mine = new Map(points.filter((p) => p.x === keyOf(x)).map((p) => [p.id, p])); // one per id
+  // One per id, and the first: `paid` said again next month is not a payment next month.
+  const mine = new Map();
+  for (const p of points) if (p.x === keyOf(x) && !mine.has(p.id)) mine.set(p.id, p);
   const units = new Map();
   const torn = new Set();
   for (const p of mine.values()) {
     if (p.m !== SEEN) continue;
     const had = units.get(p.u);
     if (had && had.v !== p.v) torn.add(p.u);
-    if (!had) units.set(p.u, { v: p.v, sums: {} });
+    if (!had) units.set(p.u, { v: p.v, d: p.d, sums: {} });
   }
   // A phone that saw two variants says nothing about either.
   for (const u of torn) units.delete(u);
   const counted = new Map([...units].slice(0, plan.phones));
   for (const p of mine.values()) {
     const unit = counted.get(p.u);
-    if (!unit || p.m === SEEN || p.v !== unit.v) continue;
+    if (!unit || p.m === SEEN || p.v !== unit.v || p.d < unit.d || p.d > unit.d + plan.days) continue;
     unit.sums[p.m] = x.metrics[p.m] === 'once' ? 1 : (unit.sums[p.m] ?? 0) + p.n;
   }
 
@@ -141,8 +199,10 @@ function tally(x, points, plan) {
   const splitP = dealt.length > 1 ? chiP(chi, dealt.length - 1) : 1;
   const splitOk = splitP >= SRM_P;
 
-  const enough = units.size >= plan.phones;
-  const state = !splitOk ? 'broken' : enough ? 'done' : 'running';
+  // The last of them has had its days, and what it did had time to arrive.
+  const last = [...counted.values()].reduce((d, u) => Math.max(d, u.d), 0);
+  const enough = units.size >= plan.phones && today(now) > last + plan.days + LATE_DAYS;
+  const state = !splitOk ? 'broken' : enough ? 'done' : units.size >= plan.phones ? 'waiting' : 'running';
   const others = names.slice(1);
   const alpha = 0.05 / others.length; // several variants are several chances to be wrong
   const about = (v, metric) => {
@@ -167,4 +227,4 @@ function tally(x, points, plan) {
   return { run: keyOf(x), state, phones: units.size, planned: plan.phones, seen, split: { p: splitP, ok: splitOk }, sawTwo: torn.size, metrics };
 }
 
-module.exports = { experimentSchema, readBatch, tally, phonesNeeded, welch, chiP };
+module.exports = { experimentSchema, experimentEndpoint, readBatch, tally, phonesNeeded, welch, chiP };

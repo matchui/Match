@@ -1,10 +1,10 @@
-# Experiments (prototype)
+# Experiments
 
 Show two versions of a screen, and learn which one did what you hoped. Match deals the variants, notes who saw which and
 carries the results to a server of yours. It is not an analytics tool: it keeps no results and has no dashboard.
 
-Nothing native was added. A phone needs three collections in the app's schema and one endpoint, and everything else is
-bundle code over [Match Data](DATA.md) and its outbox ([HOT_FEATURES.md](HOT_FEATURES.md)).
+Nothing native was added. A phone needs three collections and one endpoint in the app's schema. **The schema ships with the
+app, so that takes one store release;** after it, every experiment is a push. Everything else is bundle code over [Match Data](DATA.md) and its outbox ([HOT_FEATURES.md](HOT_FEATURES.md)).
 
 ## In a screen
 
@@ -25,8 +25,11 @@ function Offer() {
 export default createMatchBundle({ id: 'checkout', data: { ...experimentData }, … });
 ```
 
-- **Call `useExperiment` in the component that draws the difference.** Drawing it is what counts as having seen it. Pass
-  `{ shown: false }` while it is drawn but not on screen, such as in a tab behind.
+- **Call `useExperiment` in the component that draws the difference.** Drawing it is what counts as having seen it. A bundle
+  does not know what is on screen, so pass `{ shown: false }` while the part is further down the page or in a tab behind, and
+  let it go when the person gets there (they opened the tab, tapped the step before). Do not use `onAppear` for it: on iPhone it
+  fires for parts below the fold too, and on Android it never fires. Counting too early makes a difference look smaller; it
+  does not make one up, because every variant is counted early alike.
 - `track` before that does nothing, nor does it for a phone that takes no part.
 - `share: 0.1` lets a tenth of the phones take part. It can grow without moving anyone. New weights do move people, so
   raise `run`, which starts over.
@@ -57,7 +60,7 @@ takes consent back, set it to false and delete the records of `experiment_points
 
 | Field | |
 | --- | --- |
-| `id` | Names the point. **The same id is the same point**: batches are repeated when an answer is lost, so keep one per id. |
+| `id` | Names the point. **The same id is the same point**: batches are repeated when an answer is lost, so keep one per id, the first. |
 | `x` | Experiment and run. |
 | `u` | The phone within this run: a hash of the seed. Another experiment has another, so results cannot be joined into a profile. |
 | `m`, `n` | `@seen`, or a declared metric, and its number. |
@@ -68,38 +71,62 @@ the phone.
 
 Answer `200 {}`. **To stop an experiment**, answer `{ "off": ["checkout"] }`: that phone goes back to the first variant and
 stays there. This reaches only phones that send something. For all of them, push a build without the experiment. `410` drops
-the batch. Points wait on the phone for up to 30 days, survive a restart and go out with no screen open.
+the batch; `429` and `5xx` make the phone try again later. Points wait on the phone for up to 30 days, survive a restart and go out with no screen open.
 
 It follows OpenFeature's shape (a variant is evaluated, results are tracked by name with a number), and `@seen` is what
 OpenTelemetry calls a feature flag evaluation event, so points can be passed on to either kind of tool.
 
+## The endpoint
+
+```js
+const { experimentEndpoint, experimentSchema, tally, phonesNeeded } = require('@matchui/server/experiments.js');
+const receive = experimentEndpoint({ experiments: [checkout], off: () => stopped });
+
+app.post('/api/experiments', express.json({ limit: '64kb' }), async (req, res) => {
+  const { status, answer, points } = receive(req.body, req.ip);
+  await store(points);                      // INSERT … ON CONFLICT (id) DO NOTHING, then the answer
+  res.status(status).json(answer);
+});
+```
+
+Anyone can post to it, and there is no login that would not also say who the person is. What it does about that:
+
+- Only declared experiments, variants and metrics are read, each under the one id it can have, dated within the last 40 days.
+- An address gets 600 batches an hour (`perHour`), an IPv6 network counts as one. Mobile networks put many phones behind one
+  address, so this is far more than one phone sends. Behind a proxy, set it up so that `req.ip` is the phone's.
+- **It does not stop somebody determined.** Who knows the format can make up phones and tilt a result. Where much hangs on it,
+  confirm the metric with something your server knows itself, such as its own record of payments.
+
 ## Reading the results
 
 ```js
-const { readBatch, tally, phonesNeeded } = require('@matchui/server/experiments.js');
-const points = readBatch(body, [checkout]);              // only what was declared; null for a malformed batch
-tally(checkout, allPoints, { metric: 'paid', phones: 2 * phonesNeeded(0.10, 0.12) });
+tally(checkout, allPoints, { metric: 'paid', phones: 2 * phonesNeeded(0.10, 0.12), days: 7 });
 ```
 
-- **Decide `metric` and `phones` before the start.** Until that many phones have seen a variant, `state` is `running` and there
-  are counts but no verdict. Looking every day and stopping on a good one finds winners that are not there.
-- Only the first `phones` count, so looking later gives the same phones.
+- **Decide `metric`, `phones` and `days` before the start.** Looking every day and stopping on a good one finds winners that
+  are not there.
+- **`days`** is how long after seeing it a result still counts, the same for everyone; 0 is the same day only. Without it
+  somebody from a minute ago would count like somebody from last month.
+- `state` is `running` until that many phones have seen a variant, `waiting` until the last of them had its days and two more for
+  results that are still on the way, then `done`. Only then is there a comparison.
+- Only the first `phones` count. Pass the points in the order they arrived. A phone that was offline for longer can still
+  add a result after `done`: decide on the first one you read.
 - **`broken`** means the split did not come out as dealt (chi-squared, p below 0.0005). There is no result then: something
   loses phones of one variant, and that is what to look for.
 - The test is Welch's t-test on one number per phone, with a 95% interval, stricter when there are several variants. Metrics
   other than the chosen one come without a verdict: they are ideas for the next experiment.
 
-## What this is not yet
+## Decided
 
-- **Run on a phone.** The tests run a real bundle against the real store and the server's reader, with a stand-in for the
-  phone between them.
-- **A signal that a view is on screen.** A bundle does not know. A part drawn early counts as seen unless it says `shown`.
-- **Safe with results that come late.** Someone who saw the variant a minute ago counts like someone from last week.
-- **Protected from a stranger** who posts made-up points: the endpoint is open. A limit per address is the least.
-- **Tied to accounts.** One person with two phones is two.
+1. **Definitions live in the bundle.** Changing a share is a push, reviewed and signed like every other change of a screen. The
+   server can only stop an experiment.
+2. **A rollout is not an experiment.** `match rollout` asks whether a build is broken, for everyone and within hours; this asks
+   which of two working screens is better, for people who agreed. A rollout does not stop by itself.
+3. **The number of phones is fixed beforehand.** Tests that allow looking at any time need more phones for the same answer and
+   are easier to get wrong.
 
-## Open questions
+## What it does not do
 
-1. Definitions live in the bundle, so changing a share is a push. Should the server send them instead?
-2. Should a rollout (`match rollout`) be a kind of experiment with a guard metric, and stop by itself?
-3. Is a fixed number of phones enough, or do we want a test that allows looking at any time (always-valid p-values)?
+- Tie to accounts: one person with two phones is two.
+- Know what is on screen (above).
+- Keep results or draw them: `tally` gives numbers, the points are yours.
