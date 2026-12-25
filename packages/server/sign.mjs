@@ -13,6 +13,7 @@ import path from 'node:path';
 import { loadMatchConfig } from '../config/index.mjs';
 import { newKey, publicText, readKey, sign, verify } from './signing.mjs';
 
+/** @param {string} message @returns {never} */
 function fail(message) {
   console.error(`match sign: ${message}`);
   process.exit(1);
