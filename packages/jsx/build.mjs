@@ -338,6 +338,7 @@ const matchJsxResolvePlugin = {
       if (sub === '/format') return { path: path.join(RUNTIME_DIR, 'format.ts') };
       if (sub === '/types') return { path: path.join(RUNTIME_DIR, 'types.ts') };
       if (sub === '/decode') return { path: path.join(RUNTIME_DIR, 'decode.ts') };
+      if (sub === '/audio') return { path: path.join(RUNTIME_DIR, 'audio.ts') };
       return null;
     });
   },
