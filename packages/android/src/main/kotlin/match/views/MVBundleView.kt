@@ -39,15 +39,41 @@ class MVBundleView(
     private var last = ""
     private var wait = 0.0
     private var closed = false
+
+    /**
+     * The bundle threw, or ran out of time: this view is closed, and stays as it was last drawn. For a pushed bundle,
+     * call `MatchBundleStore.quarantineCached(id)` (or `MatchPatchStore.clear`) and show a new view, which then gets the
+     * copy compiled into the app. Unset, the error is thrown, and a pushed bundle that fails stops the app every time.
+     */
+    var onFault: ((Throwable) -> Unit)? = null
+
+    private inline fun guarded(run: () -> Unit) {
+        try {
+            run()
+        } catch (e: Exception) {
+            val report = onFault ?: throw e
+            if (closed) return
+            android.util.Log.w("Match", "$id stopped", e)
+            close()
+            report(e)
+            return
+        }
+        // Outside the guard: what the app does with a command is not the bundle's fault.
+        val all = asked ?: return
+        asked = null
+        perform(all)
+    }
+    /** The commands of the last [settle], not carried out yet. */
+    private var asked: String? = null
     /** Facts were given: a screen may not draw without them. */
     private var shown = false
-    private val timer = Runnable { if (!closed) { session.advance(wait); settle() } }
+    private val timer = Runnable { if (!closed) guarded { session.advance(wait); settle() } }
 
     val host = MVScreenHost(context, look ?: { MVTheme.bundle(colors, it) }, ::tap).also(::addView)
 
     /** The language the screen is told (`useEnv().locale`). */
     var locale: String = "en"
-        set(v) { if (field != v) { field = v; env(); if (shown) settle() } }
+        set(v) { if (field != v) { field = v; if (!closed) guarded { env(); if (shown) settle() } } }
 
     init {
         session.config("host", MatchVerbs.hostConfigJson(subject))
@@ -59,21 +85,25 @@ class MVBundleView(
     fun give(factsJson: String) {
         if (closed || factsJson == facts) return
         facts = factsJson
-        session.update(factsJson)
-        shown = true
-        settle()
+        guarded {
+            session.update(factsJson)
+            shown = true
+            settle()
+        }
     }
 
     private fun tap(action: String, arg: String) {
         if (closed) return
-        session.tap(action, arg)
-        settle()
+        guarded {
+            session.tap(action, arg)
+            settle()
+        }
     }
 
     /** A domain event for the screen (`useEvent`). */
-    fun event(json: String) { if (!closed && session.event(json)) settle() }
+    fun event(json: String) { if (!closed) guarded { if (session.event(json)) settle() } }
 
-    /** Shows what changed, then does what the screen asked for; an answer to it comes back through here. */
+    /** Shows what changed, and keeps what the screen asked for: [guarded] has it done; an answer comes back through [event]. */
     private fun settle() {
         if (closed) return
         val json = session.screenJson()
@@ -82,7 +112,10 @@ class MVBundleView(
         wait = session.nextTimerMs()
         if (wait >= 0) postDelayed(timer, wait.toLong().coerceAtLeast(16))
         val all = session.commandsJson()
-        if (all == "[]") return
+        if (all != "[]") asked = all
+    }
+
+    private fun perform(all: String) {
         MatchVerbs.perform(context, all, id, subject) { reply -> post { event(reply) } }
         val list = JSONArray(all)
         for (i in 0 until list.length()) {
@@ -97,7 +130,7 @@ class MVBundleView(
 
     override fun onConfigurationChanged(c: Configuration?) {
         super.onConfigurationChanged(c)
-        if (!closed) { env(); last = ""; if (shown) settle() }
+        if (!closed) guarded { env(); last = ""; if (shown) settle() }
     }
 
     fun close() {

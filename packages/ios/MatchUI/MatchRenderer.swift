@@ -1254,7 +1254,8 @@ public struct MatchNodeView: View, Equatable {
             } else {
                 ctx.slot(s)
             }
-        case .unknown: EmptyView()
+        // `<Canvas>` is drawn by the UIKit engine only.
+        case .canvas, .unknown: EmptyView()
         }
     }
 

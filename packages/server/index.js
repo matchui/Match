@@ -16,6 +16,8 @@ const path = require('node:path');
 const SAFE_ID = /^[a-z0-9_-]+$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 const PLATFORM = /^[a-z][a-z0-9_-]{0,31}$/;
+const BUCKET = /^[0-9]{1,2}$/;
+const SIGNATURE = /^[A-Za-z0-9+/]{64,128}={0,2}$/;
 
 // ── Version ranges ─────────────────────────────────────────────────────────────────────
 // A CommonJS copy of packages/jsx/version-range.mjs, which is the source: change that file
@@ -105,6 +107,22 @@ function identify(platform, app) {
   return { platform: p, app: v };
 }
 
+/** The client's rollout bucket, 0 to 99, or `null` for an app from before rollouts. */
+function bucketOf(bucket) {
+  const text = String(bucket ?? '').trim();
+  return BUCKET.test(text) ? Number(text) : null;
+}
+
+/**
+ * Whether a bucket is in the first `percent` of phones for one build. The build's sha256 turns the
+ * wheel, so it is not always the same phones that go first; raising `percent` only ever adds some.
+ */
+function inRollout(sha256, percent, bucket) {
+  if (percent >= 100) return true;
+  if (bucket === null || percent <= 0) return false;
+  return (bucket + (Number.parseInt(sha256.slice(0, 8), 16) % 100)) % 100 < percent;
+}
+
 /** True when `requires` asks for nothing: absent, not an object, or without keys. */
 function requiresNothing(requires) {
   return !requires || typeof requires !== 'object' || Array.isArray(requires) || Object.keys(requires).length === 0;
@@ -140,17 +158,26 @@ function stamp(filePath) {
  * @param {string} options.bundlesDir   the build output: `manifest.json` and `<id>.js`
  * @param {string} [options.pinsDir]    pinned builds: `pins.json` and `<id>/<built>-<sha12>.js`
  * @param {string} [options.revokedPath] `{"revoked":[{"sha256":"…","note":"…"}]}`; a missing file is none
+ * @param {string} [options.rolloutPath] `{"rollouts":[{"sha256":"…","percent":5}]}`; a build not listed goes to everyone
+ * @param {string} [options.signaturesPath] what `match sign` wrote; default `<bundlesDir>/signatures.json`
  * @param {string} [options.urlPrefix]
  */
-function createBundleStore({ bundlesDir, pinsDir = null, revokedPath = null, urlPrefix = '/api/match-bundles' }) {
+function createBundleStore({
+  bundlesDir,
+  pinsDir = null,
+  revokedPath = null,
+  rolloutPath = null,
+  signaturesPath = path.join(bundlesDir, 'signatures.json'),
+  urlPrefix = '/api/match-bundles',
+}) {
   const manifestPath = path.join(bundlesDir, 'manifest.json');
   const pinsPath = pinsDir ? path.join(pinsDir, 'pins.json') : null;
   let stateKey = null;
   let state = null;
 
-  /** Everything on disk, re-read when the manifest, the pins index or the revoked list changes. */
+  /** Everything on disk, re-read when one of the files it comes from changes. */
   function load() {
-    const key = [manifestPath, pinsPath, revokedPath].map((p) => (p ? stamp(p) : '')).join('|');
+    const key = [manifestPath, pinsPath, revokedPath, rolloutPath, signaturesPath].map((p) => (p ? stamp(p) : '')).join('|');
     if (state && key === stateKey) return state;
 
     if (!fs.existsSync(manifestPath)) return null;
@@ -163,6 +190,27 @@ function createBundleStore({ bundlesDir, pinsDir = null, revokedPath = null, url
       for (const r of Array.isArray(parsed?.revoked) ? parsed.revoked : []) {
         const sha = String((r && typeof r === 'object' ? r.sha256 : r) ?? '').trim().toLowerCase();
         if (SHA256.test(sha)) revoked.add(sha);
+      }
+    }
+
+    /** sha256 -> the share of phones a build is offered to. An entry that makes no sense offers it to nobody. */
+    const rollouts = new Map();
+    if (rolloutPath && fs.existsSync(rolloutPath)) {
+      const parsed = JSON.parse(fs.readFileSync(rolloutPath, 'utf8'));
+      for (const r of Array.isArray(parsed?.rollouts) ? parsed.rollouts : []) {
+        const sha = String(r?.sha256 ?? '').trim().toLowerCase();
+        const ok = typeof r?.percent === 'number' && r.percent >= 0 && r.percent <= 100;
+        if (SHA256.test(sha)) rollouts.set(sha, ok ? r.percent : 0);
+      }
+    }
+
+    /** `<id>.<sha256>` -> its signatures, one per signing key. The phone checks them; the server only passes them on. */
+    const signatures = new Map();
+    if (signaturesPath && fs.existsSync(signaturesPath)) {
+      const parsed = JSON.parse(fs.readFileSync(signaturesPath, 'utf8'));
+      for (const [name, sigs] of Object.entries(parsed?.signatures ?? {})) {
+        const good = (Array.isArray(sigs) ? sigs : []).filter((x) => typeof x === 'string' && SIGNATURE.test(x));
+        if (good.length) signatures.set(name, good);
       }
     }
 
@@ -201,7 +249,7 @@ function createBundleStore({ bundlesDir, pinsDir = null, revokedPath = null, url
       list.sort((a, b) => b.built - a.built || Number(b.head) - Number(a.head) || (a.sha256 < b.sha256 ? -1 : 1));
     }
 
-    state = { schemaVersion: manifest.schemaVersion ?? 1, byId, revoked, code: new Map() };
+    state = { schemaVersion: manifest.schemaVersion ?? 1, byId, revoked, rollouts, signatures, code: new Map() };
     stateKey = key;
     return state;
   }
@@ -232,24 +280,34 @@ function createBundleStore({ bundlesDir, pinsDir = null, revokedPath = null, url
 
   /**
    * The manifest for one client: per screen, the newest build it can take.
-   * `platform` and `app` are both absent for an app from before targeting.
+   * `platform` and `app` are both absent for an app from before targeting, `bucket` for one from
+   * before rollouts: that one gets a build only once it goes to everyone.
    *
-   * @param {{schema?: unknown, platform?: unknown, app?: unknown}} [client]
+   * @param {{schema?: unknown, platform?: unknown, app?: unknown, bucket?: unknown}} [client]
    * @returns {{body: string, etag: string} | null} `null` when there is no built manifest
    */
-  function manifestFor({ schema, platform, app } = {}) {
+  function manifestFor({ schema, platform, app, bucket } = {}) {
     const s = load();
     if (!s) return null;
     const parsed = Number.parseInt(String(schema ?? '1'), 10);
     const clientSchema = Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
     const client = identify(platform, app);
+    const phone = bucketOf(bucket);
 
     const bundles = [];
+    /** Screens with a newer build this client is not in the rollout of yet: it keeps the copy it holds. */
+    const waiting = [];
     for (const id of [...s.byId.keys()].sort()) {
-      const pick = s.byId.get(id).find(
-        (c) => !s.revoked.has(c.sha256) && eligible(c, clientSchema, client) && codeOf(s, c) !== null,
-      );
+      let later = false;
+      const pick = s.byId.get(id).find((c) => {
+        if (s.revoked.has(c.sha256) || !eligible(c, clientSchema, client) || codeOf(s, c) === null) return false;
+        if (inRollout(c.sha256, s.rollouts.get(c.sha256) ?? 100, phone)) return true;
+        later = true;
+        return false;
+      });
+      if (later) waiting.push(id);
       if (!pick) continue;
+      const sigs = s.signatures.get(`${pick.id}.${pick.sha256}`);
       bundles.push({
         id: pick.id,
         version: pick.version,
@@ -258,6 +316,7 @@ function createBundleStore({ bundlesDir, pinsDir = null, revokedPath = null, url
         sha256: pick.sha256,
         bytes: pick.bytes,
         ...(pick.requires ? { requires: pick.requires } : {}),
+        ...(sigs ? { sigs } : {}),
         url: `${urlPrefix}/${pick.id}.${pick.sha256}.js`,
       });
     }
@@ -267,6 +326,7 @@ function createBundleStore({ bundlesDir, pinsDir = null, revokedPath = null, url
       clientSchema,
       bundles,
       revoked: [...s.revoked].sort(),
+      ...(waiting.length ? { waiting } : {}),
     });
     return { body, etag: etagOf(body) };
   }
@@ -307,6 +367,7 @@ function createBundleStore({ bundlesDir, pinsDir = null, revokedPath = null, url
 module.exports = {
   createBundleStore,
   parseBundleName,
+  inRollout,
   // The range rules, for tests and for servers that gate other things on the app version.
   parseVersion,
   compareVersions,

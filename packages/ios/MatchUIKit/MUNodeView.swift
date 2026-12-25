@@ -113,7 +113,7 @@ struct MUEnv: Equatable {
 
 enum MUKind {
     case vstack, zstack, row, flow, spacer, text, richText, icon, avatar, urlImage, vector, button, holdButton
-    case input, toggle, grid, hlist, vlist, windowList, svlist, table, sticky, chart, map, camera, slot, disclosure, unknown
+    case input, toggle, grid, hlist, vlist, windowList, svlist, table, sticky, chart, canvas, map, camera, slot, disclosure, unknown
 
     static func of(_ node: MatchNode) -> MUKind {
         switch node.kind {
@@ -144,6 +144,7 @@ enum MUKind {
             if let s = l.style, s == "inset" || s == "grouped" || (s == "plain" && l.sticky != true) { return .table }
             return l.sticky == true ? .sticky : .vlist
         case .chart: return .chart
+        case .canvas: return .canvas
         case .input: return .input
         case .toggle: return .toggle
         case .slot(let s):
@@ -205,6 +206,7 @@ struct MUChromeDefaults {
     var doubleTap: UITapGestureRecognizer?
     var longPress: UILongPressGestureRecognizer?
     var pan: UIPanGestureRecognizer?
+    var live: MULiveGesture?
     var menu: UIContextMenuInteraction?
     var backdrop: MUBackdropView?
     var glass: UIVisualEffectView?
@@ -271,6 +273,8 @@ struct MUChromeDefaults {
     private var fxA: CGFloat = 1
     private var fxS: CGFloat = 1
     private var fxTy: CGFloat = 0
+    /// Where a live gesture has the view (MULiveGesture), over all of the above.
+    private var live = MUGestureState()
     private var highlights = false
 
     private var sizeCache: [(MUProposal, CGSize)] = []
@@ -564,9 +568,10 @@ struct MUChromeDefaults {
                 e.doubleTap = g
             }
             e.doubleTap?.isEnabled = true
+            if let one = e.tap, let two = e.doubleTap { one.require(toFail: two) }
         } else { e.doubleTap?.isEnabled = false }
 
-        if let lp = n.on?.longPress, !lp.isEmpty {
+        if let lp = n.on?.longPress, !lp.isEmpty, n.contextMenu?.isEmpty != false {
             if e.longPress == nil {
                 let g = UILongPressGestureRecognizer(target: self, action: #selector(onLongPress(_:)))
                 addGestureRecognizer(g)
@@ -575,7 +580,7 @@ struct MUChromeDefaults {
             e.longPress?.isEnabled = true
         } else { e.longPress?.isEnabled = false }
 
-        if let dg = n.on?.dragEnd, !dg.isEmpty {
+        if let dg = n.on?.dragEnd, !dg.isEmpty, n.gesture?.axis == nil {
             if e.pan == nil {
                 let g = UIPanGestureRecognizer(target: self, action: #selector(onPan(_:)))
                 g.delegate = e
@@ -584,6 +589,12 @@ struct MUChromeDefaults {
             }
             e.pan?.isEnabled = true
         } else { e.pan?.isEnabled = false }
+
+        if let gs = n.gesture {
+            if let l = e.live { l.update(gs) } else { e.live = MULiveGesture(host: self, spec: gs) }
+        } else if let l = e.live {
+            l.remove(); e.live = nil
+        }
 
         if let cm = n.contextMenu, !cm.isEmpty {
             if e.menu == nil {
@@ -656,7 +667,11 @@ struct MUChromeDefaults {
     /// rotate/scale in the node's own space, the scroll-effect translate in the parent's.
     private func composeTransform() {
         let rs = CGAffineTransform(rotationAngle: modRotate).scaledBy(x: modScale * fxS, y: modScale * fxS)
-        let t = fxTy == 0 ? rs : CGAffineTransform(translationX: 0, y: fxTy).concatenating(rs)
+        var t = fxTy == 0 ? rs : CGAffineTransform(translationX: 0, y: fxTy).concatenating(rs)
+        if live != MUGestureState() {
+            t = t.concatenating(CGAffineTransform(rotationAngle: live.rotation * .pi / 180).scaledBy(x: live.scale, y: live.scale))
+                .concatenating(CGAffineTransform(translationX: live.x, y: live.y))
+        }
         if transform != t { transform = t }
     }
 
@@ -664,6 +679,11 @@ struct MUChromeDefaults {
     func setFx(alpha a: CGFloat, scale sc: CGFloat, ty: CGFloat) {
         fxA = a; fxS = sc; fxTy = ty
         alpha = baseAlpha * a
+        composeTransform()
+    }
+
+    func setLive(_ s: MUGestureState) {
+        live = s
         composeTransform()
     }
 
@@ -697,6 +717,7 @@ struct MUChromeDefaults {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if node.loop != nil { applyLoop() }
+        if window == nil { extras?.live?.leftWindow() }
         guard let on = node.on else { return }
         if window != nil {
             if extras?.appeared != true, let ap = on.appear, !ap.isEmpty { ex.appeared = true; ctx.onTap(ap, "") }
@@ -763,9 +784,10 @@ struct MUChromeDefaults {
     }
 
     override func accessibilityActivate() -> Bool {
-        guard tapTarget != nil else { return super.accessibilityActivate() }
+        let doubleOnly = tapTarget == nil && !content.handlesTap && node.on?.doubleTap?.isEmpty == false
+        guard tapTarget != nil || doubleOnly else { return super.accessibilityActivate() }
         guard isUserInteractionEnabled else { return false }
-        onTapGesture()
+        if doubleOnly { onDoubleTap() } else { onTapGesture() }
         return true
     }
 

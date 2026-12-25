@@ -71,7 +71,7 @@ public final class MatchAppModel: ObservableObject {
             return
         }
         do {
-            let rt = try MatchJSXRuntime(script: script)
+            let rt = try MatchJSXRuntime(script: script, pushed: fromCache)
             var h: UInt64 = 14695981039346656037
             for b in script.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
             let scriptHash = String(h, radix: 16)

@@ -72,6 +72,8 @@ export function loadMatchConfig({ startDir = process.cwd(), required = true } = 
     bundlesOut: res(raw.bundlesOut, 'Shared/match-bundles'),
     fixtures: res(raw.fixtures, 'Tests/match-fixtures'),
     vectorBaseline: res(raw.vectorBaseline, 'match-vectors.baseline.json'),
+    bundlePins: res(raw.bundlePins, 'Shared/match-bundle-pins'),
+    bundleRollouts: res(raw.bundleRollouts, 'Shared/match-bundle-rollouts.json'),
     vectors: res(raw.vectors, 'Tests/match-ui-vectors'),
     i18n: {
       catalog: res(i18n.catalog, 'Shared/i18n/catalog.json'),

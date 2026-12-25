@@ -106,7 +106,7 @@ object MatchVerbs {
 
     /** What this engine draws beyond the first wire, sent as `host.ui`: bundles gate newer props on it
      *  (`canDraw`) and keep an older path for engines that lack them. */
-    val engineFeatures = listOf("chart.bands", "chart.scrub", "chart.segments")
+    val engineFeatures = listOf("canvas", "chart.bands", "chart.scrub", "chart.segments", "gesture.live")
 
     /** The `host` config for a screen showing [subject]. */
     fun hostConfigJson(subject: MatchSubject?): String = JSONObject().apply {

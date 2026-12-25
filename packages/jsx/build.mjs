@@ -40,7 +40,7 @@ const SCREENS_DIR = cfg.screens;
 const outIdx = process.argv.indexOf('--out');
 const OUT_DIR = (outIdx >= 0 && process.argv[outIdx + 1]) ? path.resolve(process.argv[outIdx + 1]) : cfg.bundlesOut;
 /** Built bundles kept in git so the server can go on offering them (`--pin`). */
-const PINS_DIR = path.resolve(ROOT, cfg.raw.bundlePins ?? 'Shared/match-bundle-pins');
+const PINS_DIR = cfg.bundlePins;
 const RUNTIME_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'runtime');
 const CATALOG_TYPES_PATH = cfg.codegen.catalogTypes;
 

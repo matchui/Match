@@ -27,6 +27,7 @@ import MatchCore
         case .svlist: return MUScrollListContent(host: host)
         case .table: return MUTableContent(host: host)
         case .chart: return MUChartContent(host: host)
+        case .canvas: return MUCanvasContent(host: host)
         case .map: return MUMapContent(host: host)
         case .camera: return MUCameraContent(host: host)
         case .slot: return MUSlotContent(host: host)

@@ -108,7 +108,7 @@ public final class MUAppModel {
         let scriptHash = String(h, radix: 16)
         if onlyIfChanged, runtime != nil, scriptHash == currentScriptHash { return }
         do {
-            let rt = try MatchJSXRuntime(script: script)
+            let rt = try MatchJSXRuntime(script: script, pushed: fromCache || fromPatch)
             self.currentScriptHash = scriptHash
             rt.onRuntimeError = { [weak self] msg in
                 Task { @MainActor in self?.recordError(msg) }

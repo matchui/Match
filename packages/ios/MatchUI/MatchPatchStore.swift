@@ -8,7 +8,8 @@ import Observation
 /// time, and expires on an app update, when OTA ships the same bundle (matching SHA-256), on a
 /// runtime fault, or after `maxAge`.
 ///
-/// The app sets `validator` (smoke-boot a bundle in its runtime) once at launch.
+/// The app sets `validator` (smoke-boot a bundle in its runtime) once at launch, and says whose bundles it takes:
+/// `MatchTrust`. With keys, each entry of a patch's manifest carries `sigs` (`match sign --manifest`).
 @MainActor
 public final class MatchPatchStore {
     public static let shared = MatchPatchStore()
@@ -47,6 +48,11 @@ public final class MatchPatchStore {
               !text.isEmpty else {
             return nil
         }
+        if MatchHangGuard.hung(MatchBundleStore.sha256Hex(Data(text.utf8))) {
+            NSLog("[Match] patch of %@ dropped: the app was stopped while it hung", id)
+            clear()
+            return nil
+        }
         // The app now ships (or OTA brought) a build of this screen made after the patch was: the patch is behind it.
         // Patches are built from the same code with the same stamp, so an equal stamp keeps the patch.
         let shipped = MatchBundleStore.shared.resolveSource(for: id).map { MatchBundleStore.builtStamp($0.script) } ?? 0
@@ -76,6 +82,7 @@ public final class MatchPatchStore {
                 let id: String
                 let minSchema: Int
                 let sha256: String?
+                let sigs: [String]?
             }
             let bundles: [BundleEntry]
         }
@@ -88,7 +95,13 @@ public final class MatchPatchStore {
 
         var sources: [String: Data] = [:]
         for (id, data) in bundles {
-            guard let safe = Self.safeId(id),
+            let sha = MatchBundleStore.sha256Hex(data)
+            guard MatchTrust.accepts(id: id, sha256: sha, signatures: parsed.bundles.first { $0.id == id }?.sigs ?? []) else {
+                NSLog("[Match] patch %@ refused: %@ is not signed by a key this app trusts", patchId, id)
+                return false
+            }
+            guard !MatchHangGuard.hung(sha),
+                  let safe = Self.safeId(id),
                   safe == id,
                   let code = String(data: data, encoding: .utf8),
                   validate(code, id) else {
@@ -157,8 +170,8 @@ public final class MatchPatchStore {
     }
 
     func validate(_ code: String, _ id: String) -> Bool {
-        if let validator { return validator(code, id) }
-        guard let rt = try? MatchJSXRuntime(script: code) else { return false }
+        if let validator { return MatchHangGuard.watch(MatchBundleStore.sha256Hex(Data(code.utf8))) { validator(code, id) } }
+        guard let rt = try? MatchJSXRuntime(script: code, pushed: true) else { return false }
         return rt.screen() != nil
     }
 
