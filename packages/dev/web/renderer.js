@@ -5,6 +5,7 @@ import { createIcon } from './icons.js'
 import { largeTextMetrics } from './typography.js'
 import { applyLiquidGlass } from './liquid-glass.js'
 import { renderSlot } from './slots.js'
+import { renderCanvas, resetCanvasAnim } from './canvas.js'
 
 const AVATAR_HUES = ['#E2725B', '#E9A23B', '#58B368', '#3FA7A0', '#4F8FE6', '#8F6FE0', '#D0609A']
 const UNIT_KEYS = [
@@ -347,6 +348,7 @@ const animPrevRects = new WeakMap()
 const hostBackgrounds = new WeakMap()
 export function resetMatchScreenAnim(container) {
   animPrevRects.delete(container)
+  resetCanvasAnim(container)
 }
 
 function renderChartSvg(n) {
@@ -1386,6 +1388,15 @@ export function renderMatchScreen(
         }
         return wrap
       }
+
+      case 'canvas':
+        return renderCanvas(n, {
+          kids: (n.c || []).map(renderNode),
+          host: container,
+          dark: (screen.scheme || host.dataset?.theme) === 'dark',
+          tint: screen.tint,
+          reduceMotion: typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches,
+        })
 
       case 'slot': {
         if (n.slot === '__map__') {

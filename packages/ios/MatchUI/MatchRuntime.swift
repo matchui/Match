@@ -1383,6 +1383,7 @@ private enum MatchJSCDecoder {
         var xLabels: [String]?; var yLabels: [String]?; var sweep: Double?; var grid: Int?
         var domain: MatchChartDomain?; var axis: String?; var area: Bool?; var selectAction: String?
         var segments: [MatchChartSegment]?; var bands: [MatchChartBand]?; var scrubLabels: [String]?; var scrubAction: String?
+        var program: String?
         var slotName: String?; var slotState: String?; var slotBox: [Double]?; var slotProps: [String: String]?
 
         let isImage = (t == "image")
@@ -1585,6 +1586,7 @@ private enum MatchJSCDecoder {
             case k("scl"): scrubLabels = decodeStringArray(ctx, pv)
             case k("ska"): scrubAction = jsString(ctx, pv)
             case k("slot"): slotName = jsString(ctx, pv)
+            case k("cv"): program = jsString(ctx, pv)
             case k("state"): slotState = jsString(ctx, pv)
             case k("n"):
                 if isText { textNum = decodeDoubleArray(ctx, pv) }
@@ -1690,6 +1692,8 @@ private enum MatchJSCDecoder {
                 name: slotName ?? "", label: label, state: slotState, form: tapArg,
                 value: numVal, box: slotBox, props: slotProps
             ))
+        case "canvas":
+            kind = .canvas(MatchCanvas(program: program ?? "", children: children))
         default:
             kind = .unknown(t)
         }

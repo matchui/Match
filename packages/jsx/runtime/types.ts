@@ -133,7 +133,7 @@ export interface MatchHostInfo {
   v: number;
   /** The app-wide verbs this app performs (`link.open`, `gpx.share`, …). */
   caps: string[];
-  /** What the app's engine draws beyond the first wire (`chart.segments`, `chart.bands`, `chart.scrub`). */
+  /** What the app's engine draws beyond the first wire (`canvas`, `chart.segments`, `chart.bands`, `chart.scrub`). */
   ui: string[];
   subject: MatchSubject | null;
   /** The data collections this app holds and their versions (`{trails: 2}`); empty without Match Data. */

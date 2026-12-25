@@ -158,6 +158,7 @@ class MatchWireTest {
         is MatchNodeKind.Button -> k.v.children ?: emptyList()
         is MatchNodeKind.ListNode -> k.v.children ?: emptyList()
         is MatchNodeKind.Chart -> k.v.children ?: emptyList()
+        is MatchNodeKind.Canvas -> k.v.children ?: emptyList()
         else -> emptyList()
     }
 

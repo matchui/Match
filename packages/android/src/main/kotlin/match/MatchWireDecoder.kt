@@ -134,6 +134,7 @@ class MatchWireDecoder {
             "list" to (nodeBaseKeys + listKeys),
             "chart" to (nodeBaseKeys + chartKeys),
             "slot" to (nodeBaseKeys + slotKeys),
+            "canvas" to (nodeBaseKeys + setOf("cv", "c")),
             "textObject" to textKeys,
             "buttonObject" to buttonKeys,
             "events" to setOf("lp", "dt", "ap", "dis", "dg"),
@@ -1150,6 +1151,7 @@ class MatchWireDecoder {
         var sa: String? = null
 
         var slotName: String? = null
+        var program: String? = null
         var state: String? = null
         var box: List<Double>? = null
         var props: Map<String, String>? = null
@@ -1598,6 +1600,7 @@ class MatchWireDecoder {
                 }
                 "ska" -> ska = strOrNull()
                 "slot" -> slotName = strOrNull()
+                "cv" -> program = strOrNull()
                 "state" -> state = strOrNull()
                 "box" -> box = doubleArrOrNull()
                 "p" -> props = parseStringMap()
@@ -1732,6 +1735,7 @@ class MatchWireDecoder {
                     value = nNum, box = box, props = props,
                 )
             )
+            "canvas" -> MatchNodeKind.Canvas(MatchCanvas(program = program ?: "", children = children))
             else -> MatchNodeKind.Unknown(t)
         }
         return MatchNode(kind, id, tone, mods)
