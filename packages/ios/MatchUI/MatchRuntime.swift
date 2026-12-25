@@ -114,6 +114,7 @@ public final class MatchJSXRuntime: MatchCoreSession {
     private var sentEnv = ""
     /// The stored data this bundle shows (its `data` bindings), and what it was last handed.
     private let dataBindings: [String: [String: Any]]
+    var showsData: Bool { !dataBindings.isEmpty }
     private var dataSubject: [String: String] = [:]
     private var sentDataKey = ""
     private var sentData = ""
@@ -360,7 +361,7 @@ public final class MatchJSXRuntime: MatchCoreSession {
 
     /// Hands the bundle the rows of its bindings (config `data`) when the store or the subject
     /// changed since they were last sent. The queries run only then, not on every update.
-    private func sendDataIfChanged() {
+    func sendDataIfChanged() {
         guard !dataBindings.isEmpty else { return }
         let key = "\(MatchData.shared.revision)"
         guard key != sentDataKey else { return }

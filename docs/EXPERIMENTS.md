@@ -3,8 +3,13 @@
 Show two versions of a screen, and learn which one did what you hoped. Match deals the variants, notes who saw which and
 carries the results to a server of yours. It is not an analytics tool: it keeps no results and has no dashboard.
 
-Nothing native was added. A phone needs three collections and one endpoint in the app's schema. **The schema ships with the
-app, so that takes one store release;** after it, every experiment is a push. Everything else is bundle code over [Match Data](DATA.md) and its outbox ([HOT_FEATURES.md](HOT_FEATURES.md)).
+A phone needs three collections and one endpoint in the app's schema. **The schema ships with the app, so that takes one store
+release,** with this version of the library or a newer one (before it, `MUAppHostController` on iPhone did not
+show stored data). After that every experiment is a push: everything else is bundle code over [Match Data](DATA.md) and its
+outbox ([HOT_FEATURES.md](HOT_FEATURES.md)).
+
+It works in the hosts that run a bundle and answer its requests: `MUAppHostController` on iPhone, `MVAppHost` and
+`MVBundleView` on Android.
 
 ## In a screen
 
