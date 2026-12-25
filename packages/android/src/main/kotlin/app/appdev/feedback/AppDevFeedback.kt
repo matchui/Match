@@ -984,11 +984,14 @@ object AppDevFeedback {
 
         private fun chooseSteps() {
             val items = arrayOf<CharSequence>("Send my steps", "Include what the screen showed, not masked")
+            val checked = booleanArrayOf(sendsReplay, sendsState) // the dialog draws from it again and again
             try {
                 AlertDialog.Builder(activity).setTitle("Your steps")
-                    .setMultiChoiceItems(items, booleanArrayOf(sendsReplay, sendsState)) { d, which, on ->
+                    .setMultiChoiceItems(items, checked) { d, which, on ->
                         if (which == 0) { sendsReplay = on; if (!on) sendsState = false } else { sendsState = on; if (sendsState) sendsReplay = true }
                         // One can change the other, and the values may not be there to send.
+                        checked[0] = sendsReplay
+                        checked[1] = sendsState
                         (d as AlertDialog).listView.run { setItemChecked(0, sendsReplay); setItemChecked(1, sendsState) }
                         refresh()
                     }
