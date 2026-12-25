@@ -39,6 +39,32 @@ final class MatchUIKitTests: XCTestCase {
         XCTAssertFalse(MatchHangGuard.hung(build), "it was only slow")
     }
 
+    @MainActor func testAReplayIsMaskedAndIsTheScreenUsedLast() throws {
+        let script = "globalThis.__matchBundle={id:'demo',createSession:()=>({update:()=>true,setConfig:()=>true,tap:()=>true,screenJson:()=>'null'})}"
+        XCTAssertNil(MatchReplay.take())
+        MatchReplay.start()
+        defer { MatchReplay.stop() }
+        let front = try MatchJSXRuntime(script: script), other = try MatchJSXRuntime(script: script)
+        _ = other.setConfig(key: "locale", json: "\"th\"")
+        _ = front.update(factsJSON: #"{"name":"Anna Lindqvist"}"#)
+        _ = front.tap(action: "@save", arg: "Anna Lindqvist")
+        let replay = try XCTUnwrap(MatchReplay.take())
+        XCTAssertFalse(replay.contains("Anna"))
+        XCTAssertTrue(replay.contains("Xxxx Xxxxxxxxx"))
+        XCTAssertTrue(replay.contains(#""masked":true"#))
+        _ = front.update(factsJSON: #"{"name":"Anna Lindqvist","password":"hunter2"}"#)
+        let full = try XCTUnwrap(MatchReplay.take(state: true))
+        XCTAssertTrue(full.contains("Anna Lindqvist"))
+        XCTAssertFalse(full.contains("hunter2"))
+        MatchReplay.stop()
+        _ = front.tap(action: "@save", arg: "")
+        XCTAssertNil(MatchReplay.take(), "stopped")
+        MatchReplay.start()
+        _ = front.tap(action: "@save", arg: "")
+        XCTAssertNil(MatchReplay.take(state: true), "a screen that was open when it stopped does not record again")
+        withExtendedLifetime((front, other)) {}
+    }
+
     @MainActor func testProminentButton() throws {
         let n = try node(#"{"t":"button","id":"save","al":"Save trail","a":"save","s":"glass-prominent","tone":"green","label":{"v":"Save"}}"#)
         let view = MUNodeView(node: n, env: MUEnv(), ctx: MUContext())

@@ -40,6 +40,7 @@ sourceSets {
             "match/widget/MatchWidgetProvider.kt",
             "match/MatchData.kt",
             "match/MatchOutbox.kt",
+            "match/MatchReplay.kt",
             "match/MatchRequirements.kt",
             "match/MatchVerbs.kt",
         )

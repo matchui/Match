@@ -35,7 +35,8 @@ export function ensureEvaluator() {
   return building
 }
 
-async function execute(ops) {
+/** Runs operations (match-eval.rs) in one process; an answer each, in order: `{ok, text}`. */
+export async function execute(ops) {
   const bin = await ensureEvaluator()
   const chunks = []
   for (const [op, a = '', b = ''] of ops) {

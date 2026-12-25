@@ -5,7 +5,7 @@ import android.content.Context
 // Runs bundles in quickjs-ng. A source folder of its own because the app builds the engine with it: ../cpp/CMakeLists.txt
 // (docs/ADOPTION.md). An app with its own core (a Rust one) leaves it out.
 
-class MatchQuickJs private constructor(private var handle: Long) : MatchSession {
+class MatchQuickJs private constructor(private var handle: Long, code: ByteArray) : MatchSession {
     companion object {
         init { System.loadLibrary("matchquickjs") }
 
@@ -23,7 +23,7 @@ class MatchQuickJs private constructor(private var handle: Long) : MatchSession 
         private fun boot(code: ByteArray, id: String): MatchQuickJs? {
             val handle = nativeCreate()
             if (handle == 0L) throw OutOfMemoryError("no memory for a JavaScript engine")
-            val js = MatchQuickJs(handle)
+            val js = MatchQuickJs(handle, code)
             when (nativeStart(handle, code, id)) {
                 1 -> return js
                 0 -> android.util.Log.w("Match", "$id does not start: the bundle is another screen's, or no screen")
@@ -53,6 +53,7 @@ class MatchQuickJs private constructor(private var handle: Long) : MatchSession 
     private fun answer(r: Int): Boolean = if (r < 0) throw error() else r == 1
     private fun call(method: Int, a: String, b: String? = null): Boolean = answer(nativeCall(live(), method, a, b))
 
+    override val source: String by lazy { code.decodeToString() }
     override val themeJson: String? by lazy {
         val failed = BooleanArray(1)
         nativeTheme(live(), failed).also { if (failed[0]) throw error() }
