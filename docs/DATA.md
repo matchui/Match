@@ -127,8 +127,8 @@ MatchData.shared.touch("trails")
 2. The runtime wrapper of a bundle reads that line (iOS `MatchJSXRuntime`, Android
    `MatchDataBinding`), runs the queries and sends config `data` before each update, but only
    when the store's revision or the screen's subject changed.
-3. Hosts redraw on a change of the store (`MUAppHostController`, `MUScreenDriver`; on Android every host of a core
-   listens with `MatchData.addListener`).
+3. Hosts redraw on a change of the store: `MUAppHostController` and `MUScreenDriver` on iPhone, `MVBundleView` and every host
+   of a core on Android (`MatchData.addListener`).
 
 A host that drains no answers (one that calls `perform` without `answer`) still shows bindings;
 only `request()`-based writes need the answer path.

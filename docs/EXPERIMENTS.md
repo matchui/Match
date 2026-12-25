@@ -4,8 +4,8 @@ Show two versions of a screen, and learn which one did what you hoped. Match dea
 carries the results to a server of yours. It is not an analytics tool: it keeps no results and has no dashboard.
 
 A phone needs three collections and one endpoint in the app's schema. **The schema ships with the app, so that takes one store
-release,** with this version of the library or a newer one (before it, `MUAppHostController` on iPhone did not
-show stored data). After that every experiment is a push: everything else is bundle code over [Match Data](DATA.md) and its
+release,** with this version of the library or a newer one (before it, `MUAppHostController` and
+`MVBundleView` did not show stored data). After that every experiment is a push: everything else is bundle code over [Match Data](DATA.md) and its
 outbox ([HOT_FEATURES.md](HOT_FEATURES.md)).
 
 It works in the hosts that run a bundle's timers: `MUAppHostController` on iPhone, `MVAppHost` and `MVBundleView` on Android. In
