@@ -8,8 +8,8 @@ release,** with this version of the library or a newer one (before it, `MUAppHos
 show stored data). After that every experiment is a push: everything else is bundle code over [Match Data](DATA.md) and its
 outbox ([HOT_FEATURES.md](HOT_FEATURES.md)).
 
-It works in the hosts that run a bundle and answer its requests: `MUAppHostController` on iPhone, `MVAppHost` and
-`MVBundleView` on Android.
+It works in the hosts that run a bundle's timers: `MUAppHostController` on iPhone, `MVAppHost` and `MVBundleView` on Android. In
+`MUScreenDriver` and `MVCoreSource` the variant is drawn but the results are never sent.
 
 ## In a screen
 
