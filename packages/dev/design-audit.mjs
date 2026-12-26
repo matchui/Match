@@ -4,6 +4,7 @@
 // [{ rule, screen, part, caseName, where, message }].
 import fs from 'node:fs';
 import path from 'node:path';
+import { layoutOverlaps } from './web/layout-overlap.js';
 import { runScreens } from './wire-check.mjs';
 
 function loadCatalogEn(p) {
@@ -69,14 +70,43 @@ function hasTappable(n) {
   return Array.isArray(n.c) && n.c.some(hasTappable);
 }
 
+function containsControl(node, match) {
+  return match(node) || (Array.isArray(node.c) && node.c.some(child => containsControl(child, match)));
+}
+
+function nestedSearchCancel(node) {
+  return node.sf?.startsWith('glass') && node.c?.some(child =>
+    containsControl(child, n => n.t === 'input' && n.kind === 'search')) &&
+    node.c.some(child => containsControl(child, n =>
+      n.t === 'button' && (/^cancel( search)?$/i.test(n.al || '') ||
+        /^(cancelSearch|searchCancel)$/i.test(n.id || ''))));
+}
+
+function glassHeader(node) {
+  if (node.t !== 'row' || node.c?.length !== 3) return false;
+  const [leading, , trailing] = node.c;
+  return [leading, trailing].every(n => n.t === 'button' &&
+    (n.s === 'glass' || n.s === 'glass-prominent' || n.sf?.startsWith('glass')));
+}
+
 function auditNode(node, where, ctx) {
   if (!node || typeof node !== 'object') return;
   const { catalog, add, inFoot } = ctx;
 
   // 0. Glass is for what can be touched (docs/NATIVE_UX.md): a glass surface with nothing to
   //    act on inside it is a status or a read-out; use a plain, inset or elevated surface.
-  if (typeof node.sf === 'string' && node.sf.startsWith('glass') && !hasTappable(node)) {
+  const glass = typeof node.sf === 'string' && node.sf.startsWith('glass');
+  if (glass && glassHeader(node)) {
+    add('layered-glass-header', where, 'Use a transparent header row with separate glass buttons and a centered title pill.');
+  }
+  const titlePill = ctx.headerCenter && node.fill === false && node.c?.length === 1 &&
+    node.c[0].t === 'text' && node.c[0].ahd === true;
+  if (glass && !hasTappable(node) && !titlePill) {
     add('glass-untouchable', where, `${node.id ? `"${node.id}" ` : ''}is on ${node.sf} but holds nothing to tap; glass marks what can be touched. Use surface="inset" (or plain).`);
+  }
+
+  if (nestedSearchCancel(node)) {
+    add('search-cancel-placement', where, 'Move Cancel search into a separate trailing button outside the glass search field.');
   }
 
   // 1. Footer plain buttons without fill:true look left-aligned and detached.
@@ -276,7 +306,7 @@ function auditNode(node, where, ctx) {
 
   // Recurse
   if (Array.isArray(node.c)) {
-    node.c.forEach((child, i) => auditNode(child, `${where}.c[${i}]`, { ...ctx, bg, customButton: ctx.customButton || node.t === 'button', inFoot: inFoot && node.t !== 'row', inTranslucent: isTranslucent }));
+    node.c.forEach((child, i) => auditNode(child, `${where}.c[${i}]`, { ...ctx, bg, headerCenter: i === 1 && glassHeader(node), customButton: ctx.customButton || node.t === 'button', inFoot: inFoot && node.t !== 'row', inTranslucent: isTranslucent }));
   }
 }
 
@@ -319,25 +349,37 @@ export function runDesignAudit({ bundlesDir, fixturesDir, catalogPath, parts, sk
   return findings;
 }
 
-/** Probe fixed footers in the native page controller. Keep scrollable body
- * fields out of this test, since scrolling to focus requires a real responder. */
-export async function auditFooterKeyboards(cases, render) {
+/** Keep the entire visible layout for focus, scrolling and keyboard checks. */
+export async function auditInputKeyboards(cases, render) {
   function editable(n) {
     return (n.t === 'input' && !n.off && !n.disabled && ['text', 'multiline', 'search', 'email', 'password', 'url', 'number', 'phone'].includes(n.kind ?? 'text'))
       || n.c?.some(editable);
   }
   const probes = [];
   for (const { name, screen } of cases) {
-    if (screen.sheet || screen.dialog) continue;
-    const page = screen.pg?.at(-1) ?? screen;
-    if (!page.foot?.some(editable)) continue;
-    const { v, vecs, scheme } = screen;
-    const surface = { body: [], foot: page.foot, lay: page.lay, bleed: page.bleed };
-    probes.push({ name, screen: { v, vecs, scheme, body: [], peek: [], foot: [],
-      ...(page === screen ? { ...surface, footFloat: screen.footFloat } : { pg: [{ ...surface, id: page.id }] }) } });
+    if (screen.dialog) continue;
+    const page = screen.sheet ?? screen.pg?.at(-1) ?? screen;
+    const nodes = [page.lead, ...['head', 'peek', 'body', 'foot'].flatMap(k => page[k] ?? [])];
+    if (nodes.some(n => n && editable(n))) probes.push({ name, screen });
   }
   if (!probes.length) return [];
   const { issues } = await render(probes, { keyboardAudit: true });
   return issues.flatMap((messages, i) => messages.filter(m => m.startsWith('keyboard-'))
     .map(message => ({ name: probes[i].name, message })));
+}
+
+export { auditInputKeyboards as auditFooterKeyboards };
+
+
+// Use the actual layout of the top page or sheet, including native text sizes.
+export async function auditLayoutOverlaps(cases, render, width = 390) {
+  const probes = cases.filter(c => !c.screen.dialog);
+  if (!probes.length) return [];
+  const {issues} = await render(probes, {width, overlapAudit: true});
+  return probes.flatMap(({name}, i) => {
+    const frames = issues[i]?.find(m => m.startsWith('layout-frames:'));
+    if (!frames) return [{name, message: 'layout-audit: missing native geometry'}];
+    return layoutOverlaps(JSON.parse(frames.slice('layout-frames:'.length)))
+      .map(({message}) => ({name, message: message + ' at ' + width + 'pt width'}));
+  });
 }

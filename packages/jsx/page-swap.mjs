@@ -67,7 +67,16 @@ const pageIds = (s) => (s.pg ?? []).map((p) => p.id).join('\0');
 /** What one tap did: 'swap', 'maybe' (a swap if a tap there leads back) or null. Pure, on two rendered screens. */
 export function swapped(before, after) {
   if (!before || !after || before.widget || after.widget) return null;
-  if (pageIds(before) !== pageIds(after) || (before.tab ?? '') !== (after.tab ?? '')) return null;
+  if (pageIds(before) !== pageIds(after) || before.dialog || after.dialog || before.sheet || after.sheet) return null;
+  // Switching tabs keeps a selection on both sides. Dropping the entire tab
+  // shell to draw a handmade detail screen is not a tab switch.
+  if (before.tab != null && after.tab != null && before.tab !== after.tab) return null;
+  const from = before.pg?.at(-1) ?? before, to = after.pg?.at(-1) ?? after;
+  const back = s => tapsOf({ body: s.body }).some(t => /^@?(back|goBack|navigateBack)(#\d+)?$/i.test(t.a) || /^back$/i.test(t.label));
+  if (back(from) !== back(to) && replaced(from.body, to.body)) return 'swap';
+  if ((before.tab ?? '') !== (after.tab ?? '')) return null;
+  before = from;
+  after = to;
   if (!replaced([before.lead, before.peek, before.body], [after.lead, after.peek, after.body])) return null;
   if (!before.ba !== !after.ba) return 'swap';
   if (titleOf(before) === titleOf(after)) return null;
@@ -126,7 +135,22 @@ export function auditInteractions(bundle, cases) {
       } catch { return null; }
     };
     const first = after();
-    if (!first) continue;
+    if (!first) {
+      if (c.expectPages || 'expectSheet' in c) throw Error('Cannot replay page contract for ' + c.name);
+      continue;
+    }
+    if ('expectSheet' in c && (first.sheet?.id ?? null) !== c.expectSheet) {
+      found.set('sheet:' + c.name, 'case "' + c.name + '" expected sheet ' + c.expectSheet + ', got ' + (first.sheet?.id ?? 'none'));
+    }
+    if (Array.isArray(c.expectPages)) {
+      const ids = (first.pg ?? []).map(p => p.id);
+      if (JSON.stringify(ids) !== JSON.stringify(c.expectPages)) {
+        found.set('pages:' + c.name, 'case "' + c.name + '" expected native pages ' + JSON.stringify(c.expectPages) + ', got ' + JSON.stringify(ids));
+      }
+      if (new Set(ids).size !== ids.length || first.pg?.some(p => !p.back || !p.id)) {
+        found.set('back:' + c.name, 'case "' + c.name + '" needs unique page IDs and a back action for every page');
+      }
+    }
     const surface = visible(first);
     const actions = tapsOf(surface);
     for (const [id, field] of editors(surface)) {
@@ -137,7 +161,10 @@ export function auditInteractions(bundle, cases) {
         replacements.add(`Input "${id}" switches native controls while typing (case "${c.name ?? 'default'}"). Keep its kind stable to preserve focus and selection.`);
       }
     }
-    const taps = surface === first ? actions : [...actions, ...tapsOf(first).filter(t => !actions.some(v => v.a === t.a && v.arg === t.arg))];
+    // Probe the visible controls and the system back action. Screens underneath
+    // a push are retained for navigation and cannot receive these taps.
+    const taps = surface.back && typeof surface.back === 'string'
+      ? [...actions, {a: surface.back, arg: surface.id ?? '', label: 'Back'}] : actions;
     for (const t of taps) {
       const next = after(t);
       const shift = next && actions.includes(t) && statusShift(first, next);
@@ -158,7 +185,7 @@ export function pageSwaps(bundle, cases) {
   return auditInteractions(bundle, cases).swaps;
 }
 
-const nameOf = (s) => (s.tt ? wordsOf(s.tt)[0] ?? 'untitled' : 'untitled');
+const nameOf = (s) => visible(s).id || wordsOf(s.tt)[0] || s.tab || 'untitled';
 
 /** The text of `{…}` from an opening brace on, without the braces. */
 function braced(text, open) {
@@ -177,9 +204,18 @@ function braced(text, open) {
  */
 export function sourceSwaps(text) {
   // a state that starts as a word is a place ("home"); one that starts as false is a mode (selecting)
+  if (!/<Screen\b/.test(text)) return [];
   const places = new Set();
   for (const m of text.matchAll(/const \[\s*(\w+)\s*,[^\]]*\]\s*=\s*useState\b([^;\n]*)/g)) if (/['"`]\w/.test(m[2])) places.add(m[1]);
-  if (!places.size) return [];
+  const manual = [];
+  // A local history array and a state-selected root is an explicit JS stack.
+  // Detect this even if no fixture happens to open the destination.
+  for (const m of text.matchAll(/\bset(?:Page|Route|Screen|Nav)?Stack\s*\(\s*\[\s*\.\.\.\s*\w+\s*,\s*(page|route|screen)\s*\]\s*\)/gi)) {
+    if (/\bset(?:Page|Route|Screen)\s*\(/.test(text)) {
+      manual.push({ line: text.slice(0, m.index).split('\n').length, code: m[0] });
+    }
+  }
+  if (!places.size) return manual;
   const mentions = (s) => [...places].some((p) => new RegExp(`(?<![.\\w])${p}\\b`).test(s));
   // const root = page === 'home'
   for (let grew = true; grew;) {
@@ -188,7 +224,7 @@ export function sourceSwaps(text) {
       if (!places.has(m[1]) && /[!=]==|\.includes\(|\w\(\w+\)/.test(m[2]) && !/=>|\buse[A-Z]/.test(m[2]) && mentions(m[2])) { places.add(m[1]); grew = true; }
     }
   }
-  const out = [];
+  const out = manual;
   for (const tag of text.matchAll(/<Screen\b/g)) {
     // the attributes, up to the tag's own ">"
     let i = tag.index, depth = 0;

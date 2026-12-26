@@ -428,6 +428,10 @@ struct MUChromeDefaults {
                     g.tintColor = tint
                     g.isInteractive = interactive
                     e.glass?.effect = g
+                    #if targetEnvironment(macCatalyst)
+                    // Catalyst snapshots omit the color layer of UIGlassEffect.
+                    e.glass?.contentView.backgroundColor = tint
+                    #endif
                 } else {
                     e.glass?.effect = UIBlurEffect(style: dark ? .systemUltraThinMaterialDark : .systemUltraThinMaterial)
                     e.glass?.contentView.backgroundColor = dark ? UIColor.black.withAlphaComponent(0.25) : tint

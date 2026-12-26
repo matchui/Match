@@ -1,6 +1,7 @@
 // Generic Match UI Web Renderer for the 12-primitive orthogonal vocabulary:
 // stack, row, text, button, input, toggle, image, list, sheet, dialog, chart, slot.
 
+import { layoutOverlaps } from './layout-overlap.js'
 import { createIcon } from './icons.js'
 import { largeTextMetrics } from './typography.js'
 import { attachGestures, gestureTurn } from './gesture.js'
@@ -740,11 +741,13 @@ export function renderMatchScreen(
     }
   }
 
+  const wireNodes = new WeakMap()
   const renderNode = (n) => {
     const out = renderNodeInner(n)
     if (out && out.nodeType === 1 && n && typeof n === 'object') {
       if (n.id) out.dataset.matchId = n.id
       if (n.se) out.dataset.scrollFx = n.se
+      wireNodes.set(out, n)
       out.dataset.matchType = n.t || ''
       if (n.w !== undefined) out.dataset.matchW = String(n.w)
       if (n.h !== undefined) out.dataset.matchH = String(n.h)
@@ -891,7 +894,7 @@ export function renderMatchScreen(
         } else {
           e.style.display = 'flex'
           e.style.flexDirection = 'column'
-          if (n.gap !== undefined) e.style.gap = n.gap + 'px'
+          if (n.gap !== undefined) e.style.gap = Math.max(0, n.gap) + 'px'
           if (n.align === 'center') e.style.alignItems = 'center'
           else if (n.align === 'trailing' || n.align === 'end') e.style.alignItems = 'flex-end'
         }
@@ -900,8 +903,12 @@ export function renderMatchScreen(
           e.style.cursor = 'pointer'
           e.onclick = () => ctx.onTap(n.a, n.x || '')
         }
-        appendChildrenWithLayers(e, n, kids, (child) => {
+        appendChildrenWithLayers(e, n, kids, (child, idx) => {
           const k = renderNode(child)
+          if (!isZ && n.gap < 0 && idx > 0 && k.nodeType === 1) {
+            k.style.marginTop = n.gap + 'px'
+            k.style.position ||= 'relative'
+          }
           if (isZ && k.nodeType === 1 && !k.classList.contains('m-layer')) {
             k.style.gridArea = '1 / 1'
             // A layer with flexible content takes the box's whole width (SwiftUI/Compose expand it).
@@ -1016,7 +1023,7 @@ export function renderMatchScreen(
           n.tone,
         )
         e.type = 'button'
-        if (!n.tone) e.style.setProperty('--m-tone', 'initial')
+        if (!n.tone) e.style.setProperty('--m-tone', st === 'glass-prominent' && screen.tint ? screen.tint : 'initial')
         if (n.off) e.disabled = true
         applyContainerStyle(e, n)
         if ((n.bg || n.sf) && !n.fill && !n.flex && n.w == null) {
@@ -1182,7 +1189,7 @@ export function renderMatchScreen(
           return wrap
         }
         // A text field as the natives draw it: the label above in its own text style (6 pt gap), then
-        // iOS a filled rounded box (raised, radius 12, 15 pt semibold, 10 × 12 inset, no border) and
+        // iOS a filled rounded box (8% ink, radius 12, 16 pt regular, 12 pt inset) and
         // Android an OutlinedTextField (hairline outline, radius 12, 56 dp tall, 16 sp regular).
         const wrap = el('div', 'm-input-group' + (n.off ? ' m-off' : ''))
         if (n.label) wrap.append(renderNode(n.label.t ? n.label : { t: 'text', s: 'label', ...n.label }))
@@ -1462,11 +1469,13 @@ export function renderMatchScreen(
     container.style.background = hostBackgrounds.get(container)
     hostBackgrounds.delete(container)
   }
-  if (screen.bg && !container?.closest?.('.mc-phone-screen')) {
-    applyBgSpec(root, screen.bg)
+  const activePage = Array.isArray(screen.pg) && screen.pg.length ? screen.pg[screen.pg.length - 1] : null
+  const surfaceBg = activePage?.bg ?? screen.bg
+  if (surfaceBg && !container?.closest?.('.mc-phone-screen')) {
+    applyBgSpec(root, surfaceBg)
     if (container?.style) {
       hostBackgrounds.set(container, container.style.background)
-      applyBgSpec(container, screen.bg)
+      applyBgSpec(container, surfaceBg)
     }
   }
   if (screen.lead) root.append(renderNode(screen.lead))
@@ -1483,7 +1492,6 @@ export function renderMatchScreen(
   }
 
   // P4: Active pushed page or root screen navigation chrome (title, toolbar, search)
-  const activePage = Array.isArray(screen.pg) && screen.pg.length ? screen.pg[screen.pg.length - 1] : null
   const navTitle = activePage ? activePage.tt : screen.tt
   // A screen with its own back (`ba`) is a pushed page: an inline title, as the hosts draw it.
   const navMode = activePage ? (activePage.tm || 'inline') : (screen.tm || (screen.ba ? 'inline' : 'large'))
@@ -1513,9 +1521,14 @@ export function renderMatchScreen(
     }
     for (const n of navToolbar?.l || []) leadGrp.append(renderNode(n))
     topRow.append(leadGrp)
-    if (navTitle && navMode === 'inline') {
+    if (navTitle && (navMode === 'inline' || navMode === 'floating')) {
       const tEl = el('div', 'm-text m-t-lead', fmt.textOf(navTitle))
       tEl.style.cssText = 'font-weight:700;font-size:16px'
+      if (navMode === 'floating') {
+        tEl.classList.add('m-glass')
+        Object.assign(tEl.style, { borderRadius: '20px', padding: '8px 16px', fontSize: '17px', fontWeight: '600' })
+        Object.assign(navBar.style, { position: 'sticky', top: '0', zIndex: '5', marginBottom: '-72px', padding: '12px 12px 0' })
+      }
       topRow.append(tEl)
     }
     const trailGrp = el('div', '')
@@ -1523,7 +1536,7 @@ export function renderMatchScreen(
     for (const n of navToolbar?.t || []) trailGrp.append(renderNode(n))
     topRow.append(trailGrp)
     navBar.append(topRow)
-    if (navTitle && navMode !== 'inline') {
+    if (navTitle && navMode === 'large') {
       const big = el('div', 'm-text m-t-display', fmt.textOf(navTitle))
       big.style.cssText = 'font-size:30px;font-weight:800;letter-spacing:-0.6px;line-height:1.1'
       navBar.append(big)
@@ -1549,22 +1562,40 @@ export function renderMatchScreen(
     for (const n of bodyNodes) root.append(markTop(renderNode(n)))
   }
 
-  const footNodes = activePage && activePage.foot ? activePage.foot : (screen.foot || [])
+  if (lay === 'center' && bodyNodes.length) {
+    root.style.minHeight = '100%'
+    const first = navBarEl ? navBarEl.nextElementSibling : root.firstElementChild
+    if (first) first.style.marginTop = 'auto'
+    root.lastElementChild.style.marginBottom = 'auto'
+  }
+  const footNodes = (activePage || screen).foot || []
   const appendFoot = (target) => {
     const fcol = el('div', screen.footFloat ? 'm-foot-inline m-foot-float' : 'm-foot-inline')
     for (const n of footNodes) fcol.append(markTop(renderNode(n)))
     if (Array.isArray(screen.tabs) && screen.tabs.length && !activePage) {
       const bar = el('div', 'm-native-tabs')
       bar.style.cssText = 'display:flex;align-items:center;justify-content:space-around;padding:8px 6px 6px;border-radius:999px;background:rgba(28,28,32,0.82);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border:1px solid rgba(255,255,255,0.12);width:100%'
+      if (!isAndroid) {
+        bar.classList.add('m-glass')
+        Object.assign(bar.style, { width: '100%', maxWidth: (screen.tabs.length * 90 + 6) + 'px',
+          alignSelf: 'center', boxSizing: 'border-box', padding: '4px', height: '62px', background: '' })
+      }
       const active = screen.tab ?? screen.tabs[0].x
       for (const tb of screen.tabs) {
         const isOn = String(tb.x) === String(active)
         const item = el('button', '')
         item.type = 'button'
         item.style.cssText = `display:flex;flex-direction:column;align-items:center;gap:2px;border:0;background:transparent;cursor:pointer;position:relative;padding:2px 8px;color:${isOn ? (screen.tint || '#0A84FF') : 'rgba(255,255,255,0.58)'}`
-        item.append(createIcon(tb.i || 'circle', { size: 19, weight: isOn ? 'semibold' : 'regular' }))
+        if (!isAndroid) {
+          item.setAttribute('aria-pressed', String(isOn))
+          Object.assign(item.style, { flex: '1 1 0', minWidth: '0', height: '100%', justifyContent: 'center',
+            borderRadius: '999px', padding: '0', color: isOn ? (screen.tint || '#0A84FF') : 'var(--m-ink)',
+            background: isOn ? 'color-mix(in srgb, var(--m-ink) 9%, transparent)' : 'transparent' })
+        }
+        item.append(createIcon(tb.i || 'circle', { size: isAndroid ? 19 : 23, weight: isOn ? 'semibold' : 'regular' }))
         const lbl = el('span', '', fmt.textOf(tb.label))
         lbl.style.cssText = 'font-size:10px;font-weight:600'
+        if (!isAndroid) Object.assign(lbl.style, { maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' })
         item.append(lbl)
         if (tb.badge) {
           const b = el('span', '', String(tb.badge))
@@ -1611,7 +1642,12 @@ export function renderMatchScreen(
   const overlayHost = container?.closest?.('.mc-phone-screen')
   if (overlayHost) {
     for (const x of overlayHost.querySelectorAll(':scope > .m-sheet-scrim, :scope > .m-screen-back')) x.remove()
-    if (screen.back) {
+    if (activePage?.bg) {
+      const back = el('div', 'm-screen-back')
+      back.style.cssText = 'position:absolute;inset:0;z-index:0;pointer-events:none'
+      applyBgSpec(back, activePage.bg)
+      overlayHost.prepend(back)
+    } else if (screen.back) {
       const back = el('div', 'm-screen-back')
       back.style.cssText = 'position:absolute;inset:0;z-index:0;overflow:hidden;pointer-events:none'
       const bn = renderNode(screen.back)
@@ -1742,6 +1778,27 @@ export function renderMatchScreen(
       const warn = { kind, id: x.dataset.matchId || '', msg }
       out.push(warn)
       console.warn('[match-layout]', msg)
+    }
+    // The sheet is attached to the phone, outside the underlying page.
+    const surface = screen.sheet ? (overlayHost || root).querySelector('.m-sheet') : root
+    if (surface && !screen.dialog) {
+      const nodes = [], frames = [], index = new Map()
+      const zoom = surface.getBoundingClientRect().width / surface.offsetWidth || 1
+      for (const element of surface.querySelectorAll('[data-match-type]')) {
+        const n = wireNodes.get(element)
+        if (!n) continue
+        const rect = element.getBoundingClientRect()
+        if (!rect.width || !rect.height || getComputedStyle(element).visibility === 'hidden') continue
+        const ancestor = element.parentElement?.closest('[data-match-type]')
+        const parent = index.get(ancestor) ?? -1
+        const hidden = frames[parent]?.hidden || getComputedStyle(element).opacity === '0'
+        index.set(element, frames.length)
+        nodes.push(element)
+        frames.push({ parent, id: n.id, hidden, tap: !!n.a, surface: n.sf, bg: n.bg,
+          kind: n.dir === 'z' ? 'box' : n.t === 'image' && n.i ? 'icon' : n.t,
+          x: rect.left / zoom, y: rect.top / zoom, w: hidden ? 0 : rect.width / zoom, h: rect.height / zoom })
+      }
+      for (const hit of layoutOverlaps(frames)) push('layout-overlap', nodes[hit.base], hit.message)
     }
     const insideSkipped = (x) => !!x.closest('.m-hscroll, .m-layer')
     for (const x of container.querySelectorAll('[data-match-type]')) {

@@ -11,7 +11,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
-import { auditFooterKeyboards } from './design-audit.mjs';
+import { tapPair } from './fixture-taps.mjs';
+import { auditInputKeyboards, auditLayoutOverlaps } from './design-audit.mjs';
 import { STATUS_HINT } from '../jsx/status-shift.mjs';
 import { viewportIssue } from '../jsx/viewport.mjs';
 import { auditInteractions } from '../jsx/page-swap.mjs';
@@ -304,7 +305,7 @@ function loadBundle(bundlePath) {
 }
 
 async function runCli() {
-  const keyboardCases = [];
+  const layoutCases = new Map([[390, []]]);
   const cfg = loadMatchConfig();
   const filter = process.argv.slice(2).filter((a) => !a.startsWith('-'));
   const bundlesDir = cfg.bundlesOut;
@@ -342,11 +343,29 @@ async function runCli() {
     for (const c of cases) {
       totalCases++;
       const env = { w: 390, h: 844, scheme: 'light', locale: 'en', dynamicType: 'large', sizeClass: 'compact' };
-      const s = bundle.createSession(JSON.stringify({ env }));
-      s.update(JSON.stringify(c.facts || {}));
-      const screen = JSON.parse(s.screenJson());
-
-      keyboardCases.push({ name: `${id} · ${c.name}`, screen });
+      const part = c.part ?? '';
+      const replay = (width) => {
+        const viewport = { ...env, w: width };
+        const s = bundle.createSession(JSON.stringify({ env: viewport }));
+        s.setConfig?.('env', JSON.stringify(viewport));
+        s.update(JSON.stringify(c.facts || {}));
+        const initial = JSON.parse(s.screenJson(part));
+        for (const tap of c.taps ?? []) {
+          s.tap(...tapPair(tap));
+          s.screenJson(part);
+        }
+        for (const event of c.events ?? []) s.event(JSON.stringify(event));
+        if (c.clock && s.advance) s.advance(c.clock);
+        const screen = JSON.parse(s.screenJson(part));
+        if (!layoutCases.has(width)) layoutCases.set(width, []);
+        layoutCases.get(width).push({ name: `${id} · ${c.name}`, screen });
+        return initial;
+      };
+      const screen = replay(env.w);
+      for (const width of new Set(c.auditWidths ?? [])) {
+        if (!Number.isInteger(width) || width < 1 || width > 4096) throw Error('Invalid audit width ' + width);
+        if (width !== env.w) replay(width);
+      }
       const { errors, warnings } = auditScreenUX(screen, env);
       const replayErrors = verifyInteractiveExits(bundle, c.facts || {}, env);
       const allErrors = [...errors, ...replayErrors];
@@ -363,11 +382,15 @@ async function runCli() {
 
   if (process.platform === 'darwin' && process.arch === 'arm64') {
     const { renderIOS } = await import('./ios-catalyst/runner.mjs');
-    for (const issue of await auditFooterKeyboards(keyboardCases, renderIOS)) {
+    const issues = await auditInputKeyboards(layoutCases.get(390), renderIOS);
+    for (const [width, probes] of layoutCases) {
+      issues.push(...await auditLayoutOverlaps(probes, renderIOS, width));
+    }
+    for (const issue of issues) {
       console.log(`\n${issue.name}\n  FAIL ${issue.message}`);
       totalErrors++;
     }
-  } else console.log('Skipped native keyboard audit (requires Apple silicon and Xcode).');
+  } else console.log('Skipped native keyboard and overlap audits (requires Apple silicon and Xcode).');
   console.log(`\nux-audit: ${totalCases} case(s) checked — ${totalErrors} error(s), ${totalWarnings} warning(s)`);
   if (totalErrors > 0) process.exit(1);
 }

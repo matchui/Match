@@ -10,7 +10,6 @@ import MatchCore
     /// Traits of the hosting root; CGColor-only properties (borders, gradients, shadows) resolve against these.
     static var traits = UITraitCollection.current
     static var scale: CGFloat = 2
-    static let noColor = UIColor(white: 0, alpha: 0)
     /// The palette and text styles of the host being rendered or touched; each host sets it on entry.
     static var theme = MUTheme.standard
     static var baseTint: UIColor = .systemBlue
@@ -55,9 +54,10 @@ import MatchCore
         guard let raw, !raw.isEmpty else { return nil }
         if raw == "accent" { return tint }
         let th = theme
-        if let c = th.colorCache[raw] { return c === noColor ? nil : c }
+        // UIKit interns clear colors, so a transparent UIColor cannot represent a cache miss.
+        if let c = th.colorCache[raw] { return c }
         let c = parseColor(raw.trimmingCharacters(in: .whitespacesAndNewlines))
-        th.colorCache[raw] = c ?? noColor
+        if let c { th.colorCache[raw] = c }
         return c
     }
 

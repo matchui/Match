@@ -16,7 +16,14 @@ The app only feeds facts in and performs the commands that come out (share, clip
 
 ## More than one page: push it, never swap it
 
-Decide this before writing the first screen, because it shapes the state. Whatever a person opens and comes back from (a detail, settings, a chat, a mode with its own bar) is a `<Page>`:
+Decide this before writing the first screen, because it shapes the state. First decide whether the action needs navigation.
+
+- **Routine success** (saved, copied, found). [Show feedback in place](../../docs/NATIVE_UX.md#feedback-after-an-action). Keep the existing page and sheet, update the control and value, and offer Undo where useful. Reserve a new destination for a meaningful next task. Verify unchanged `expectPages` and `expectSheet` in fixtures.
+
+- **Inspect a selection and resume browsing** (Maps place card, inventory item). Present a [full-height detail sheet](../../docs/NATIVE_UX.md#full-height-detail-sheets) with `Screen.sheet` and `<Sheet detents={['large']}>`. Use the native grabber, a trailing Close button and swipe-down dismissal. Keep the underlying page stack, filters and scroll position. Avoid a second push, a painted sheet or a full-screen cover.
+- **Navigate deeper** (room, settings, chat). Push a `<Page>` with `usePages` and use native Back. The page-swap guard applies in both flows.
+
+For a hierarchical destination:
 
 ```tsx
 const nav = usePages<{ settings: void; trail: { id: string } }>();
@@ -36,6 +43,13 @@ return (
 - After a change to navigation, open and leave each page once on a simulator or phone, also with the back swipe.
 
 Details: `match/docs/NATIVE_UX.md`, "Navigation, tabs & transitions".
+
+## Check control overlap
+
+For layered layouts, include fixtures for each media or control variant. Run
+`match ux-audit` and inspect MatchCanvas layout warnings. Add
+`"auditWidths": [320, 420]` to width-sensitive fixtures. Check the
+[overlap audit](../../docs/NATIVE_UX.md#overlap-audit) before approving the design.
 
 ## The fastest path: no native builds, a human in the loop
 
@@ -185,6 +199,7 @@ Most silent bugs live between the sides: a core sends `mode`, an app reads `to`,
 - **A Box places its children by its own `align`.** A child's `align` only aligns that child's content, so a badge in a corner is `<Box align="top-end">` around it (nudge it with `offsetX`/`offsetY`). Likewise a column taller than its content centres it on iOS: fill the column (a transparent box for the rest) rather than relying on `align="top"`.
 - Don't repeat a sentence in an adjacent sibling, such as a caption that restates the row above it. The vector lint flags it as `dup-text`.
 - **Icons come from the app's own set where it has one.** A glyph table entry may name `asset:<Name>` (iOS image asset, drawn as a template) and the app's own vector drawable on Android, instead of an SF Symbol / Material icon. People notice a stock symbol where the app has its own drawing.
+- **Match the material to the page.** Set `theme` and `data-theme` to the same light or dark value on `<match-glass>`. Match CSS `color-scheme` and JSX `Screen scheme` to it. Reserve system appearance for adaptive fills. Inspect inactive tabs, focused search and cancel in both device appearances. Resolve `glass-theme` findings at the root before adjusting individual controls.
 - **Glass only on what can be touched, and never glass inside glass.** A status row ("Available offline") is plain text and an icon. An icon box inside a glass card gets a soft fill, not glass. A rare destructive action (remove, delete) is a small quiet icon, not a labelled red button.
 - **A bar inside a glass sheet is a plain row, its buttons soft.** A GlassCard around glass buttons in a glass sheet is triple glass. Dots or chips over artwork get a small dark capsule (`bg="#00000073"`), solid white dots, never glass dots on a picture. To make a capsule hug its content on Android, wrap the `Box` in a transparent `Row` (a root node is stretched to the frame).
 - **A dark screen stays dark only inside itself.** On iOS a presented view's `.preferredColorScheme(.dark)` flips the whole window; override the trait on the presented controller only. Android uses the pinned dark tokens locally.

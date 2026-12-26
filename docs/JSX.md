@@ -44,6 +44,8 @@ pass, and a bundle that throws is quarantined. Phones refresh the manifest in th
   refuses the whole value.
 - **Screen chrome is declared, hosts draw it:** \`<Screen title titleMode toolbar onBack search
   onRefresh tabs tab onTab pages head foot lead dialog sheet barOver>\`. See [NATIVE_UX.md](NATIVE_UX.md).
+- **Routine success** updates the affected value in the current view. Keep the same `pages` and `sheet` and test both on success and Undo. See [Feedback after an action](NATIVE_UX.md#feedback-after-an-action).
+- **Inspect a selection over its collection** with `<Screen sheet={selected ? <Sheet id="detail" detents={['large']} onDismiss={close}>…</Sheet> : null}>`. Connect the trailing Close button to the same handler. See [Full-height detail sheets](NATIVE_UX.md#full-height-detail-sheets).
 - **More than one page: `usePages`**, never a `page` state that picks the body (`match jsx` refuses it, `page-swap`): `const nav = usePages<{ trail: { id: string } }>()`, `<Screen pages={nav.pages({ trail: (at, { id }) => <Page {...at} title={…}>…</Page> })}>`, `nav.push('trail', { id })`. See [NATIVE_UX.md](NATIVE_UX.md#navigation-tabs--transitions).
 - **Stored records** come from \`useData\`, \`useDoc\`, \`dataReady\`, \`dataQuery\`, \`dataPut\`,
   \`dataPatch\`, \`dataDelete\` and \`canData\`: [DATA.md](DATA.md). Purchases: [PURCHASES.md](PURCHASES.md).

@@ -26,15 +26,49 @@ Preserve its aspect ratio. Let people zoom, pan and return to Fit without leavin
 
 | Thing | Owner | How |
 |---|---|---|
-| Tab bar, navigation bar, toolbars, search field, pull to refresh | The OS, through the shell | `<Screen title toolbar tabs search onRefresh>`; never a JSX row that looks like one **(lint: fake-chrome)** |
+| Tab bar, navigation bar, toolbars, navigation search field, pull to refresh | The OS, through the shell | `<Screen title toolbar tabs search onRefresh>`; never a JSX row that looks like one **(lint: fake-chrome)** |
 | A page's title and its way back | The host's one bar (the navigation bar, or a native header row where there is none) | `<Page>` from `usePages`, opened over the screen; see [Navigation](#navigation-tabs--transitions) **(build: page-swap)**. Only a screen that a native host opened has `<Screen onBack>`, to leave it (`minSchema: 2`). A back arrow beside a title in JSX is a hand-made bar **(lint: fake-chrome)**. |
 | A toolbar item | The bar's own glass | A plain `Image`/`Label`; a glass view inside a `ToolbarItem` is a button in a button **(lint: toolbar-glass)** |
+| A routine action succeeded | [Feedback in place](#feedback-after-an-action) | Update the affected control or value and offer Undo when useful |
 | Confirming a destructive or irreversible choice | System alert | `<Screen dialog={<Dialog …>}>`; the host presents a native alert **(lint: inline-confirm)** |
 | A short choice or prompt that interrupts | The app's one popup shell | JSX content (`PopupHeader`, rows, capsule buttons) inside it **(lint: custom-popup-shell)** |
+| Inspect a selection and return to the same collection | [Full-height detail sheet](#full-height-detail-sheets) | `Screen.sheet` with a large detent and a shared dismissal handler |
 | A longer task or a list to browse | System sheet with detents | `<Sheet>` in JSX, or the shell's own sheet |
 | Screen content: cards, forms, lists, stats, charts | Match JSX | One screen per folder |
 | A live native widget inside a screen (map, camera, waveform) | A slot | `<Slot name>`; new slot views are `UIView`s. Per-frame work (60 to 120 Hz) stays inside the view, never over the wire. |
 | Sensors, files, purchases, navigation between screens | The app | A command from JSX; the app answers with facts |
+
+## Feedback after an action
+
+Ask what the person needs to do next. If they can keep working where they are,
+show the result there. A checkmark and a Done button alone do not justify a
+page. Keep the current sheet, navigation stack, scroll position and filters.
+
+- **A visible value changed.** Update it and the control that triggered it.
+  Keep the same footprint. Pair a color change with text or a symbol. Announce
+  success to assistive technology. A light haptic is optional.
+- **The result is elsewhere.** Use a brief, nonblocking message if the change
+  would otherwise be invisible. Keep important information and recovery actions
+  available after the message disappears.
+- **The action can be reversed.** Offer Undo near the changed value. Scope it
+  to that change and retire it when a newer action supersedes it.
+- **There is a real next task.** A separate destination can make sense for
+  reviewing a receipt, resolving conflicts or completing required setup. Name
+  the task and show the information needed to complete it.
+
+For writes, guard repeated taps while saving. Show a completed state after the
+write succeeds. On failure keep the old value and explain the problem in place.
+The destructive confirmation rules below apply before committing a risky action.
+
+**Before example.** Found it records the current location and time. Keep the
+item sheet open, update Last seen, change Found it to a checked Found state and
+offer Undo. Move item and Edit stay available. Closing the sheet returns to the
+same collection.
+
+**Regression checks.** Assert the same `expectSheet` and `expectPages` before
+and after the tap. Include a case opened over a pushed page. Verify that a
+second rapid tap cannot duplicate the write, a failed save never reports
+success, and Undo restores the prior value without reverting unrelated edits.
 
 ## Confirmation
 
@@ -91,6 +125,181 @@ Rules:
   `selectionMode: .selectOne`, which the system draws on its own glass; a custom segmented view is not.
 - Sidebars are flush with the window edge unless the design explicitly asks for a floating one.
 
+### Full-height detail sheets
+
+Use a **large bottom sheet** when someone selects an object, inspects it or acts
+on it, then resumes browsing the same collection. Apple Maps place cards are
+a useful reference. The visible edge of the underlying view helps people
+understand where dismissal takes them. Choose by the intended return gesture.
+
+| Intent | Match presentation | Return |
+|---|---|---|
+| Inspect one selection over a map, search result or inventory | `<Sheet detents={['large']}>` in `Screen.sheet` | Close or swipe down |
+| Peek at a selection, then expand it | `<Sheet detents={['medium', 'large']}>` | Drag between heights or dismiss |
+| Go deeper into a hierarchy, such as opening a room | `<Page>` with `usePages` | Back or leading-edge swipe |
+| Take over the display for an immersive task such as capture | `<Sheet cover>` | Explicit exit control |
+
+**Composition, from top to bottom**
+
+1. Let the system own the rounded top edge, backdrop, grabber and vertical gesture.
+   A large detent leaves the system in control of the final height. Avoid manually
+   sizing the sheet to the viewport or drawing a second grabber.
+2. Run a meaningful photo to the sheet edges. Place a 44 pt Close (×) control
+   at the top trailing corner, clear of the grabber. Reserve the opposite corner
+   for a real action such as Share. Omit it when there is no such action.
+3. Identify the selection once. A small image can bridge the photo and the
+   content if it conveys new information. Center the name and a short subtitle.
+   Skip the pushed-page title pill and Back chevron at the sheet root.
+4. Put the most useful actions together beneath the identity. Emphasize one.
+   Use a solid or lightly tinted fill for actions in the content. Use glass
+   sparingly for controls floating over the photo. Keep details on one continuous
+   surface with readable section headings, values and dividers.
+5. Let the body scroll. Omit empty rows and use a compact text header when
+   there is no photo. Add a floating bottom toolbar only for distinct, persistent
+   commands that the host can keep clear of the last row and keyboard.
+
+**Match JSX example** for a selection with a photo. The parent keeps the
+collection mounted and renders this component in `Screen.sheet` only while an
+item is selected. Pass the same selection-clearing callback to both exits.
+
+```tsx
+import { Button, Image, Sheet, Stack, Text } from 'match-jsx/components';
+
+function ItemSheet({ name, photo, location, close }: {
+  name: string; photo: string; location: string; close: () => void;
+}) {
+  return (
+    <Sheet id="item-detail" detents={['large']} bleed onDismiss={close}>
+      <Stack dir="z" align="top-end" fill h={220}>
+        <Image url={photo} fill h={220} fit="cover" />
+        <Stack pad={16}>
+          <Button id="close-item" icon="xmark" a11yLabel="Close"
+            style="glass" fill={false} w={44} h={44} radius={22} onTap={close} />
+        </Stack>
+      </Stack>
+      <Stack fill align="center" pad={20} gap={6}>
+        <Text size={28} fontWeight="bold" align="center" a11yHeading>{name}</Text>
+        <Text size={17} align="center">{location}</Text>
+      </Stack>
+    </Sheet>
+  );
+}
+```
+
+**Before example.** From Items, search results or a place, select Mouse to see
+its recorded frame, Mouse, Office · Desk, **Found it** and Move item. Follow with
+Last seen, description and Location history. Keep the place itself on the
+navigation stack. Preserve the source tab, query, filters and scroll position.
+Do not also push the item. For a subsequent task, keep the selected item's ID
+until the task completes. Use one presentation at a time.
+
+**Fixtures.** Set `"expectSheet": "item-detail"` and keep `expectPages` equal to
+the source stack. Use `"expectSheet": null` for the Close fixture. The UIKit
+runner checks the native presentation, renders a phone-width preview and
+replays the dismissal callback after dismissing the desktop sheet.
+
+**Verify on device.** Test opening from a scrolled list, cancelling a partial
+downward swipe, completing dismissal, closing with × and immediately opening
+another item. A cancelled swipe keeps the selection. Both exits clear it once
+and leave the original page stack intact. Check long names, missing media,
+large text and the final row at narrow and wide widths. MatchCanvas previews
+the sheet content. Check detent height, gestures and the system grabber in
+UIKit. MatchUIKit currently scrolls `Sheet.foot` with the body.
+
+See Apple’s [Sheets](https://developer.apple.com/design/human-interface-guidelines/sheets)
+and [Materials](https://developer.apple.com/design/human-interface-guidelines/materials).
+
+### Floating detail headers
+
+Use this header on a pushed detail page. For a selection presented over its
+collection, follow [Full-height detail sheets](#full-height-detail-sheets).
+
+Over a photo or other full-width media, use a transparent row with three separate
+surfaces. Place Back on the leading edge, a compact title pill in the center, and
+the primary menu or action on the trailing edge. Leave the image visible between them.
+Use equal 44 pt buttons and symmetric insets so the title stays centered. Give each
+button an accessible label. Mark the title as a heading and size the pill to its text.
+
+This heading is a narrow exception to **glass-untouchable**. It identifies the
+content underneath and needs no tap action. Keep the surrounding row clear
+(**design audit: layered-glass-header**). For a plain detail page without media,
+use the standard title without a glass pill.
+
+Keep the photo and descriptive text on a continuous content surface. Use
+dividers for navigation rows such as history. Reserve glass for controls
+that float over content. Show a grabber only on a sheet people can resize.
+A single editing action uses a pencil. An ellipsis opens a menu.
+See Apple’s [Materials](https://developer.apple.com/design/human-interface-guidelines/materials)
+and [Sheets](https://developer.apple.com/design/human-interface-guidelines/sheets) guidance.
+
+## Navigation and layout checks
+
+For each route, replay its opening tap and set `expectPages` to the ordered native
+page IDs, for example `["detail", "history.1"]`. Use `[]` for a root. The build
+checks the stack and back bindings. The UIKit runner checks the controllers,
+pops the top controller and compares the remaining stack with the runtime.
+Include a case for each way of entering a page, including an empty library.
+
+For a push from a root with a hidden navigation bar, set `"swipe": true` on
+a fixture with one expected page. The Catalyst harness uses a test slide animator
+and a UIKit percent-driven transition. It checks alignment at 25%, 50% and 75%,
+cancels, repeats and completes. Check the system edge gesture on an iPhone too.
+
+Use `<Page layout="center">` for short content that warrants its own destination,
+such as an onboarding step. Let longer content scroll. For routine success,
+see [Feedback after an action](#feedback-after-an-action).
+List element IDs in visual order in `expectCentered`. Run the UIKit runner at
+the default width and again with `--width 420 --height 912`. It measures each
+horizontal center and the content group's vertical center inside the safe area.
+
+### Overlap audit
+
+Run `match ux-audit` on Apple silicon with Xcode to measure the visible UIKit
+page or sheet. MatchCanvas reports the same `layout-overlap` rule using DOM
+geometry. The check reports intersecting controls, icons and text covered by
+a later element. Give each important element a stable ID so the report names
+both sides and includes the overlap size.
+
+A thumbnail can extend over a photo. Keep it clear of playback controls, time
+labels and Close. Test both still and video fixtures. For overlays, give the
+positioning stack an explicit width or `fill`. Put controls and the overlapping
+thumbnail on separate edges. Only add a grabber through the system sheet.
+
+The default UIKit probe uses 390 pt. Add `"auditWidths": [320, 420]` to the
+fixture to replay it at extra widths. MatchApps strict screenshots also run
+the narrow and wide Canvas presets for these fixtures. The check uses rectangles
+and tolerates a one-point edge intersection. It ignores parent-child containment
+and allows scrollable rows to pass under a fixed footer when they can fully
+clear it. Check transparent artwork, animation and actual taps on the device.
+
+## Search and cancellation
+
+Use `<Screen search={…}>` for navigation search. Let the system manage placement,
+focus and cancellation. Use an inline `<Input kind="search">` when the field belongs
+to scrolling content, such as an inventory below a branded heading.
+
+- **Cancel search** ends the search session. In an active inline search, place a separate
+  circular `xmark` button on the trailing side of the capsule (right in English).
+  Give it a 44 pt target, align its center with the field and leave about 10 pt
+  between the two surfaces. Label it “Cancel search” for VoiceOver.
+- Show Cancel as soon as editing begins, even with an empty query. Keep it available
+  while filtering results. Cancel clears the query, dismisses the keyboard and restores
+  the current collection with its filters intact. Hide it when search is idle.
+- **Clear text** only erases the query and keeps the field focused. If needed, use
+  a small inline clear control for this action. Avoid two identical X buttons.
+- Use one material per control. Give an input inside a glass capsule a transparent
+  background. Keep its ID and position in the view tree stable while editing.
+- Include idle, focused-empty, typed and cancelled states in tests. Verify keyboard
+  clearance, focus retention and VoiceOver labels. Document a specific usability
+  or platform reason for departing from the default placement.
+
+When implementing inline search, animate the capsule and the trailing Cancel
+button together on focus and dismissal. Use `transition="push-trailing"` on
+Cancel. Avoid replaying the animation on each keystroke. Respect Reduce Motion.
+
+The **search-cancel-placement** design audit flags a Cancel action inside a glass
+search field. An inline Clear action that preserves focus is valid.
+
 ## Controls
 
 - Menus, pickers, toggles, date pickers and text fields are the system's: use the JSX primitive, not
@@ -104,11 +313,11 @@ Rules:
   page, never as a button on every row.
 - Every node key the JSX runtime emits is decoded by Swift Codable, the iOS JSC walk and Kotlin, and
   used by both renderers **(lint: packages/dev/wire-keys.mjs)**.
-- Feedback for a finished action is a toast or the changed screen, not an alert.
+- Follow [Feedback after an action](#feedback-after-an-action) for completed tasks.
 
 ## Navigation, tabs & transitions
 
-- **Pages are pushed, never swapped (`match jsx` refuses it, rule `page-swap`)**: everything a person opens and comes back from is a `<Page>` over the screen, opened with `usePages`. The platform slides it in and out, gives it its swipe or predictive back, and keeps the scroll place of the page below.
+- **Pages are pushed, never swapped (`match jsx` refuses it, rule `page-swap`)**: open hierarchical destinations with `usePages` and `<Page>`. The platform animates the push, handles swipe or predictive back and preserves the scroll position below. For contextual inspection, use a [full-height detail sheet](#full-height-detail-sheets).
   ```tsx
   const nav = usePages<{ settings: void; trail: { id: string } }>();
   <Screen title={lit('Trails')} pages={nav.pages({
@@ -153,6 +362,15 @@ These checks compare rendered nodes. They cannot measure pixel movement or repro
 
 ### Keyboard clearance
 
-On Apple silicon with Xcode, `match ux-audit` also runs the native **keyboard-overlap** check. Include fixtures with the root or pushed page's footer editor visible. Match lays out that footer in the UIKit page controller, sends keyboard frame changes for 320 and 390 pt keyboards and dismissal, and fails if an editor extends below the visible area. The test runs without a keystroke or model update. A field needs to move as soon as the keyboard appears.
+On Apple silicon with Xcode, `match ux-audit` runs **keyboard-overlap** on visible
+body and footer editors, pushed pages and sheets. It simulates editing notifications
+and 320 pt and 390 pt keyboard frames in UIKit. A focused field must remain above the
+keyboard and any fixed footer. For a multiline field taller than the available space,
+keep the caret visible. Check real typing, keyboard dismissal, floating keyboards and
+Android IME behavior on device.
 
-This probe covers fixed footer fields. Check scroll-to-focus in the body, sheet presentations, floating keyboards and Android IME behavior on device.
+### Match the glass appearance to the screen
+
+Declare the appearance at the root before adding any glass. A dark fill alone does not select dark materials. Use `<Screen scheme="dark" bg="#0d0d10">` with `<match-glass theme="dark" data-theme="dark">` and CSS `color-scheme: dark`. Set all three to light for a light page. Use system appearance only with adaptive fills. Use one standard glass material. Never cover it with a second tint to fix contrast.
+
+Check the inactive tab labels, search field and trailing cancel control in both device appearances. Recheck pushed pages and sheets. Run wire lint on fixtures and check rendered glass after switching themes. Static checks cover strongly light or dark opaque hex roots. Images, adaptive tokens and mixed gradients need visual review.

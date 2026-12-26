@@ -507,13 +507,13 @@ export interface MatchTabItemWire {
 export interface MatchPageWire {
   id: string;
   tt?: MatchTextWire;
-  tm?: 'large' | 'inline';
+  tm?: 'large' | 'inline' | 'floating';
   tb?: MatchToolbarWire;
   bg?: string;
   bleed?: boolean;
   back?: string;
   rf?: string;
-  lay?: 'scroll' | 'list' | 'form' | 'fit';
+  lay?: 'scroll' | 'list' | 'form' | 'fit' | 'center';
   zm?: string;
   body: MatchNodeWire[];
   foot?: MatchNodeWire[];

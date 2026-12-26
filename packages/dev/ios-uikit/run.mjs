@@ -102,7 +102,7 @@ for (const name of which === 'both' ? ['uikit', 'swiftui'] : [which]) {
   const dir = path.join(out, name)
   fs.mkdirSync(dir, { recursive: true })
   const spec = path.join(runDir, name + '-spec.json')
-  fs.writeFileSync(spec, JSON.stringify({ find: opt('find', undefined), bundle: app, out: dir, width: 390, height: 844,
+  fs.writeFileSync(spec, JSON.stringify({ find: opt('find', undefined), bundle: app, out: dir, width: Number(opt('width',390)), height: Number(opt('height',844)),
     cases: cases.map((c) => ({
       name: c.name, facts: JSON.stringify(c.facts ?? {}),
       taps: name === 'uikit' ? (c.nativeTaps ?? (c.strictTaps ? c.taps?.map(tapPair) : undefined)) : undefined,
@@ -110,7 +110,7 @@ for (const name of which === 'both' ? ['uikit', 'swiftui'] : [which]) {
       clock: c.strictTaps ? (c.clock ?? 0) : undefined,
       drive: c.drive, scrollY: c.scrollY,
       expect: c.expect ?? (c.strictTaps ? c.expectText : undefined),
-      expectFits: c.expectFits,
+      expectFits: c.expectFits, expectCentered: c.expectCentered, expectPages: c.expectPages, expectSheet: c.expectSheet ?? undefined, swipe: c.swipe,
       fast: name === 'uikit' && c.strictTaps === true && argv.includes('--fast'),
       wait: opt('wait', undefined) && Number(opt('wait')),
     })) }))
@@ -122,6 +122,10 @@ for (const name of which === 'both' ? ['uikit', 'swiftui'] : [which]) {
   }
   const rep = JSON.parse(fs.readFileSync(path.join(dir, 'report.json'), 'utf8'))
   if (rep.length !== cases.length || rep.some((e, i) => e.name !== cases[i].name)) { failed = true; console.error("Fixture report does not match requested cases") }
+  for (const e of rep) if (name === 'uikit' && e.layoutErrors?.length) {
+    failed = true
+    console.error('FAIL ' + e.name + ': ' + e.layoutErrors.join(' | '))
+  }
   // Every native control that was operated must have reached the JS runtime as an action.
   for (const e of rep) if (name === 'uikit' && e.driven && (e.driven.some((d) => d.startsWith('lost')) || e.actions.length < e.driven.length)) { failed = true; console.error('FAIL ' + e.name + ': ' + e.driven.length + ' controls driven, ' + e.actions.length + ' actions received') }
   // `expect`: label texts that must be on screen once the case has run.

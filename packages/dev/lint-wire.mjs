@@ -14,6 +14,7 @@ import path from 'node:path';
 import { tapPair } from './fixture-taps.mjs';
 import vm from 'node:vm';
 import { isMain } from '../config/index.mjs';
+import { glassIssue } from './glass-theme.mjs';
 import { parseCanvas } from './web/canvas.js';
 
 const BAD_TEXT = /(\[object [A-Za-z]+\]|\bNaN\b|\bundefined\b|\bInfinity\b)/;
@@ -38,6 +39,8 @@ export function lintWire({ bundlesDir, fixturesDir, screens }) {
 
   let labels;
   function checkScreen(screen, fixture, label) {
+    const mismatch = glassIssue(screen);
+    if (mismatch) issues.push(label + ' ' + mismatch);
     labels = fixture.expectText?.length ? new Set() : undefined;
     // Hand-built MatchVector paths bypass the SVG compiler. UIKit skips the
     // entire illustration when MUVector.valid rejects one path or a budget.
@@ -127,7 +130,7 @@ export function lintWire({ bundlesDir, fixturesDir, screens }) {
     if (typeof obj.vec === 'string' && (!vecs || !(obj.vec in vecs))) {
       issues.push(`${loc}.vec: missing vector "${obj.vec}" in screen.vecs`);
     }
-    for (const k of ['lead', 'peek', 'body', 'foot', 'head', 'back', 'dialog', 'sheet', 'tb', 'pg', 'tabs', 'c', 'items', 'actions', 'label', 'title', 'hd', 'ft', 'ph', 'cm', 'sw', 'pop', 'as', 'l', 't', 'b']) {
+    for (const k of ['lead', 'peek', 'body', 'foot', 'head', 'tt', 'back', 'dialog', 'sheet', 'tb', 'pg', 'tabs', 'c', 'items', 'actions', 'label', 'title', 'hd', 'ft', 'ph', 'cm', 'sw', 'pop', 'as', 'l', 't', 'b']) {
       if (obj[k] !== undefined && obj[k] !== null && typeof obj[k] === 'object') {
         walkWire(obj[k], `${loc}.${k}`, vecs);
       }

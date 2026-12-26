@@ -7,6 +7,40 @@ import SwiftUI
 // screenshot per case. Built twice from this file: the SwiftUI-free MatchUIKit host, and (MATCH_WITH_SWIFTUI)
 // the SwiftUI MatchAppHost as the visual reference.
 
+#if !MATCH_WITH_SWIFTUI
+// Catalyst lacks the iPhone edge gesture. Drive an interactive UIKit pop with
+// a deterministic slide and forward both lifecycle callbacks to the real host.
+@MainActor final class SwipeProbe: NSObject, UINavigationControllerDelegate, UIViewControllerAnimatedTransitioning {
+    let driver = UIPercentDrivenInteractiveTransition()
+    let host: MUAppHostController
+    init(_ host: MUAppHostController) { self.host = host }
+    func navigationController(_ nav: UINavigationController, willShow vc: UIViewController, animated: Bool) {
+        host.navigationController(nav, willShow: vc, animated: animated)
+    }
+    func navigationController(_ nav: UINavigationController, didShow vc: UIViewController, animated: Bool) {
+        host.navigationController(nav, didShow: vc, animated: animated)
+    }
+    func navigationController(_ nav: UINavigationController, animationControllerFor op: UINavigationController.Operation,
+                              from: UIViewController, to: UIViewController) -> UIViewControllerAnimatedTransitioning? { self }
+    func navigationController(_ nav: UINavigationController, interactionControllerFor animator: UIViewControllerAnimatedTransitioning) -> UIViewControllerInteractiveTransitioning? { driver }
+    func transitionDuration(using context: UIViewControllerContextTransitioning?) -> TimeInterval { 0.4 }
+    func animateTransition(using context: UIViewControllerContextTransitioning) {
+        let from = context.view(forKey: .from)!, to = context.view(forKey: .to)!
+        let initial = from.frame
+        to.frame = context.finalFrame(for: context.viewController(forKey: .to)!)
+        context.containerView.insertSubview(to, belowSubview: from)
+        UIView.animate(withDuration: transitionDuration(using: context), delay: 0, options: .curveLinear) {
+            from.frame = initial.offsetBy(dx: initial.width, dy: 0)
+        } completion: { _ in
+            let done = !context.transitionWasCancelled
+            if !done { to.removeFromSuperview() }
+            context.completeTransition(done)
+            from.frame = initial
+        }
+    }
+}
+#endif
+
 struct HarnessCase: Decodable {
     let name: String
     let facts: String
@@ -17,8 +51,12 @@ struct HarnessCase: Decodable {
     let scrollY: Double?
     let wait: Double?
     let fast: Bool?
+    let swipe: Bool?
     let expect: [String]?
     let expectFits: [String]?
+    let expectCentered: [String]?
+    let expectPages: [String]?
+    let expectSheet: String?
 }
 
 struct HarnessSpec: Decodable {
@@ -80,8 +118,18 @@ struct HarnessSpec: Decodable {
             let fast = c.fast == true && c.drive != true
             if !fast { await pause(c.wait ?? 0.7) }
             for t in c.taps ?? [] where t.count >= 1 {
+                let wasPresenting = root.presentedViewController != nil
                 tap(t[0], t.count > 1 ? t[1] : "")
-                if !fast { await pause(c.wait ?? 0.9) }
+                if !fast {
+                    await pause(c.wait ?? 0.9)
+                    if wasPresenting || root.presentedViewController != nil {
+                        for _ in 0..<24 {
+                            guard let p = root.presentedViewController,
+                                  p.isBeingPresented || p.isBeingDismissed || p.transitionCoordinator != nil else { break }
+                            await pause(0.05)
+                        }
+                    }
+                }
             }
             #if !MATCH_WITH_SWIFTUI
             if let host = root as? MUAppHostController {
@@ -100,19 +148,167 @@ struct HarnessSpec: Decodable {
                 await pause(0.4)
             }
             var entry: [String: Any] = ["name": c.name, "firstMs": first]
+            #if !MATCH_WITH_SWIFTUI
+            var errors = [String]()
+            func activeNav(_ vc: UIViewController) -> UINavigationController? {
+                if let tab = vc as? UITabBarController, let active = tab.selectedViewController { return activeNav(active) }
+                if let nav = vc as? UINavigationController { return nav }
+                return vc.children.compactMap { activeNav($0) }.first
+            }
+            if let host = root as? MUAppHostController, c.expectPages != nil || c.expectSheet != nil {
+                let presented = root.presentedViewController as? MUSheetController
+                let expectedSheet = host.model.screen?.sheet?.id
+                if presented?.sheet.id != expectedSheet || (c.expectSheet != nil && expectedSheet != c.expectSheet) {
+                    errors.append("Unexpected sheet. Runtime \(String(describing: expectedSheet)), UIKit \(String(describing: presented?.sheet.id))")
+                }
+                if let p = presented, let sp = p.sheetPresentationController, c.expectSheet != nil {
+                    entry["sheet"] = p.sheet.id
+                    if p.sheet.detents == [.large] && sp.detents.map(\.identifier) != [.large] {
+                        errors.append("Expected a large native detent")
+                    }
+                }
+            }
+            if let expected = c.expectPages {
+                let nav = activeNav(root)
+                let ids = nav?.viewControllers.dropFirst().compactMap { ($0 as? MUScreenController)?.pageId } ?? []
+                entry["pages"] = ids
+                if ids != expected { errors.append("Expected pages \(expected), rendered \(ids)") }
+            }
+            func namedView(_ v: UIView, _ id: String) -> UIView? {
+                guard !v.isHidden, v.alpha > 0 else { return nil }
+                if v.accessibilityIdentifier == id { return v }
+                for child in v.subviews { if let found = namedView(child, id) { return found } }
+                return nil
+            }
+            var centers = [String: Double]()
+            for id in c.expectCentered ?? [] {
+                guard let v = namedView(root.view, id) else { errors.append("Missing centered view " + id); continue }
+                let x = v.convert(v.bounds, to: root.view).midX
+                centers[id] = x
+                if abs(x - spec.width / 2) > 1 { errors.append("\(id) center \(x) should be \(spec.width / 2)") }
+            }
+            if let top = activeNav(root)?.topViewController as? MUScreenController, top.spec.centerContent,
+               let first = c.expectCentered?.first, let last = c.expectCentered?.last,
+               let start = namedView(top.view, first), let end = namedView(top.view, last) {
+                let mid = (start.convert(start.bounds, to: top.view).minY + end.convert(end.bounds, to: top.view).maxY) / 2
+                let target = top.view.bounds.inset(by: top.view.safeAreaInsets).midY
+                entry["verticalCenter"] = mid
+                entry["targetCenter"] = target
+                if abs(mid - target) > 2 { errors.append("Vertical center \(mid) should be \(target)") }
+            }
+            entry["centers"] = centers
+            entry["layoutErrors"] = errors
+            #endif
             if c.drive == true { entry["controls"] = controls(window) }
             if c.drive == true {
                 entry["driven"] = drive(root.view)
                 await pause(0.6)
             }
             if let want = c.expect {
-                let have = labels(window)
+                let have = c.expectSheet != nil ? labels(root.presentedViewController?.view ?? window) : labels(window)
                 entry["missing"] = want.filter { w in !have.contains(w) }
             }
             if let want = c.expectFits {
                 entry["unfitted"] = want.filter { !fits(window, $0) }
             }
             shot(c.name)
+            #if !MATCH_WITH_SWIFTUI
+            if let p = root.presentedViewController as? MUSheetController, c.expectSheet != nil {
+                // Catalyst presents a desktop-sized panel in another window.
+                // Also render the same sheet body at the requested phone width.
+                let preview = MUSheetController(sheet: p.sheet, ctx: p.ctx, fallbackBg: nil)
+                container.addChild(preview)
+                preview.view.frame = CGRect(x: 0, y: 58, width: spec.width, height: spec.height - 58)
+                preview.view.layer.cornerRadius = 36
+                preview.view.layer.cornerCurve = .continuous
+                preview.view.clipsToBounds = true
+                container.view.addSubview(preview.view)
+                preview.didMove(toParent: container)
+                preview.view.layoutIfNeeded()
+                await pause(0.15)
+                shot(c.name)
+                preview.willMove(toParent: nil)
+                preview.view.removeFromSuperview()
+                preview.removeFromParent()
+            }
+            if c.expectSheet == nil, let expected = c.expectPages, !expected.isEmpty, let nav = activeNav(root),
+               let host = root as? MUAppHostController {
+                // Exercise UIKit's own pop and require the runtime stack to follow it.
+                if c.swipe == true, let from = nav.topViewController as? MUScreenController {
+                    let bar = nav.navigationBar
+                    let anchor = bar.convert(bar.bounds, to: from.view)
+                    let tabs = nav.tabBarController?.tabBar
+                    let oldMask = tabs?.mask
+                    let oldHeaderMask = bar.mask
+                    let original = nav.delegate
+                    var frames = [[String: Double]]()
+                    for cancel in [true, false] {
+                        let probe = SwipeProbe(host)
+                        nav.delegate = probe
+                        guard nav.popViewController(animated: true) === from else {
+                            errors.append("Cannot start interactive pop")
+                            break
+                        }
+                        await pause(0.08)
+                        for fraction in [0.25, 0.5, 0.75] {
+                            probe.driver.update(fraction)
+                            await pause(0.1)
+                            let header = from.view.subviews.first { $0.accessibilityIdentifier == "match.swipe.header" } ?? bar
+                            let layer = header.layer.presentation() ?? header.layer
+                            let page = from.view.layer.presentation() ?? from.view.layer
+                            let position = layer.convert(layer.bounds, to: page)
+                            let x = page.convert(page.bounds, to: window.layer.presentation() ?? window.layer).minX
+                            frames.append(["progress": fraction, "pageX": x, "dx": position.minX - anchor.minX, "dy": position.minY - anchor.minY])
+                            if let tabs, tabs.mask === oldMask && !tabs.isHidden && tabs.alpha > 0 {
+                                errors.append("Tabs can obscure the outgoing footer at \(fraction)")
+                            }
+                            if !cancel { shot(c.name + "-swipe-" + String(Int(fraction * 100))) }
+                            if abs(x - fraction * anchor.width) > 3 { errors.append("Pop progress mismatch at \(fraction): \(x)") }
+                            if abs(position.minX - anchor.minX) > 1 || abs(position.minY - anchor.minY) > 1 {
+                                errors.append("Header drift at \(fraction): \(position) vs \(anchor)")
+                            }
+                        }
+                        if cancel { probe.driver.cancel() } else { probe.driver.finish() }
+                        await pause(0.65)
+                        nav.delegate = original
+                        if from.view.subviews.contains(where: { $0.accessibilityIdentifier == "match.swipe.header" }) {
+                            errors.append("Transition header left behind")
+                        }
+                        if bar.mask !== oldHeaderMask || tabs?.mask !== oldMask {
+                            errors.append("Navigation controls still masked after swipe")
+                        }
+                        if cancel {
+                            let restored = bar.convert(bar.bounds, to: from.view)
+                            if abs(restored.minX - anchor.minX) > 1 || abs(restored.minY - anchor.minY) > 1 {
+                                errors.append("Header shifted after cancellation")
+                            }
+                            entry["afterCancel"] = host.model.screen?.pages?.map(\.id) ?? []
+                            if nav.topViewController !== from || nav.isNavigationBarHidden ||
+                               host.model.screen?.pages?.map(\.id) != expected {
+                                errors.append("Cancelled swipe did not restore the original page")
+                                break
+                            }
+                            shot(c.name + "-cancel")
+                        } else {
+                            if !nav.isNavigationBarHidden { errors.append("Root navigation bar is visible") }
+                            shot(c.name + "-pop")
+                        }
+                    }
+                    nav.delegate = original
+                    entry["swipeFrames"] = frames
+                    entry["layoutErrors"] = errors
+                } else {
+                    nav.popViewController(animated: false)
+                    await pause(0.08)
+                }
+                let after = host.model.screen?.pages?.map(\.id) ?? []
+                entry["afterPop"] = after
+                if after != Array(expected.dropLast()) {
+                    errors.append("Native pop left pages \(after)")
+                    entry["layoutErrors"] = errors
+                }
+            }
+            #endif
             if let f = spec.find { entry["found"] = find(window, f) }
             if let p = root.presentedViewController {
                 var d = String(describing: type(of: p))
@@ -121,9 +317,27 @@ struct HarnessSpec: Decodable {
                 d += " frame=\(p.view.frame) labels=\(labels(p.view).prefix(8))"
                 entry["presented"] = d
                 let r = UIGraphicsImageRenderer(bounds: p.view.bounds)
-                let img = r.image { ctx in p.view.layer.render(in: ctx.cgContext) }
+                let img = r.image { _ in p.view.drawHierarchy(in: p.view.bounds, afterScreenUpdates: true) }
                 try? img.pngData()?.write(to: URL(fileURLWithPath: spec.out + "/" + c.name + "-presented.png"))
             }
+            #if !MATCH_WITH_SWIFTUI
+            if c.expectSheet != nil, let host = root as? MUAppHostController,
+               let p = host.presentedViewController as? MUSheetController, let pc = p.presentationController {
+                // Programmatic dismissal does not issue the swipe callback.
+                // Replay that callback explicitly after the native dismissal.
+                let delegate = pc.delegate
+                p.dismiss(animated: false)
+                await pause(0.1)
+                delegate?.presentationControllerDidDismiss?(pc)
+                await pause(0.12)
+                let ids = host.model.screen?.pages?.map(\.id) ?? []
+                if host.model.screen?.sheet != nil || host.presentedViewController != nil || ids != (c.expectPages ?? ids) {
+                    errors.append("Dismissal did not restore the source stack")
+                }
+                entry["afterDismiss"] = ids
+                entry["layoutErrors"] = errors
+            }
+            #endif
             entry["actions"] = log
             entry["views"] = count(window)
             report.append(entry)

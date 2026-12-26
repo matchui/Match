@@ -1467,6 +1467,14 @@ body {
   -webkit-appearance: none;
   appearance: none;
 }
+/* Match UIKit's unthemed MUField. Explicit wire colors and sizes still win. */
+.match-root[data-platform="ios"] .m-input-box {
+  background: color-mix(in srgb, var(--m-ink) 8%, transparent);
+  padding: 12px;
+  min-height: 44px;
+}
+.match-root[data-platform="ios"] .m-input-el { font: 400 16px/20px var(--font-sans); }
+.match-root[data-platform="ios"] .m-input-box.m-input-multi { min-height: 84px; }
 .m-input-el::-webkit-search-decoration,
 .m-input-el::-webkit-search-cancel-button { -webkit-appearance: none; }
 /* UIKit's placeholderText: label at 30%. */
@@ -2094,3 +2102,5 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.m-native-tabs button .m-icon { color: inherit; }

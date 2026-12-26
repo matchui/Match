@@ -47,3 +47,30 @@ test('the source: a back button that comes and goes by page', () => {
   assert.equal(found('<Page>("home")', "() => emit('close')"), 0);
   assert.equal(found('<Page>("home")', 'isAndroid ? leave : undefined'), 0);
 });
+
+test('a custom Back action cannot hide a swap by dropping tabs or keeping the title', () => {
+  const home = { ...list, tab: 'items' };
+  const fake = { ...list, body: [...detail.body, {t: 'button', a: '@back'}] };
+  assert.equal(swapped(home, fake), 'swap');
+  assert.equal(swapped(fake, home), 'swap');
+  assert.equal(swapped(home, {...fake, tab: 'places'}), null);
+  assert.equal(sourceSwaps('setStack([...stack, page]); setPage(p); return <Screen />').length, 1);
+  assert.deepEqual(sourceSwaps('nav.push("detail"); return <Screen pages={pages} />'), []);
+});
+
+test('fixture contracts require actual page IDs and native back bindings', () => {
+  const cases = [{name: 'detail', taps: [['open']], expectPages: ['detail']}];
+  const pushed = {...list, pg: [{id: 'detail', body: detail.body, back: '@pop'}]};
+  assert.deepEqual(pageSwaps(bundle(list, {open: pushed}), cases), []);
+  assert.match(pageSwaps(bundle(list, {open: detail}), cases)[0], /expected native pages/);
+  assert.match(pageSwaps(bundle(list, {open: {...list, pg: [{id:'detail'}]}}), cases)[0], /back action/);
+});
+
+test('a detail sheet retains the source stack and a closed sheet must be absent', () => {
+  const selected = { ...list, sheet: { id: 'item-detail', body: detail.body, dismiss: 'close' } };
+  const detailCase = { name: 'item', taps: [['open']], expectPages: [], expectSheet: 'item-detail' };
+  const app = bundle(list, {open: selected, close: list});
+  assert.deepEqual(pageSwaps(app, [detailCase, {name: 'closed', taps: [['open'], ['close']], expectSheet: null}]), []);
+  assert.match(pageSwaps(bundle(list, {}), [detailCase])[0], /expected sheet item-detail/);
+  assert.match(pageSwaps(app, [{...detailCase, expectSheet: null}])[0], /expected sheet null/);
+});

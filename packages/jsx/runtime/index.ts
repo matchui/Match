@@ -1,3 +1,4 @@
+import { fixedGlassScheme } from './glass-theme.mjs';
 // Match JSX micro-runtime: React-like hooks (useState, useReducer, useMemo, useRef) +
 // declarative JSX compilation directly to Match UI v1 wire JSON.
 //
@@ -2658,6 +2659,10 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
           if (tab !== undefined) screen.tab = tab;
           if (tabAction) screen.ta = tabAction;
           if (widget) screen.widget = widget;
+          if (!scheme && bg) {
+            const inferred = fixedGlassScheme(screen);
+            if (inferred) screen.scheme = inferred;
+          }
           for (const [path, scope] of ctx.scopes) {
             if (!scope.visited) {
               cleanupScope(ctx, scope);

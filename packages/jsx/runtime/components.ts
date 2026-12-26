@@ -204,7 +204,7 @@ export const Screen = '__screen__' as unknown as Primitive<{
 export const Page = '__page__' as unknown as Primitive<{
   id: string;
   title?: TextProp;
-  titleMode?: 'large' | 'inline';
+  titleMode?: 'large' | 'inline' | 'floating';
   toolbar?: { lead?: Child; trail?: Child; bottom?: Child };
   bg?: string;
   bleed?: boolean;
@@ -213,7 +213,7 @@ export const Page = '__page__' as unknown as Primitive<{
   onBack: () => void;
   onRefresh?: () => void;
   /** As on Screen: "fit" gives the body the page's own height (a chat with its own Scroll). */
-  layout?: ScreenLayout;
+  layout?: ScreenLayout | 'center';
   zoomId?: string;
   foot?: Child;
   children?: Child;

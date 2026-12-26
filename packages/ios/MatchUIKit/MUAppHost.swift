@@ -22,6 +22,9 @@ struct MUPageSpec: Equatable {
     var bleed = false
     var title: String?
     var largeTitle = false
+    var hidesNavigationBar: Bool { id.isEmpty && title == nil && toolbar == nil && search == nil }
+    var floatingTitle = false
+    var centerContent = false
     var toolbar: MatchToolbar?
     var search: MatchSearch?
     var refresh: String?
@@ -66,6 +69,9 @@ struct MUPageSpec: Equatable {
         p.bleed = pg.bleed == true
         p.title = pg.title?.renderedString ?? ""
         p.largeTitle = pg.titleMode == "large"
+        p.centerContent = pg.layout == "center"
+        p.floatingTitle = pg.titleMode == "floating"
+        if p.floatingTitle { p.barOver = 1 }
         p.toolbar = pg.toolbar
         p.refresh = pg.refreshAction
         switch pg.layout {
@@ -75,6 +81,69 @@ struct MUPageSpec: Equatable {
         default: break
         }
         return p
+    }
+}
+
+// Track focus separately from the keyboard frame. Next, typing and live updates
+// can move the active input without a keyboard notification.
+@MainActor private final class MUKeyboardFocus: NSObject {
+    private weak var field: UIView?
+    private weak var root: UIView?
+    private weak var footer: UIView?
+    private weak var header: UIView?
+    var inset: CGFloat = 0
+    private var revealing = false
+
+    func observe(_ root: UIView, footer: UIView? = nil, header: UIView? = nil) {
+        self.root = root
+        self.footer = footer
+        self.header = header
+        for name in [UITextField.textDidBeginEditingNotification, UITextView.textDidBeginEditingNotification,
+                     UITextField.textDidChangeNotification, UITextView.textDidChangeNotification,
+                     UITextField.textDidEndEditingNotification, UITextView.textDidEndEditingNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(edit(_:)), name: name, object: nil)
+        }
+    }
+
+    @objc private func edit(_ note: Notification) {
+        guard let input = note.object as? UIView, let root, input.isDescendant(of: root) else { return }
+        if note.name == UITextField.textDidEndEditingNotification || note.name == UITextView.textDidEndEditingNotification {
+            if field === input { field = nil }
+            return
+        }
+        field = input
+        reveal()
+    }
+
+    func reveal() {
+        guard !revealing, inset > 0, let root, let field, field.isDescendant(of: root) else { return }
+        revealing = true
+        defer { revealing = false }
+        var top = root.safeAreaInsets.top
+        var bottom = root.bounds.maxY - root.safeAreaInsets.bottom - inset
+        if let header, !header.isHidden { top = max(top, header.frame.maxY) }
+        if let footer, !footer.isHidden { bottom = min(bottom, footer.frame.minY) }
+        var parent = field.superview
+        while let v = parent, v !== root {
+            parent = v.superview
+            guard let sc = v as? UIScrollView, sc.isScrollEnabled, !sc.isDragging else { continue }
+            let insets = sc.adjustedContentInset
+            let minY = -insets.top
+            let maxY = sc.contentSize.height + insets.bottom - sc.bounds.height
+            guard maxY > minY else { continue }
+            let viewport = sc.convert(sc.bounds.inset(by: insets), to: root)
+            let lo = max(top, viewport.minY), hi = min(bottom, viewport.maxY)
+            guard hi > lo else { continue }
+            var rect = field.convert(field.bounds, to: root)
+            if rect.height > hi - lo, let text = field as? UITextView, let end = text.selectedTextRange?.end {
+                rect = text.convert(text.caretRect(for: end), to: root)
+            }
+            let pad = max(0, min(8, (hi - lo - rect.height) / 2))
+            let dy = rect.minY < lo + pad ? rect.minY - lo - pad : max(0, rect.maxY - hi + pad)
+            if abs(dy) > 0.5 {
+                sc.contentOffset.y = min(maxY, max(minY, sc.contentOffset.y + dy))
+            }
+        }
     }
 }
 
@@ -94,6 +163,7 @@ struct MUPageSpec: Equatable {
     private var footCol: MUColumn!
     private var table: MUTableBox?
     private var scrollBucket = -1
+    private let focusTracker = MUKeyboardFocus()
     private var keyboardInset: CGFloat = 0
     private var toolbarKey: MatchToolbar?
     private var barBack: String?
@@ -132,6 +202,7 @@ struct MUPageSpec: Equatable {
         footCol = MUColumn(ctx: ctx, container: footBox)
         footCol.spacing = 8
         footCol.alignX = 0.5
+        focusTracker.observe(view, footer: footBox, header: headBox)
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardChanged(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
         apply()
@@ -148,6 +219,7 @@ struct MUPageSpec: Equatable {
         }
         guard keyboardInset != overlap else { return }
         keyboardInset = overlap
+        focusTracker.inset = overlap
         // A footer field can focus without a model update. Reposition the
         // actual footer and fitted content in the keyboard's animation.
         let duration = (n.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? 0
@@ -156,6 +228,7 @@ struct MUPageSpec: Equatable {
             self.layoutContent()
             self.scroll.verticalScrollIndicatorInsets.bottom = overlap
             self.table?.table?.contentInset.bottom = overlap
+            self.focusTracker.reveal()
         }
     }
 
@@ -258,6 +331,31 @@ struct MUPageSpec: Equatable {
     private func applyChrome() {
         let s = spec
         if navigationItem.title != s.title { navigationItem.title = s.title }
+        navigationItem.backButtonDisplayMode = .minimal
+        if s.floatingTitle, let title = s.title {
+            if navigationItem.titleView?.accessibilityLabel != title {
+                let label = UILabel()
+                label.text = title
+                label.font = .preferredFont(forTextStyle: .headline)
+                label.textAlignment = .center
+                let effect: UIVisualEffect
+                if #available(iOS 26.0, *) { effect = UIGlassEffect() }
+                else { effect = UIBlurEffect(style: .systemThinMaterial) }
+                let pill = UIVisualEffectView(effect: effect)
+                pill.frame = CGRect(x: 0, y: 0, width: min(220, ceil(label.intrinsicContentSize.width) + 32), height: 38)
+                pill.clipsToBounds = true
+                pill.layer.cornerRadius = 19
+                pill.isAccessibilityElement = true
+                pill.accessibilityLabel = title
+                pill.accessibilityTraits = .header
+                label.frame = pill.bounds.insetBy(dx: 12, dy: 0)
+                label.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                pill.contentView.addSubview(label)
+                navigationItem.titleView = pill
+            }
+        } else if navigationItem.titleView is UIVisualEffectView {
+            navigationItem.titleView = nil
+        }
         MUBarChrome.applyBarOver(s.barOver, to: navigationItem)
         navigationItem.largeTitleDisplayMode = s.largeTitle && !s.inlineTitleOnly ? .always : .never
         let tracked: UIScrollView? = isList ? table?.table : (s.mode == .scroll ? scroll : nil)
@@ -318,6 +416,12 @@ struct MUPageSpec: Equatable {
         layoutContent()
     }
 
+    func inputViewport(for field: UIView) -> CGRect {
+        let top = headBox.isHidden || field.isDescendant(of: headBox) ? view.safeAreaInsets.top : headBox.frame.maxY
+        let bottom = footBox.isHidden || field.isDescendant(of: footBox) ? view.bounds.maxY : footBox.frame.minY
+        return CGRect(x: 0, y: top, width: view.bounds.width, height: max(0, bottom - top))
+    }
+
     func layoutNow() {
         guard isViewLoaded else { return }
         layoutContent()
@@ -327,6 +431,7 @@ struct MUPageSpec: Equatable {
     private var sides: [CGFloat] = [0, 0]
 
     private func layoutContent() {
+        defer { focusTracker.reveal() }
         let b = view.bounds
         let safe = view.safeAreaInsets
         if sides != [safe.left, safe.right] {
@@ -354,10 +459,20 @@ struct MUPageSpec: Equatable {
             let floating = (spec.barOver ?? 0) > 0
             let adjust: UIScrollView.ContentInsetAdjustmentBehavior = floating ? .never : .always
             if scroll.contentInsetAdjustmentBehavior != adjust { scroll.contentInsetAdjustmentBehavior = adjust }
-            if scroll.contentInset.top != headH { scroll.contentInset.top = headH }
-            let bottomInset = floating ? safe.bottom + keyboardInset : keyboardInset
+            let topInset = spec.floatingTitle ? max(0, safe.top - (navigationController?.navigationBar.bounds.height ?? 44)) : headH
+            if scroll.contentInset.top != topInset { scroll.contentInset.top = topInset }
+            let bottomInset = (floating ? safe.bottom : 0) + keyboardInset + (keyboardInset > 0 ? max(0, footH + 8 - scrollCol.insets.bottom) : 0)
             if scroll.contentInset.bottom != bottomInset { scroll.contentInset.bottom = bottomInset }
             let h = scrollCol.layout(width: w, visible: scroll.bounds)
+            if spec.centerContent {
+                // Measure natural height first. Long content remains scrollable.
+                let visibleHeight = b.height - safe.top - safe.bottom - keyboardInset - footH
+                let contentHeight = h - scrollCol.insets.top - scrollCol.insets.bottom
+                let offset = max(0, (visibleHeight - contentHeight) / 2 - scrollCol.insets.top)
+                if offset > 0 {
+                    scrollCol.layout(width: scroll.bounds.width, visible: scroll.bounds, origin: CGPoint(x: 0, y: offset))
+                }
+            }
             let size = CGSize(width: w, height: h)
             if scroll.contentSize != size { scroll.contentSize = size }
             if !ctx.fxNodes.isEmpty {
@@ -373,7 +488,7 @@ struct MUPageSpec: Equatable {
             if footH > 0 { fitCol.insets.bottom = max(96, footH + 8) }
             fitCol.layout(width: w, height: fitBox.bounds.height)
         case .pinned:
-            fitBox.frame = CGRect(x: x, y: safe.top, width: w, height: max(0, b.height - safe.top - safe.bottom - footH - 8))
+            fitBox.frame = CGRect(x: x, y: safe.top, width: w, height: max(0, b.height - safe.top - safe.bottom - keyboardInset - footH - 8))
             fitCol.layout(width: w, height: fitBox.bounds.height)
         case .form, .list:
             break
@@ -461,6 +576,18 @@ struct MUPageSpec: Equatable {
     public var onSwipeDown: (() -> Void)?
     private let backdrop = MUBackdropView()
     private let scroll = UIScrollView()
+    private let focusTracker = MUKeyboardFocus()
+
+    @objc private func sheetKeyboard(_ n: Notification) {
+        guard let window = view.window else { return }
+        let end = (n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue ?? .zero
+        let frame = view.convert(end, from: window.screen.coordinateSpace)
+        let overlap = n.name == UIResponder.keyboardWillHideNotification || !frame.intersects(view.bounds)
+            ? 0 : max(0, view.bounds.maxY - frame.minY - view.safeAreaInsets.bottom)
+        focusTracker.inset = overlap
+        scroll.contentInset.bottom = overlap
+        focusTracker.reveal()
+    }
     private let titleLabel = UILabel()
     private var column: MUColumn!
 
@@ -504,6 +631,10 @@ struct MUPageSpec: Equatable {
         scroll.addSubview(titleLabel)
         column = MUColumn(ctx: ctx, container: scroll)
         column.spacing = 16
+        focusTracker.observe(view)
+        for name in [UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardWillHideNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(sheetKeyboard(_:)), name: name, object: nil)
+        }
         apply()
     }
 
@@ -556,6 +687,7 @@ struct MUPageSpec: Equatable {
 
     public override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        defer { focusTracker.reveal() }
         backdrop.frame = view.bounds
         // clear of the bars and cameras at the sides, like the screen under it
         let safe = view.safeAreaInsets
@@ -894,7 +1026,6 @@ struct MUPageSpec: Equatable {
         if nativeRoots[active] != nil { return }
         guard let nav = navs[active], let root = roots[active] else { return }
         let pages = screen.pages ?? []
-        let needsNav = screen.title != nil || screen.toolbar != nil || screen.search != nil || !pages.isEmpty
         var usesTabAccessory = false
         if #available(iOS 26.0, *), tabBar != nil, screen.footFloat == true, !screen.foot.isEmpty {
             usesTabAccessory = true
@@ -910,6 +1041,7 @@ struct MUPageSpec: Equatable {
             pageIds[active] = ids
             for p in pages {
                 let vc = existing.first { $0.pageId == p.id } ?? MUScreenController(ctx: ctx)
+                vc.hidesBottomBarWhenPushed = true
                 vc.set(.page(p, screen: screen))
                 if #available(iOS 18.0, *), let zm = p.zoomId, !zm.isEmpty {
                     vc.preferredTransition = .zoom { [weak self] _ in self?.zoomSourceView(id: zm) }
@@ -924,8 +1056,12 @@ struct MUPageSpec: Equatable {
         } else {
             for vc in existing { if let p = pages.first(where: { $0.id == vc.pageId }) { vc.set(.page(p, screen: screen)) } }
         }
-        let hide = !needsNav
-        if nav.isNavigationBarHidden != hide { nav.setNavigationBarHidden(hide, animated: false) }
+        // During a pop the runtime still describes the outgoing page. Only
+        // willShow knows the destination until the interaction settles.
+        if nav.transitionCoordinator == nil, let top = nav.topViewController as? MUScreenController,
+           nav.isNavigationBarHidden != top.spec.hidesNavigationBar {
+            nav.setNavigationBarHidden(top.spec.hidesNavigationBar, animated: false)
+        }
     }
 
     public func tabBarController(_ tabBarController: UITabBarController, shouldSelect viewController: UIViewController) -> Bool {
@@ -938,6 +1074,42 @@ struct MUPageSpec: Equatable {
         // Let UIKit complete the native tab transition whenever the screen switched synchronously,
         // avoiding the rejected-tap bounce-back on iOS 26/27 tab bars.
         return model.screen?.tab == tabKeys[i]
+    }
+
+    public func navigationController(_ nav: UINavigationController, willShow vc: UIViewController, animated: Bool) {
+        guard let screen = vc as? MUScreenController else { return }
+        let hide = screen.spec.hidesNavigationBar
+        // UIKit hides its shared bar vertically. When swiping to a barless
+        // root, carry the last rendered bar with the departing page instead.
+        // Keep UIKit in charge of the gesture, navigation stack and back action.
+        if hide, animated, let transition = nav.transitionCoordinator, transition.isInteractive,
+           let source = transition.viewController(forKey: .from) as? MUScreenController,
+           !source.pageId.isEmpty, !nav.isNavigationBarHidden,
+           nav.navigationBar.bounds.width > 0, nav.navigationBar.bounds.height > 0 {
+            let bar = nav.navigationBar
+            let image = UIGraphicsImageRenderer(bounds: bar.bounds).image { _ in
+                bar.drawHierarchy(in: bar.bounds, afterScreenUpdates: false)
+            }
+            let header = UIImageView(image: image)
+            header.isUserInteractionEnabled = false
+            header.accessibilityElementsHidden = true
+            header.accessibilityIdentifier = "match.swipe.header"
+            header.frame = nav.navigationBar.convert(nav.navigationBar.bounds, to: source.view)
+            source.view.addSubview(header)
+            let tabs = source.hidesBottomBarWhenPushed ? nav.tabBarController?.tabBar : nil
+            // Preserve the native hide animation and safe-area updates so a
+            // cancellation restores the exact original bar geometry. Avoid
+            // showing the live controls twice or revealing tabs over the footer.
+            let saved = [bar, tabs].compactMap { $0 }.map { ($0, $0.mask) }
+            for (view, _) in saved { view.mask = UIView(frame: .zero) }
+            nav.setNavigationBarHidden(true, animated: true)
+            transition.animate(alongsideTransition: nil) { _ in
+                header.removeFromSuperview()
+                for (view, mask) in saved { view.mask = mask }
+            }
+            return
+        }
+        if nav.isNavigationBarHidden != hide { nav.setNavigationBarHidden(hide, animated: animated) }
     }
 
     public func navigationController(_ nav: UINavigationController, didShow viewController: UIViewController, animated: Bool) {

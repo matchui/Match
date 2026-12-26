@@ -15,6 +15,7 @@ struct CatalystRequest: Decodable {
     let width: Double?
     let minHeight: Double?
     let keyboardAudit: Bool?
+    let overlapAudit: Bool?
     /// Large text (accessibility2), as the web renderer's `--big`.
     let big: Bool?
     let locale: String?
@@ -44,7 +45,7 @@ struct CatalystRequest: Decodable {
 
     // The gallery lays everything out in one long picture. Use the app's real
     // controller for keyboard checks, without a JS action or an extra layout pass.
-    static func keyboardIssues(_ screen: MatchScreen, window: UIWindow, width: CGFloat, theme: MUTheme) -> [String] {
+    static func layoutIssues(_ screen: MatchScreen, window: UIWindow, width: CGFloat, theme: MUTheme, keyboardAudit: Bool, overlapAudit: Bool) -> [String] {
         let ctx = MUContext()
         ctx.theme = theme
         ctx.vectors = screen.vecs ?? [:]
@@ -52,40 +53,106 @@ struct CatalystRequest: Decodable {
         let page = screen.pages?.last.map { MUPageSpec.page($0, screen: screen) }
             ?? MUPageSpec.root(screen, customBackground: false, backgroundScrollable: false)
         controller.set(page)
-        let view = controller.view!
+        let visible: UIViewController = screen.sheet.map {
+            MUSheetController(sheet: $0, ctx: ctx, fallbackBg: screen.bg) as UIViewController
+        } ?? controller
+        let view = visible.view!
         view.frame = CGRect(x: 0, y: 0, width: width, height: 844)
         window.addSubview(view)
         defer { view.removeFromSuperview() }
         view.setNeedsLayout()
         view.layoutIfNeeded()
+        let layout = overlapAudit ? layoutFrames(view) : []
+        if !keyboardAudit { return layout }
         var fields: [UIView] = []
         func walk(_ v: UIView) {
             if v.isHidden || v.alpha == 0 { return }
-            if v is UITextField || (v as? UITextView)?.isEditable == true {
+            if (v as? UITextField)?.isEnabled == true || (v as? UITextView)?.isEditable == true {
                 fields.append(v)
                 return
             }
             v.subviews.forEach(walk)
         }
         walk(view)
-        guard !fields.isEmpty else { return ["keyboard-audit: no editable field rendered"] }
+        guard !fields.isEmpty else { return layout + ["keyboard-audit: no editable field rendered"] }
         var failures: [String] = []
-        for height in [CGFloat(320), 390, 0] {
-            let keyboard = CGRect(x: 0, y: view.bounds.height - height, width: width, height: height)
-            let frame = view.convert(keyboard, to: window.screen.coordinateSpace)
-            NotificationCenter.default.post(name: height == 0 ? UIResponder.keyboardWillHideNotification : UIResponder.keyboardWillChangeFrameNotification,
+        let center = NotificationCenter.default
+        func keyboard(_ height: CGFloat) {
+            let rect = CGRect(x: 0, y: view.bounds.height - height, width: width, height: height)
+            let frame = view.convert(rect, to: window.screen.coordinateSpace)
+            center.post(name: height == 0 ? UIResponder.keyboardWillHideNotification : UIResponder.keyboardWillChangeFrameNotification,
                 object: nil, userInfo: [UIResponder.keyboardFrameEndUserInfoKey: NSValue(cgRect: frame),
                                         UIResponder.keyboardAnimationDurationUserInfoKey: 0.0])
-            for field in fields {
-                let rect = field.convert(field.bounds, to: view)
-                if rect.maxY > keyboard.minY + 0.5 {
-                    failures.append("keyboard-overlap: " + (field.accessibilityIdentifier ?? "input")
-                        + " ends at " + String(Int(rect.maxY)) + "pt, keyboard starts at " + String(Int(keyboard.minY)) + "pt")
+        }
+        for (index, field) in fields.enumerated() {
+            let single = field is UITextField
+            center.post(name: single ? UITextField.textDidBeginEditingNotification : UITextView.textDidBeginEditingNotification, object: field)
+            for height in [CGFloat(320), 390] {
+                keyboard(height)
+                // Simulate editing while the keyboard stays up, including focus transfers.
+                if let f = field as? UITextField { f.text = (f.text ?? "") + "x" }
+                if let t = field as? UITextView { t.text += "x" }
+                center.post(name: single ? UITextField.textDidChangeNotification : UITextView.textDidChangeNotification, object: field)
+                view.layoutIfNeeded()
+                var rect = field.convert(field.bounds, to: view)
+                var limit = view.bounds.maxY - height
+                var top = view.safeAreaInsets.top
+                if screen.sheet == nil {
+                    let viewport = controller.inputViewport(for: field)
+                    limit = min(limit, viewport.maxY)
+                    top = max(top, viewport.minY)
+                }
+                if rect.height > limit - top, let text = field as? UITextView, let end = text.selectedTextRange?.end {
+                    rect = text.convert(text.caretRect(for: end), to: view)
+                }
+                if rect.minY < top - 0.5 || rect.maxY > limit + 0.5 || rect.isEmpty {
+                    let id = field.accessibilityIdentifier ?? "input #\(index + 1)"
+                    failures.append("keyboard-overlap: \(id) spans \(Int(rect.minY))…\(Int(rect.maxY))pt outside \(Int(top))…\(Int(limit))pt while typing with a \(Int(height))pt keyboard")
                 }
             }
+            center.post(name: single ? UITextField.textDidEndEditingNotification : UITextView.textDidEndEditingNotification, object: field)
         }
-        withExtendedLifetime(controller) {}
-        return failures
+        keyboard(0)
+        withExtendedLifetime(visible) {}
+        return layout + failures
+    }
+
+    // Emit visible boxes in paint order. Canvas and UIKit use the same
+    // collision rules so intentional media overlays are treated identically.
+    static func layoutFrames(_ root: UIView) -> [String] {
+        var frames = [[String: Any]]()
+        func visit(_ v: UIView, parent: Int, clip: CGRect, scroll: UIScrollView?) {
+            guard !v.isHidden, v.alpha > 0.01 else { return }
+            let rect = v.convert(v.bounds, to: root).intersection(clip)
+            let nextClip = v.clipsToBounds ? rect : clip
+            guard !nextClip.isEmpty else { return }
+            var index = parent
+            if let view = v as? MUNodeView, !rect.isEmpty {
+                let n = view.node
+                let kind: String
+                switch n.kind {
+                case .text: kind = "text"
+                case .button: kind = "button"
+                case .input: kind = "input"
+                case .toggle: kind = "toggle"
+                case .image(let image): kind = image.icon != nil || image.sfSymbol != nil ? "icon" : "image"
+                case .stack(let stack): kind = stack.dir == "z" ? "box" : "stack"
+                case .row: kind = "row"
+                default: kind = "other"
+                }
+                // Floating toolbars can temporarily cover rows that scroll
+                // completely clear. Keep collisions between co-scrolling nodes.
+                let remaining = scroll.map { max(0, $0.contentSize.height + $0.adjustedContentInset.bottom - $0.bounds.maxY) } ?? 0
+                index = frames.count
+                frames.append(["parent": parent, "scrollRemaining": remaining, "kind": kind, "id": n.id ?? "", "tap": n.tap != nil,
+                               "surface": n.surface ?? "", "bg": n.bg ?? "",
+                               "x": rect.minX, "y": rect.minY, "w": rect.width, "h": rect.height])
+            }
+            for subview in v.subviews { visit(subview, parent: index, clip: nextClip, scroll: v as? UIScrollView ?? scroll) }
+        }
+        visit(root, parent: -1, clip: root.bounds, scroll: nil)
+        guard let data = try? JSONSerialization.data(withJSONObject: frames) else { return ["layout-audit: invalid frames"] }
+        return ["layout-frames:" + String(decoding: data, as: UTF8.self)]
     }
 
     static func issues(_ root: UIView) -> [String] {
@@ -353,8 +420,9 @@ final class CatalystScreenView: UIView {
                 host.frame = CGRect(x: 0, y: 0, width: width, height: height)
                 host.layoutIfNeeded()
                 var found = CatalystAudit.issues(host)
-                if r.keyboardAudit == true {
-                    found += CatalystAudit.keyboardIssues(r.items[end].screen, window: window, width: width, theme: isDark ? night : light)
+                if r.keyboardAudit == true || r.overlapAudit == true {
+                    found += CatalystAudit.layoutIssues(r.items[end].screen, window: window, width: width, theme: isDark ? night : light,
+                                                         keyboardAudit: r.keyboardAudit == true, overlapAudit: r.overlapAudit == true)
                 }
                 if !found.isEmpty { issues[safe[end]] = found }
                 hosts.append(host)

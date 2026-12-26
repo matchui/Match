@@ -7,6 +7,17 @@ final class MatchUIKitTests: XCTestCase {
         try JSONDecoder().decode(MatchNode.self, from: Data(wire.utf8))
     }
 
+    @MainActor func testTransparentFieldColorSurvivesRepeatedLookup() throws {
+        let oldTheme = MU.theme
+        defer { MU.theme = oldTheme }
+        MU.theme = MUTheme()
+        for _ in 0..<3 {
+            XCTAssertEqual(try XCTUnwrap(MU.color("transparent")).cgColor.alpha, 0)
+            XCTAssertEqual(try XCTUnwrap(MU.color("clear")).cgColor.alpha, 0)
+            XCTAssertNil(MU.color("invalid-color"))
+        }
+    }
+
     @MainActor func testBundleGlobals() throws {
         for name in ["__matchBundle", "__MATCH_BUNDLE__"] {
             let script = "globalThis.\(name) = {id:'demo',createSession:()=>({update:()=>true})}"
