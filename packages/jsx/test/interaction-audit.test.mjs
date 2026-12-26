@@ -48,3 +48,15 @@ test('typing catches a native editor switch in a pushed footer', () => {
   assert.match(result.replacements[0], /message.*switches native controls/);
   assert.deepEqual(audit(start, (_, v) => screen(v, 'text')).replacements, []);
 });
+
+test('viewer tools float over the surface even when opened by a gallery tap', () => {
+  const image = { t: 'slot', box: [390, 640] };
+  const dock = { t: 'row', c: [{ t: 'button', a: 'fit' }] };
+  const viewer = (body, foot = []) => ({ sheet: { cv: true, id: 'viewer', body, foot } });
+  const go = s => audit(idle, () => s).viewports;
+  assert.match(go(viewer([image, dock]))[0], /viewer.*Float/);
+  assert.equal(go(viewer([image], [dock])).length, 1);
+  assert.equal(go(viewer([{ t: 'stack', c: [dock, image] }])).length, 1);
+  assert.deepEqual(go(viewer([{ t: 'stack', dir: 'z', c: [image, dock] }])), []);
+  assert.deepEqual(go(viewer([{ t: 'image', w: 48, h: 48 }, dock])), []);
+});

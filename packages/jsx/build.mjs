@@ -350,8 +350,9 @@ const matchJsxResolvePlugin = {
 function checkPages(screenId, bundle) {
   const file = cfg.fixtures ? path.join(cfg.fixtures, `${screenId}.json`) : '';
   const cases = file && fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).cases ?? [] : [];
-  const { swaps, shifts, replacements } = auditInteractions(bundle, cases);
+  const { swaps, shifts, replacements, viewports } = auditInteractions(bundle, cases);
   const errors = [
+    ...viewports.map(s => `viewport-tools: ${s}`),
     ...shifts.map(s => `status-layout-shift: ${s}. ${STATUS_HINT}`),
     ...replacements.map(s => `live-input-replaced: ${s}`),
   ];

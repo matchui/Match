@@ -3,6 +3,25 @@
 How an app stays native while its screens are Match JSX. `packages/dev/native-ux.mjs` checks the
 rules marked **(lint)**; run it from the app's own lint gate with the app's host names.
 
+## Maximize the content viewport
+
+Give the primary content all usable space. This is the default for Match viewers,
+simulators, maps and design canvases. On entry fit the entire asset without cropping.
+Preserve its aspect ratio. Let people zoom, pan and return to Fit without leaving the view.
+
+- Use a full-bleed cover and a `dir="z"` stack. Float compact controls above the
+  surface, outside its transform. Keep them clear of system insets. Make tools
+  collapsible or movable so every part of the content can be inspected.
+- Keep an accessible exit and button alternatives to gestures. Open long threads
+  and editors separately, with keyboard-safe inputs.
+- Recalculate the fit when a window resizes. Keep the primary surface in one
+  usable region of a folded display. A second region can hold tools and discussion.
+- **Build and UX audit — `viewport-tools`** checks fullscreen fixtures for a
+  single large or pinchable media surface with action controls stacked beside it
+  or in a footer. The JSX build also checks the results of fixture taps.
+  Include a viewer fixture. Check fit, occlusion, safe areas and fold positions
+  in device previews as well.
+
 ## Who owns what
 
 | Thing | Owner | How |

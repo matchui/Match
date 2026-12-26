@@ -13,6 +13,7 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { auditFooterKeyboards } from './design-audit.mjs';
 import { STATUS_HINT } from '../jsx/status-shift.mjs';
+import { viewportIssue } from '../jsx/viewport.mjs';
 import { auditInteractions } from '../jsx/page-swap.mjs';
 import { loadMatchConfig } from '../config/index.mjs';
 
@@ -40,7 +41,7 @@ function collectActions(nodes) {
  * Pure static + structural UX audit on one rendered MatchScreen wire object.
  * Returns { errors: Array<{rule, message}>, warnings: Array<{rule, message}> }.
  */
-export function auditScreenUX(screen) {
+export function auditScreenUX(screen, env) {
   const errors = [];
   const warnings = [];
   if (!screen || typeof screen !== 'object') return { errors, warnings };
@@ -61,6 +62,8 @@ export function auditScreenUX(screen) {
   //    cannot be swiped down, so they MUST contain at least one tappable control inside body/foot.
   const sheet = screen.sheet;
   if (sheet && typeof sheet === 'object') {
+    const message = viewportIssue(screen, env);
+    if (message) errors.push({ rule: 'viewport-tools', message });
     const isCover = sheet.cv === true || sheet.cover === true;
     const noSwipe = isCover || sheet.dd === true || sheet.dismissDisabled === true;
     const sheetNodes = [...(sheet.body || []), ...(sheet.foot || [])];
@@ -344,7 +347,7 @@ async function runCli() {
       const screen = JSON.parse(s.screenJson());
 
       keyboardCases.push({ name: `${id} · ${c.name}`, screen });
-      const { errors, warnings } = auditScreenUX(screen);
+      const { errors, warnings } = auditScreenUX(screen, env);
       const replayErrors = verifyInteractiveExits(bundle, c.facts || {}, env);
       const allErrors = [...errors, ...replayErrors];
 
