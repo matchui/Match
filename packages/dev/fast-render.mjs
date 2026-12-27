@@ -47,10 +47,14 @@ function findChrome() {
   return undefined
 }
 
-async function loadPlaywright() {
-  const pwPath = path.join(root, 'web/node_modules/playwright-core/index.mjs')
-  if (fs.existsSync(pwPath)) return await import('file://' + pwPath)
+// Worktrees frequently rely on the same shared tool install as the JSX compiler.
+// Resolve first so a broken package reports its real loader error.
+export function loadPlaywright(dirs = cfg.esbuildSearchDirs) {
   const req = createRequire(import.meta.url)
+  for (const dir of [path.join(root, 'web'), ...dirs]) {
+    const candidate = path.join(dir, 'node_modules', 'playwright-core')
+    if (fs.existsSync(candidate)) return req(candidate)
+  }
   return req('playwright-core')
 }
 
@@ -257,8 +261,7 @@ function startStaticServer() {
 export async function fastRenderBatch(items, { outDir, screenshots = true, scale = 2 } = {}) {
   const t0 = Date.now()
   if (outDir) fs.mkdirSync(outDir, { recursive: true })
-  const { server, port } = await startStaticServer()
-  const { chromium } = await loadPlaywright()
+  const { chromium } = loadPlaywright()
   const executablePath = findChrome()
   const browser = await chromium.launch({
     headless: true,
@@ -267,7 +270,11 @@ export async function fastRenderBatch(items, { outDir, screenshots = true, scale
   })
 
   const results = []
+  let server
   try {
+    const host = await startStaticServer()
+    server = host.server
+    const port = host.port
     const context = await browser.newContext({
       viewport: { width: 1024, height: 4000 },
       deviceScaleFactor: scale,
@@ -312,8 +319,8 @@ export async function fastRenderBatch(items, { outDir, screenshots = true, scale
       throw new Error('Fast render page errors:\n' + pageErrors.join('\n'))
     }
   } finally {
+    server?.close()
     await browser.close()
-    server.close()
   }
 
   const totalMs = Date.now() - t0
