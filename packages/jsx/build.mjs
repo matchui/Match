@@ -539,13 +539,12 @@ async function main() {
     for (const b of bundles) {
       const p = path.join(OUT_DIR, `${b.id}.js`);
       if (!fs.existsSync(p) || fs.readFileSync(p, 'utf8') !== b.code) {
-        console.error(`STALE: Shared/match-bundles/${b.id}.js`);
+        console.error(`STALE: ${path.relative(ROOT, p)}`);
         stale = true;
       }
     }
-    const mp = path.join(OUT_DIR, 'manifest.json');
-    if (!fs.existsSync(mp) || fs.readFileSync(mp, 'utf8') !== manifestJson) {
-      console.error('STALE: Shared/match-bundles/manifest.json');
+    if (!fs.existsSync(manifestPath) || fs.readFileSync(manifestPath, 'utf8') !== manifestJson) {
+      console.error(`STALE: ${path.relative(ROOT, manifestPath)}`);
       stale = true;
     }
     if (stale) {
@@ -570,12 +569,13 @@ async function main() {
     return true;
   };
   for (const b of bundles) {
-    if (writeIfChanged(path.join(OUT_DIR, `${b.id}.js`), b.code)) {
-      console.log(`built Shared/match-bundles/${b.id}.js (${(b.bytes / 1024).toFixed(1)} KB, v${b.version}, ${b.packedKeys} packed key(s), sha256:${b.sha256.slice(0, 12)})`);
+    const bundlePath = path.join(OUT_DIR, `${b.id}.js`);
+    if (writeIfChanged(bundlePath, b.code)) {
+      console.log(`built ${path.relative(ROOT, bundlePath)} (${(b.bytes / 1024).toFixed(1)} KB, v${b.version}, ${b.packedKeys} packed key(s), sha256:${b.sha256.slice(0, 12)})`);
     }
   }
-  if (writeIfChanged(path.join(OUT_DIR, 'manifest.json'), manifestJson)) {
-    console.log(`wrote Shared/match-bundles/manifest.json`);
+  if (writeIfChanged(manifestPath, manifestJson)) {
+    console.log(`wrote ${path.relative(ROOT, manifestPath)}`);
   }
   if (pinning) pinBundles(bundles);
   else warnUnpinned(bundles);
