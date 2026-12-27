@@ -57,6 +57,7 @@ struct HarnessCase: Decodable {
     let expectCentered: [String]?
     let expectPages: [String]?
     let expectSheet: String?
+    let expectNoSheet: Bool?
 }
 
 struct HarnessSpec: Decodable {
@@ -65,6 +66,7 @@ struct HarnessSpec: Decodable {
     let out: String
     let width: Double
     let height: Double
+    let phoneInsets: Bool?
     let cases: [HarnessCase]
 }
 
@@ -96,6 +98,17 @@ struct HarnessSpec: Decodable {
 
     func pause(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1_000_000_000)) }
 
+    // Match the geometry sent to useViewport by MatchCanvas. Desktop windows
+    // already have a title bar, so add only the missing portion of each inset.
+    private func applyPhoneInsets(_ vc: UIViewController) {
+        guard spec.phoneInsets == true else { return }
+        let safe = vc.view.safeAreaInsets
+        vc.additionalSafeAreaInsets = UIEdgeInsets(top: max(0, 59 - safe.top), left: 0,
+            bottom: max(0, 34 - safe.bottom), right: 0)
+        vc.view.setNeedsLayout()
+        vc.view.layoutIfNeeded()
+    }
+
     func run() async {
         await pause(0.5)
         for c in spec.cases {
@@ -111,15 +124,22 @@ struct HarnessSpec: Decodable {
             container.view.addSubview(root.view)
             root.didMove(toParent: container)
             window.layoutIfNeeded()
+            applyPhoneInsets(root)
             CATransaction.flush()
             let first = (CFAbsoluteTimeGetCurrent() - t0) * 1000
             // Synchronous model actions in deterministic fixtures can settle together.
             // Keep normal delays for native controls and presentation transitions.
             let fast = c.fast == true && c.drive != true
             if !fast { await pause(c.wait ?? 0.7) }
-            for t in c.taps ?? [] where t.count >= 1 {
+            var errors = [String]()
+            var tapCount = 0
+            for (index, t) in (c.taps ?? []).enumerated() {
                 let wasPresenting = root.presentedViewController != nil
-                tap(t[0], t.count > 1 ? t[1] : "")
+                guard let action = t.first, tap(action, t.count > 1 ? t[1] : "") else {
+                    errors.append("Unhandled fixture tap #\(index + 1): \(t.first ?? "<missing>")")
+                    break
+                }
+                tapCount += 1
                 if !fast {
                     await pause(c.wait ?? 0.9)
                     if wasPresenting || root.presentedViewController != nil {
@@ -143,36 +163,47 @@ struct HarnessSpec: Decodable {
                 CATransaction.flush()
                 await pause(c.wait ?? 0.18)
             }
+            #if !MATCH_WITH_SWIFTUI
+            if spec.phoneInsets == true, let p = root.presentedViewController as? MUSheetController, p.sheet.cover == true {
+                applyPhoneInsets(p)
+                await pause(0.08)
+            }
+            #endif
             if let y = c.scrollY, let sv = firstScroll(root.view) {
                 sv.setContentOffset(CGPoint(x: 0, y: y - sv.adjustedContentInset.top), animated: false)
                 await pause(0.4)
             }
             var entry: [String: Any] = ["name": c.name, "firstMs": first]
             #if !MATCH_WITH_SWIFTUI
-            var errors = [String]()
+            entry["tapCount"] = tapCount
             func activeNav(_ vc: UIViewController) -> UINavigationController? {
                 if let tab = vc as? UITabBarController, let active = tab.selectedViewController { return activeNav(active) }
                 if let nav = vc as? UINavigationController { return nav }
                 return vc.children.compactMap { activeNav($0) }.first
             }
-            if let host = root as? MUAppHostController, c.expectPages != nil || c.expectSheet != nil {
-                let presented = root.presentedViewController as? MUSheetController
-                let expectedSheet = host.model.screen?.sheet?.id
-                if presented?.sheet.id != expectedSheet || (c.expectSheet != nil && expectedSheet != c.expectSheet) {
-                    errors.append("Unexpected sheet. Runtime \(String(describing: expectedSheet)), UIKit \(String(describing: presented?.sheet.id))")
-                }
-                if let p = presented, let sp = p.sheetPresentationController, c.expectSheet != nil {
-                    entry["sheet"] = p.sheet.id
-                    if p.sheet.detents == [.large] && sp.detents.map(\.identifier) != [.large] {
-                        errors.append("Expected a large native detent")
-                    }
-                }
+            let ids = activeNav(root)?.viewControllers.dropFirst().compactMap { ($0 as? MUScreenController)?.pageId } ?? []
+            entry["pages"] = ids
+            if let expected = c.expectPages, ids != expected {
+                errors.append("Expected pages \(expected), rendered \(ids)")
             }
-            if let expected = c.expectPages {
-                let nav = activeNav(root)
-                let ids = nav?.viewControllers.dropFirst().compactMap { ($0 as? MUScreenController)?.pageId } ?? []
-                entry["pages"] = ids
-                if ids != expected { errors.append("Expected pages \(expected), rendered \(ids)") }
+            if let host = root as? MUAppHostController {
+                let screen = host.model.screen
+                if screen == nil { errors.append(host.model.errorMessage ?? "Missing runtime screen") }
+                let pages = screen?.pages?.map(\.id) ?? []
+                if ids != pages { errors.append("Runtime pages \(pages), UIKit pages \(ids)") }
+                let presented = root.presentedViewController as? MUSheetController
+                let sheet = presented?.sheet.id
+                if let sheet { entry["sheet"] = sheet }
+                if sheet != screen?.sheet?.id {
+                    errors.append("Runtime sheet \(screen?.sheet?.id ?? "<none>"), UIKit sheet \(sheet ?? "<none>")")
+                }
+                if c.expectNoSheet == true && sheet != nil || c.expectSheet != nil && c.expectSheet != sheet {
+                    errors.append("Expected sheet \(c.expectSheet ?? "<none>"), rendered \(sheet ?? "<none>")")
+                }
+                if let p = presented, p.sheet.cover != true, let sp = p.sheetPresentationController,
+                   p.sheet.detents == [.large] && sp.detents.map(\.identifier) != [.large] {
+                    errors.append("Expected a large native detent")
+                }
             }
             func namedView(_ v: UIView, _ id: String) -> UIView? {
                 guard !v.isHidden, v.alpha > 0 else { return nil }
@@ -205,15 +236,16 @@ struct HarnessSpec: Decodable {
                 await pause(0.6)
             }
             if let want = c.expect {
-                let have = c.expectSheet != nil ? labels(root.presentedViewController?.view ?? window) : labels(window)
+                let have = labels(root.presentedViewController?.view ?? window)
                 entry["missing"] = want.filter { w in !have.contains(w) }
             }
             if let want = c.expectFits {
-                entry["unfitted"] = want.filter { !fits(window, $0) }
+                entry["unfitted"] = want.filter { !fits(root.presentedViewController?.view ?? window, $0) }
             }
+            entry["labels"] = measuredLabels(root.presentedViewController?.view ?? root.view)
             shot(c.name)
             #if !MATCH_WITH_SWIFTUI
-            if let p = root.presentedViewController as? MUSheetController, c.expectSheet != nil {
+            if let p = root.presentedViewController as? MUSheetController, p.sheet.cover != true {
                 // Catalyst presents a desktop-sized panel in another window.
                 // Also render the same sheet body at the requested phone width.
                 let preview = MUSheetController(sheet: p.sheet, ctx: p.ctx, fallbackBg: nil)
@@ -226,12 +258,13 @@ struct HarnessSpec: Decodable {
                 preview.didMove(toParent: container)
                 preview.view.layoutIfNeeded()
                 await pause(0.15)
+                entry["labels"] = measuredLabels(preview.view)
                 shot(c.name)
                 preview.willMove(toParent: nil)
                 preview.view.removeFromSuperview()
                 preview.removeFromParent()
             }
-            if c.expectSheet == nil, let expected = c.expectPages, !expected.isEmpty, let nav = activeNav(root),
+            if root.presentedViewController == nil, let expected = c.expectPages, !expected.isEmpty, let nav = activeNav(root),
                let host = root as? MUAppHostController {
                 // Exercise UIKit's own pop and require the runtime stack to follow it.
                 if c.swipe == true, let from = nav.topViewController as? MUScreenController {
@@ -322,7 +355,8 @@ struct HarnessSpec: Decodable {
             }
             #if !MATCH_WITH_SWIFTUI
             if c.expectSheet != nil, let host = root as? MUAppHostController,
-               let p = host.presentedViewController as? MUSheetController, let pc = p.presentationController {
+               let p = host.presentedViewController as? MUSheetController, p.sheet.dismissDisabled != true,
+               let pc = p.presentationController {
                 // Programmatic dismissal does not issue the swipe callback.
                 // Replay that callback explicitly after the native dismissal.
                 let delegate = pc.delegate
@@ -456,6 +490,28 @@ struct HarnessSpec: Decodable {
     weak var currentHost: MUAppHostController?
     #endif
 
+    // Measure the active surface only. Hidden navigation stacks and labels behind a
+    // sheet would otherwise mask missing content. Coordinates are in logical points.
+    func measuredLabels(_ surface: UIView) -> [[String: Any]] {
+        var result = [[String: Any]]()
+        let viewport = CGRect(x: 0, y: 0, width: spec.width, height: spec.height)
+        func visit(_ view: UIView, clip: CGRect) {
+            guard !view.isHidden, view.alpha > 0.01 else { return }
+            let rect = view.convert(view.bounds, to: view.window)
+            if let label = view as? UILabel, let text = label.text, !text.isEmpty, rect.width > 0 {
+                let ink = label.textRect(forBounds: label.bounds, limitedToNumberOfLines: label.numberOfLines)
+                let frame = label.convert(ink, to: label.window)
+                let lines = max(1, Int((ink.height / max(1, label.font.lineHeight)).rounded()))
+                result.append(["text": text, "x": frame.midX, "y": frame.midY, "lines": lines,
+                               "visible": clip.insetBy(dx: -1, dy: -1).contains(frame)])
+            }
+            let next = view.clipsToBounds ? clip.intersection(rect) : clip
+            for child in view.subviews { visit(child, clip: next) }
+        }
+        visit(surface, clip: viewport)
+        return result
+    }
+
     func shot(_ name: String) {
         let bounds = CGRect(x: 0, y: 0, width: spec.width, height: spec.height)
         let r = UIGraphicsImageRenderer(bounds: bounds)
@@ -463,12 +519,12 @@ struct HarnessSpec: Decodable {
         try? img.pngData()?.write(to: URL(fileURLWithPath: spec.out + "/" + name + ".png"))
     }
 
-    func makeHost(_ c: HarnessCase) -> (UIViewController, (String, String) -> Void) {
+    func makeHost(_ c: HarnessCase) -> (UIViewController, (String, String) -> Bool) {
         #if MATCH_WITH_SWIFTUI
         // The SwiftUI host owns its model privately; taps go through a second model is not possible, so the
         // reference build only supports facts (no taps).
         let vc = UIHostingController(rootView: MatchAppHost(bundleName: spec.bundle, initialFactsJson: c.facts))
-        return (vc, { _, _ in })
+        return (vc, { _, _ in false })
         #else
         // "probe" is what an app's own native extension looks like: a UIKit view returned for a slot name.
         let host = MUAppHostController(bundleName: spec.bundle, initialFactsJson: c.facts, slot: { [weak self] s in
@@ -482,7 +538,7 @@ struct HarnessSpec: Decodable {
         currentHost = host
         let inner = host.ctx.onTap
         host.ctx.onTap = { [weak self] a, b in self?.log.append(a + "(" + b + ")"); inner(a, b) }
-        return (host, { [weak host] a, b in host?.model.tap(a, b) })
+        return (host, { [weak host] a, b in host?.model.dispatchTap(a, b) ?? false })
         #endif
     }
 }

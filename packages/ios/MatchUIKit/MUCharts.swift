@@ -46,6 +46,8 @@ final class MUChartCanvas: UIView {
 
     override func draw(_ rect: CGRect) {
         guard let chart, let ctx = UIGraphicsGetCurrentContext() else { return }
+        count = 0
+        lineGeom = nil
         let kind = chart.kind ?? "line"
         let size = bounds.size
         switch kind {
@@ -107,7 +109,7 @@ final class MUChartCanvas: UIView {
                 a += span
             }
         default:
-            if kind == "bars" || !(chart.series ?? []).isEmpty || chart.selectAction != nil { drawSeries(chart, kind: kind, ctx: ctx) } else { drawLine(chart, kind: kind, ctx: ctx) }
+            if kind == "bars" || !(chart.series ?? []).isEmpty { drawSeries(chart, kind: kind, ctx: ctx) } else { drawLine(chart, kind: kind, ctx: ctx) }
         }
     }
 
@@ -218,7 +220,7 @@ final class MUChartCanvas: UIView {
     /// Single-series sparkline/line/area: the same geometry as the SwiftUI Canvas path.
     private func drawLine(_ chart: MatchChart, kind: String, ctx: CGContext) {
         let pts = chart.points ?? []
-        guard pts.count >= 2 else { return }
+        guard !pts.isEmpty else { return }
         let size = bounds.size
         var minV = pts.min() ?? 0
         var maxV = pts.max() ?? 1
@@ -229,10 +231,9 @@ final class MUChartCanvas: UIView {
             minV -= rawSpan * 0.1
             maxV += rawSpan * 0.1
         }
-        let span = max(maxV - minV, 1e-6)
         let padY: CGFloat = 10
-        let plotW = size.width - 6
-        let plotH = size.height - padY * 2
+        let plotW = max(0, size.width - 6)
+        let plotH = max(0, size.height - padY * 2)
         let gridCount = chart.grid ?? 3
         let geom = MUChartLineGeom(count: pts.count, minV: minV, maxV: maxV, padY: padY, plotW: plotW, plotH: plotH)
         lineGeom = geom
@@ -255,8 +256,7 @@ final class MUChartCanvas: UIView {
         let line = CGMutablePath()
         var last = CGPoint.zero
         for (idx, raw) in pts.enumerated() {
-            let val = min(max(raw, minV), maxV)
-            last = CGPoint(x: plotW * CGFloat(idx) / CGFloat(pts.count - 1), y: padY + plotH * (1 - CGFloat((val - minV) / span)))
+            last = CGPoint(x: geom.x(idx), y: geom.y(raw))
             if idx == 0 { line.move(to: last) } else { line.addLine(to: last) }
         }
         let segments = chart.segments ?? []
@@ -283,6 +283,14 @@ final class MUChartCanvas: UIView {
         ctx.setLineJoin(.round)
         ctx.strokePath()
         strokeSegments(segments, pts: pts, geom: geom, width: CGFloat(chart.strokeWidth ?? 2), ctx: ctx)
+        if let i = selected, onSelect != nil, pts.indices.contains(i) {
+            ctx.setStrokeColor(MU.cg(UIColor.label.withAlphaComponent(0.35)))
+            ctx.setLineWidth(1)
+            ctx.setLineDash(phase: 0, lengths: [3, 3])
+            ctx.move(to: CGPoint(x: geom.x(i), y: padY))
+            ctx.addLine(to: CGPoint(x: geom.x(i), y: padY + plotH))
+            ctx.strokePath()
+        }
         if let i = scrubIndex, pts.indices.contains(i) {
             drawScrub(chart, index: i, pts: pts, geom: geom, ctx: ctx)
         } else if chart.dot ?? false {
@@ -301,7 +309,14 @@ final class MUChartCanvas: UIView {
 
     /// Selects the point nearest to x (view coordinates) and reports its index; a drag calls this for every move.
     func select(x: CGFloat) {
-        guard onSelect != nil, count > 0, plot.width > 0 else { return }
+        guard onSelect != nil else { return }
+        // A selectable line uses exactly the same domain, labels and insets as a static line.
+        if let geom = lineGeom {
+            let idx = geom.index(atX: x)
+            if idx != selected { selected = idx; setNeedsDisplay(); onSelect?(idx) }
+            return
+        }
+        guard count > 0, plot.width > 0 else { return }
         let bars = chart?.kind == "bars"
         let band = plot.width / CGFloat(bars ? count : max(count - 1, 1))
         let i = bars ? Int(((x - plot.minX) / band).rounded(.down)) : Int(((x - plot.minX) / band).rounded())
@@ -335,7 +350,7 @@ final class MUChartContent: MUContent {
 
     private var simpleLine: Bool {
         guard let c = chart else { return false }
-        return !(kind == "bar" || kind == "ring" || kind == "pie" || kind == "donut" || kind == "bars" || !(c.series ?? []).isEmpty || c.selectAction != nil)
+        return !(kind == "bar" || kind == "ring" || kind == "pie" || kind == "donut" || kind == "bars" || !(c.series ?? []).isEmpty)
     }
 
     private func labels(_ texts: [String], into store: inout [UILabel], mono: Bool) {
@@ -359,7 +374,7 @@ final class MUChartContent: MUContent {
         canvas.chart = c
         canvas.accent = MU.color(c.color) ?? MU.tone(node.tone) ?? MU.theme.tint ?? UIColor(red: 0.62, green: 0.91, blue: 0.44, alpha: 1)
         canvas.track = MU.color(c.bg) ?? MU.theme.surfaces["line"] ?? UIColor.label.withAlphaComponent(0.14)
-        let interactive = kind != "bar" && kind != "ring" && kind != "pie" && kind != "donut" && !simpleLine
+        let interactive = kind != "bar" && kind != "ring" && kind != "pie" && kind != "donut" && (!simpleLine || c.selectAction != nil)
         if interactive {
             let ctx = ctx
             let action = c.selectAction

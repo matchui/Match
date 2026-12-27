@@ -244,10 +244,16 @@ public final class MUAppModel {
     }
 
     public func tap(_ action: String, _ arg: String) {
+        _ = dispatchTap(action, arg)
+    }
+
+    // Keep tap's Void signature for callbacks while exposing the runtime receipt to the fixture harness.
+    func dispatchTap(_ action: String, _ arg: String) -> Bool {
         syncClock()
-        guard let runtime else { return }
-        _ = runtime.tap(action: action, arg: arg)
+        guard let runtime else { return false }
+        let handled = runtime.tap(action: action, arg: arg)
         publishScreen()
+        return handled
     }
 
     /// New facts from the app (its own state: what is selected, what is recording), rendered at once.

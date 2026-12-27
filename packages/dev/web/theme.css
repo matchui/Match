@@ -1153,6 +1153,89 @@ body {
 }
 .m-switch-track.on .m-switch-thumb { transform: translateX(20px); }
 
+/* iOS 26 controls. Keep the browser range input for keyboard and drag handling.
+   The switch and slider share UIKit's 37 × 24 pill, with a 2pt switch inset. */
+.match-root[data-platform="ios"] {
+  --m-system-blue: #007aff;
+  --m-switch-off: rgb(120 120 128 / 20%);
+  --m-slider-rest: rgb(120 120 128 / 16%);
+}
+.match-root[data-platform="ios"]:is([data-theme="dark"], [data-theme="cockpit"]) {
+  --m-system-blue: #0a84ff;
+  --m-switch-off: rgb(120 120 128 / 52%);
+  --m-slider-rest: rgb(120 120 128 / 24%);
+}
+.match-root[data-platform="ios"] .m-switch-row[data-match-type="toggle"] {
+  gap: 8px;
+  min-height: 28px;
+}
+.match-root[data-platform="ios"] .m-switch-label.m-t-body {
+  font-size: 17px;
+  font-weight: 400;
+  line-height: 22px;
+}
+.match-root[data-platform="ios"] .m-switch-track {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  width: 63px;
+  height: 28px;
+  background: var(--m-switch-off);
+  cursor: inherit;
+}
+.match-root[data-platform="ios"] .m-switch-track.on { background: var(--m-control-tint); }
+.match-root[data-platform="ios"] .m-switch-thumb {
+  width: 37px;
+  height: 24px;
+  border-radius: 99px;
+}
+.match-root[data-platform="ios"] .m-switch-track.on .m-switch-thumb { transform: translateX(22px); }
+
+.match-root[data-platform="ios"] .m-slider {
+  appearance: none;
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  accent-color: var(--m-control-tint);
+  cursor: pointer;
+  --m-track: linear-gradient(to right, var(--m-control-tint) var(--m-progress), var(--m-slider-rest) var(--m-progress));
+}
+.match-root[data-platform="ios"] .m-slider:dir(rtl) {
+  --m-track: linear-gradient(to left, var(--m-control-tint) var(--m-progress), var(--m-slider-rest) var(--m-progress));
+}
+.match-root[data-platform="ios"] .m-slider:disabled { opacity: 0.45; cursor: not-allowed; }
+.match-root[data-platform="ios"] .m-slider::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 99px;
+  background: var(--m-track);
+}
+.match-root[data-platform="ios"] .m-slider::-moz-range-track {
+  height: 6px;
+  border-radius: 99px;
+  background: var(--m-track);
+}
+.match-root[data-platform="ios"] .m-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 37px;
+  height: 24px;
+  margin-top: -9px;
+  border-radius: 99px;
+  background: white;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 22%);
+}
+.match-root[data-platform="ios"] .m-slider::-moz-range-thumb {
+  width: 37px;
+  height: 24px;
+  border: 0;
+  border-radius: 99px;
+  background: white;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 22%);
+}
+
 /* Menu */
 .m-menu-wrap {
   position: relative;
@@ -2104,3 +2187,8 @@ body {
 }
 
 .m-native-tabs button .m-icon { color: inherit; }
+/* The selected pill darkens the material under the active icon in dark UIKit.
+   Keep the bar's refracting backdrop and its inactive labels unaffected. */
+.match-root[data-platform="ios"]:is([data-theme="dark"], [data-theme="cockpit"]) .m-native-tabs {
+  --m-tab-selection: rgb(0 0 0 / 75%);
+}

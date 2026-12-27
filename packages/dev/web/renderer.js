@@ -20,6 +20,20 @@ const WEIGHT_MAP = {
   semibold: 600, bold: 700, heavy: 800, black: 900,
 }
 
+// UIKit's standard MU.tone colors differ from the legacy web palette.
+const iosTones = {
+  ink: 'var(--m-ink)', primary: 'var(--m-ink)', dim: 'var(--m-dim)', secondary: 'var(--m-dim)',
+  tertiary: 'var(--m-caption)', red: '#FF453B', green: '#33C759', amber: '#FFB800',
+  orange: '#FF9400', blue: '#0A85FF', violet: '#B052DE', slate: '#8F949E',
+  clear: 'transparent', transparent: 'transparent', line: 'var(--m-line)',
+}
+function iosTint(value, fallback = 'var(--m-system-blue)') {
+  if (!value || value === 'accent') return fallback
+  if (value.startsWith('on:')) return 'var(--m-on-fill, #fff)'
+  if (value.startsWith('#') || value.startsWith('rgba(')) return value
+  return Object.hasOwn(iosTones, value) ? iosTones[value] : fallback
+}
+
 function el(tag, cls, text) {
   const e = document.createElement(tag)
   if (cls) e.className = cls
@@ -353,7 +367,59 @@ export function resetMatchScreenAnim(container) {
   resetCanvasAnim(container)
 }
 
-function renderChartSvg(n) {
+// Keep the drag alive when onSelect replaces the rendered screen.
+const chartDrags = new WeakMap()
+
+function attachLineSelection(container, host, n, count) {
+  const key = n.id || n.sa
+  const guide = el('div', 'm-chart-guide')
+  guide.style.cssText = 'display:none;position:absolute;top:10px;bottom:10px;border-left:1px dashed currentColor;opacity:.35;pointer-events:none'
+  host.style.position = 'relative'
+  host.style.touchAction = 'pan-y'
+  host.style.cursor = 'crosshair'
+  host.append(guide)
+  const show = (index) => {
+    guide.style.display = index == null ? 'none' : 'block'
+    guide.style.left = (100 * (index || 0) / Math.max(count - 1, 1)) + '%'
+  }
+  const active = chartDrags.get(container)
+  if (active?.key === key) {
+    Object.assign(active, { host, show, count, select: n._onSelect })
+    show(active.index)
+  }
+  host.addEventListener('pointerdown', (down) => {
+    if (down.button || down.isPrimary === false || chartDrags.has(container)) return
+    const drag = { key, host, count, show, select: n._onSelect }
+    chartDrags.set(container, drag)
+    const end = (e) => {
+      if (e.pointerId != null && e.pointerId !== down.pointerId) return
+      drag.show(null)
+      chartDrags.delete(container)
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', end)
+      window.removeEventListener('pointercancel', end)
+      window.removeEventListener('blur', end)
+    }
+    const move = (e) => {
+      if (e.pointerId !== down.pointerId) return
+      const { left, width } = drag.host.getBoundingClientRect()
+      if (!width) return end(e)
+      const t = Math.max(0, Math.min(1, (e.clientX - left) / width))
+      const index = Math.round(t * (drag.count - 1))
+      if (index === drag.index) return
+      drag.index = index
+      drag.show(index)
+      drag.select(index)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', end)
+    window.addEventListener('pointercancel', end)
+    window.addEventListener('blur', end)
+    move(down)
+  })
+}
+
+function renderChartSvg(n, container) {
   const kind = n.kind || 'bar'
   if (kind === 'bar') {
     const track = addTone(el('div', 'm-bar'), n.tone)
@@ -444,12 +510,12 @@ function renderChartSvg(n) {
 
   // line / area chart (supports multi-series `ser`)
   const pts = (Array.isArray(n.ser) && n.ser.length ? n.ser[0].points : n.pts) || []
-  const h = n.h || 140
+  const h = n.h || 150
   const yLabels = n.yl || []
   const xLabels = n.xl || []
   const accent = n.color || '#9FE870'
   const gridColor = n.bg || 'rgba(255,255,255,0.12)'
-  const bw = n.bw || 2.2
+  const bw = n.bw || 2
   const gridCount = n.grid ?? 3
 
   const wrap = el('div', 'm-chart-line')
@@ -463,8 +529,8 @@ function renderChartSvg(n) {
   const padT = 10
   const padB = 10
   const padR = 6
-  const plotW = vw - padR
-  const plotH = vh - padT - padB
+  const plotW = vw
+  const plotH = Math.max(0, vh - padT - padB)
   let minV = pts.length ? Math.min(...pts) : 0
   let maxV = pts.length ? Math.max(...pts) : 1
   if (Array.isArray(n.dom) && n.dom.length >= 2) {
@@ -479,7 +545,7 @@ function renderChartSvg(n) {
 
   const coords = pts.map((raw, i) => {
     const val = Math.max(minV, Math.min(maxV, raw))
-    const x = pts.length > 1 ? (plotW * i) / (pts.length - 1) : plotW / 2
+    const x = pts.length > 1 ? (plotW * i) / (pts.length - 1) : 0
     const y = padT + plotH * (1 - (val - minV) / span)
     return [x, y]
   })
@@ -492,7 +558,7 @@ function renderChartSvg(n) {
   if (n.ax !== 'none') {
     for (let i = 0; i < gridCount; i++) {
       const y = padT + (plotH * i) / Math.max(gridCount - 1, 1)
-      gridSvg += `<line x1="0" y1="${y.toFixed(1)}" x2="${plotW}" y2="${y.toFixed(1)}" stroke="${gridColor}" stroke-width="1" stroke-dasharray="2.5 3.5"/>`
+      gridSvg += `<line x1="0" y1="${y.toFixed(1)}" x2="${plotW}" y2="${y.toFixed(1)}" stroke="${gridColor}" stroke-width="1" stroke-dasharray="3 4"/>`
     }
     // Vertical end rule like Wise chart
     gridSvg += `<line x1="${plotW}" y1="${padT}" x2="${plotW}" y2="${padT + plotH}" stroke="${gridColor}" stroke-width="1"/>`
@@ -527,7 +593,7 @@ function renderChartSvg(n) {
 
   const svgHost = el('div', '')
   const gid = `mcg${(++chartRenderSerial).toString(36)}`
-  svgHost.style.cssText = `flex:1;min-width:0;height:${h}px`
+  svgHost.style.cssText = `flex:1;min-width:0;margin-right:${padR}px;height:${h}px`
   svgHost.innerHTML = `<svg viewBox="0 0 ${vw} ${vh}" preserveAspectRatio="none" style="width:100%;height:100%;overflow:visible">
     ${(kind === 'area' || n.area) && dArea ? `<defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${accent}" stop-opacity="0.25"/><stop offset="1" stop-color="${accent}" stop-opacity="0"/></linearGradient></defs>` : ''}
     ${gridSvg}
@@ -538,6 +604,7 @@ function renderChartSvg(n) {
     ${dotSvg}
   </svg>`
   if (Array.isArray(n.scl) && n.scl.length) svgHost.title = n.scl[n.scl.length - 1]
+  if (n.sa && pts.length && !n.off) attachLineSelection(container, svgHost, n, pts.length)
   top.append(svgHost)
 
   if (yLabels.length && n.ax !== 'none') {
@@ -680,6 +747,7 @@ export function renderMatchScreen(
   const isAndroid = platform === 'android'
   const scaleText = big
   const host = container.closest('.match-root') || container
+  const screenTint = iosTint(screen.tint)
   host.toggleAttribute('data-large-text', scaleText)
   function setType(e, style, explicitSize) {
     if (!scaleText) {
@@ -895,6 +963,11 @@ export function renderMatchScreen(
           e.style.display = 'flex'
           e.style.flexDirection = 'column'
           if (n.gap !== undefined) e.style.gap = Math.max(0, n.gap) + 'px'
+          // MUStackContent places the measured column inside the explicit frame.
+          if (!isAndroid && n.h != null) {
+            const edge = (n.align || '').split('-')[0]
+            e.style.justifyContent = edge === 'top' ? 'flex-start' : edge === 'bottom' ? 'flex-end' : 'safe center'
+          }
           if (n.align === 'center') e.style.alignItems = 'center'
           else if (n.align === 'trailing' || n.align === 'end') e.style.alignItems = 'flex-end'
         }
@@ -1091,8 +1164,18 @@ export function renderMatchScreen(
           inp.min = String(n.min ?? 0)
           inp.max = String(n.max ?? 100)
           inp.step = String(n.step ?? 1)
-          inp.value = String(n.v ?? 0)
+          inp.value = String(n.v ?? n.min ?? 0)
           if (n.off) inp.disabled = true
+          if (!isAndroid) {
+            inp.style.setProperty('--m-control-tint', iosTint(n.color || n.tone || n.tnt, screenTint))
+            const updateTrack = () => {
+              const span = Number(inp.max) - Number(inp.min)
+              const fraction = span > 0 ? (inp.valueAsNumber - Number(inp.min)) / span : 0
+              inp.style.setProperty('--m-progress', (fraction * 100) + '%')
+            }
+            inp.oninput = updateTrack
+            updateTrack()
+          }
           inp.onchange = () => n.a && ctx.onTap(n.a, inp.value)
           return inp
         }
@@ -1218,6 +1301,11 @@ export function renderMatchScreen(
         row.append(controlLabel(n.label?.s || 'body', fmt.textOf(n.label), 'm-switch-label'))
         const btn = el('button', 'm-switch-track' + (n.on ? ' on' : ''))
         btn.type = 'button'
+        btn.disabled = !!n.off
+        btn.setAttribute('role', 'switch')
+        btn.setAttribute('aria-checked', String(!!n.on))
+        btn.setAttribute('aria-label', n.al || fmt.textOf(n.label))
+        if (!isAndroid) btn.style.setProperty('--m-control-tint', iosTint(n.tnt, screenTint))
         btn.append(el('span', 'm-switch-thumb'))
         if (!n.off) btn.onclick = () => n.a && ctx.onTap(n.a, n.x || '')
         row.append(btn)
@@ -1389,7 +1477,7 @@ export function renderMatchScreen(
 
       case 'chart': {
         if (n.sa) n._onSelect = (idx) => ctx.onTap(n.sa, String(idx))
-        const wrap = renderChartSvg(n)
+        const wrap = renderChartSvg(n, container)
         if (n.kind === 'ring' && Array.isArray(n.c) && n.c.length) {
           const inner = el('div', '')
           inner.style.cssText = 'position:relative;z-index:1;display:flex;flex-direction:column;align-items:center'
@@ -1589,8 +1677,8 @@ export function renderMatchScreen(
         if (!isAndroid) {
           item.setAttribute('aria-pressed', String(isOn))
           Object.assign(item.style, { flex: '1 1 0', minWidth: '0', height: '100%', justifyContent: 'center',
-            borderRadius: '999px', padding: '0', color: isOn ? (screen.tint || '#0A84FF') : 'var(--m-ink)',
-            background: isOn ? 'color-mix(in srgb, var(--m-ink) 9%, transparent)' : 'transparent' })
+            borderRadius: '999px', padding: '0', color: isOn ? screenTint : 'var(--m-ink)',
+            background: isOn ? 'var(--m-tab-selection, color-mix(in srgb, var(--m-ink) 9%, transparent))' : 'transparent' })
         }
         item.append(createIcon(tb.i || 'circle', { size: isAndroid ? 19 : 23, weight: isOn ? 'semibold' : 'regular' }))
         const lbl = el('span', '', fmt.textOf(tb.label))
@@ -1667,15 +1755,22 @@ export function renderMatchScreen(
     const box = el('div', 'm-sheet')
     box.setAttribute('role', 'dialog')
     if (sh.bg) applyBgSpec(box, sh.bg)
-    if (sh.bleed) box.style.padding = '0'
-    if (sh.title) box.append(el('div', 'm-sheet-title', fmt.textOf(sh.title)))
+    // MUSheetController uses a single padded column, including the footer.
+    if (!isAndroid) box.style.padding = sh.bleed ? '0' : '18px'
+    else if (sh.bleed) box.style.padding = '0'
+    if (sh.title) {
+      const title = el('div', 'm-sheet-title', fmt.textOf(sh.title))
+      if (!isAndroid) title.style.cssText = 'font-size:20px;font-weight:700;text-align:start;padding:0 0 16px'
+      box.append(title)
+    }
     const bodyCol = el('div', 'm-col m-sheet-body')
-    bodyCol.style.gap = '10px'
+    bodyCol.style.gap = isAndroid ? '10px' : '16px'
     if (sh.bleed) bodyCol.style.padding = '0'
     for (const n of sh.body || []) bodyCol.append(renderNode(n))
     box.append(bodyCol)
     if (sh.foot && sh.foot.length) {
       const f = el('div', 'm-foot-inline m-sheet-foot')
+      if (!isAndroid) f.style.cssText = 'padding:0;gap:16px;margin-top:16px'
       for (const n of sh.foot) f.append(renderNode(n))
       box.append(f)
     }

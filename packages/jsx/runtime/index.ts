@@ -1025,6 +1025,9 @@ function flattenChildren(children: Child, ctx: RenderContext, out: MatchNodeWire
     for (let i = 0; i < children.length; i++) flattenChildren(children[i], ctx, out);
     return;
   }
+  // An absent conditional string (notice && <Text .../>) must not reserve
+  // a native line or an extra stack gap. Explicit Text and numeric 0 remain.
+  if (children === '') return;
   if (typeof children === 'string' || typeof children === 'number') {
     out.push({ t: 'text', v: String(children), s: 'body' });
     return;

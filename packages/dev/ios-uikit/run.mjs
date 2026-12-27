@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // Builds the Match dev harness for Mac Catalyst and renders fixture cases to PNGs.
 //   node run.mjs --project <MatchApps dir> --app showcase [--renderer uikit|swiftui|both] [--only a,b] [--out dir]
-// --fast waits once after all synchronous UIKit actions for strictTaps fixtures.
+// --fast waits once after all synchronous UIKit actions for deterministic fixtures.
 // Keep it off for presentation transitions or asynchronous app callbacks.
 // The "uikit" binary is the SwiftUI-free MatchUIKit host: the build fails if it links SwiftUI.
 // The "swiftui" binary is the old MatchAppHost, kept as the visual reference (facts only, no taps).
-import { tapPair } from '../fixture-taps.mjs'
+import { harnessCase } from './fixture.mjs'
 import fs from 'node:fs'
 import { createHash } from 'node:crypto'
 import os from 'node:os'
@@ -102,18 +102,14 @@ for (const name of which === 'both' ? ['uikit', 'swiftui'] : [which]) {
   const dir = path.join(out, name)
   fs.mkdirSync(dir, { recursive: true })
   const spec = path.join(runDir, name + '-spec.json')
+  const fixtureCases = cases.map(c => harnessCase(c, name, {
+    fast: argv.includes('--fast'), wait: opt('wait', undefined) && Number(opt('wait')),
+  }))
+  if (name === 'swiftui' && cases.some(c => c.taps?.length || c.nativeTaps?.length || c.events?.length || c.clock)) {
+    console.warn('SwiftUI is a facts-only reference. Only UIKit replays and verifies interactive fixtures.')
+  }
   fs.writeFileSync(spec, JSON.stringify({ find: opt('find', undefined), bundle: app, out: dir, width: Number(opt('width',390)), height: Number(opt('height',844)),
-    cases: cases.map((c) => ({
-      name: c.name, facts: JSON.stringify(c.facts ?? {}),
-      taps: name === 'uikit' ? (c.nativeTaps ?? (c.strictTaps ? c.taps?.map(tapPair) : undefined)) : undefined,
-      events: c.strictTaps ? c.events?.map(event => JSON.stringify(event)) : undefined,
-      clock: c.strictTaps ? (c.clock ?? 0) : undefined,
-      drive: c.drive, scrollY: c.scrollY,
-      expect: c.expect ?? (c.strictTaps ? c.expectText : undefined),
-      expectFits: c.expectFits, expectCentered: c.expectCentered, expectPages: c.expectPages, expectSheet: c.expectSheet ?? undefined, swipe: c.swipe,
-      fast: name === 'uikit' && c.strictTaps === true && argv.includes('--fast'),
-      wait: opt('wait', undefined) && Number(opt('wait')),
-    })) }))
+    phoneInsets: argv.includes('--phone-insets'), cases: fixtureCases }))
   const r = spawnSync(exe, [spec], { encoding: 'utf8', timeout: 240000 })
   if (r.status !== 0) {
     failed = true
@@ -122,6 +118,10 @@ for (const name of which === 'both' ? ['uikit', 'swiftui'] : [which]) {
   }
   const rep = JSON.parse(fs.readFileSync(path.join(dir, 'report.json'), 'utf8'))
   if (rep.length !== cases.length || rep.some((e, i) => e.name !== cases[i].name)) { failed = true; console.error("Fixture report does not match requested cases") }
+  for (const [i, e] of rep.entries()) if (name === 'uikit' && e.tapCount !== fixtureCases[i]?.taps.length) {
+    failed = true
+    console.error('FAIL ' + e.name + ': handled ' + e.tapCount + ' of ' + fixtureCases[i]?.taps.length + ' fixture taps')
+  }
   for (const e of rep) if (name === 'uikit' && e.layoutErrors?.length) {
     failed = true
     console.error('FAIL ' + e.name + ': ' + e.layoutErrors.join(' | '))

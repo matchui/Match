@@ -390,3 +390,15 @@ test('session clock reads idle time at tap without forcing a redraw', async () =
   assert.ok(texts(a.screenObject()).includes('at 9000'));
   assert.ok(texts(b.screenObject()).includes('at 4500'));
 });
+
+test('empty conditional children reserve no text row or stack gap', async () => {
+  const mod = await bundleApp(`
+    import { createMatchBundle } from 'match-jsx';
+    import { Screen, Stack, Text } from 'match-jsx/components';
+    const notice = '';
+    export default createMatchBundle({ id: 'empty', version: '1', render: () =>
+      <Screen><Stack gap={17}>{notice && <Text>Notice</Text>}{0}{' '}<Text v="" /></Stack></Screen> });
+  `);
+  const stack = JSON.parse(mod.default.createSession().screenJson()).body[0];
+  assert.deepEqual(stack.c.map(n => n.v), ['0', ' ', '']);
+});
