@@ -100,6 +100,10 @@ export function lintWire({ bundlesDir, fixturesDir, screens }) {
       for (let i = 0; i < obj.length; i++) walkWire(obj[i], `${loc}[${i}]`, vecs);
       return;
     }
+    // A stepper without a custom label renders its value as visible text.
+    if (obj.t === 'input' && obj.kind === 'stepper' && obj.label == null) {
+      labels?.add(String(Number(obj.v ?? obj.min ?? 0)));
+    }
     if (obj.t === 'text') {
       if (typeof obj.v === 'string') labels?.add(obj.v);
       checkText(obj.v, `${loc}.v`);

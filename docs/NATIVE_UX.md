@@ -3,6 +3,32 @@
 How an app stays native while its screens are Match JSX. `packages/dev/native-ux.mjs` checks the
 rules marked **(lint)**; run it from the app's own lint gate with the app's host names.
 
+## Settings rows and quantities
+
+Choose the platform control before drawing a settings group. For a bounded count
+use `Stepper` from `match-jsx/components`. UIKit supplies the grouped buttons,
+repeat behavior and boundary states. With no custom label Match displays the
+current value next to the control. A custom label replaces that value.
+
+- Give equivalent single-line rows one shared height and centered alignment.
+  At the default text size allow at least 44 pt for interactive rows. Let rows
+  grow or stack for larger type, additional lines or localized text.
+- Put the title at the leading edge. Keep the count beside its trailing stepper.
+  In a flexible row, reserve enough width for the native control, gap and widest
+  count. Check the actual result at both limits. A full-width input can put
+  the value against the title even with space between the row children.
+- On design boards share a row class across the group. Measure the rendered
+  heights independently of the class that applies the height. With Playwright,
+  pass `measureSettingsRows` from `packages/dev/web/settings-rows.js` to
+  `locator.evaluate` on a group of peer fields. Its default selector is
+  `:scope > .field`. Fail the design check on reported issues and compare
+  the measured rows to the fixture's rendered Match rows.
+- **Build and design audit** checks labeled rows for a numeric value between
+  separate minus and plus glass buttons (`native-stepper`). Include fixtures
+  for pushed pages and sheets. Standalone zoom tools are outside this rule.
+  Compare the design and the app as well as Canvas and UIKit. Two renderers
+  can reproduce the same design error.
+
 ## Maximize the content viewport
 
 Give the primary content all usable space. This is the default for Match viewers,

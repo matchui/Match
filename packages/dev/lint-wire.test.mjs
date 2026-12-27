@@ -65,3 +65,21 @@ test('UIKit vector budgets count path data across the entire illustration', t =>
   }
   assert.match(issues.join('\n'),/40002.*40000/);
 });
+
+test('only unlabeled steppers display their value as a label', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'match-stepper-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'app.js'), `
+    globalThis.__matchBundle = {createSession: () => ({
+      update() {}, screenObject: () => ({body:[
+        {t:'input',kind:'stepper',v:'12'},
+        {t:'input',kind:'stepper',v:'21',label:{t:'text',v:'Seats'}}
+      ]})
+    })};`);
+  fs.writeFileSync(path.join(dir, 'app.json'), JSON.stringify({cases:[
+    {name:'values', expectText:['12','Seats','21']},
+  ]}));
+  const {issues} = lintWire({bundlesDir:dir, fixturesDir:dir});
+  assert.equal(issues.length, 1);
+  assert.match(issues[0], /missing text "21"/);
+});

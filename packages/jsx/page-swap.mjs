@@ -19,6 +19,7 @@
 // A screen that cannot move yet (its native host draws a single page) is named with its reason in match.config.json,
 // `"pageSwap": { "<screen id>": "<why>" }`, and warns on every build.
 
+import { settingsIssue } from './settings-rows.mjs';
 import { viewportIssue } from './viewport.mjs';
 import { statusShift } from './status-shift.mjs';
 
@@ -115,9 +116,10 @@ const visible = s => s.sheet ?? s.pg?.at(-1) ?? s;
 /**
  * @param {{ createSession: Function }} bundle an evaluated bundle
  * @param {Array<object>} cases its fixture cases
- * @returns {{swaps: string[], shifts: string[], replacements: string[], viewports: string[]}}
+ * @returns {{swaps: string[], shifts: string[], replacements: string[], viewports: string[], settings: string[]}}
  */
 export function auditInteractions(bundle, cases) {
+  const settings = new Set();
   const viewports = new Set();
   const shifts = new Map();
   const replacements = new Set();
@@ -152,6 +154,8 @@ export function auditInteractions(bundle, cases) {
       }
     }
     const surface = visible(first);
+    const issue = settingsIssue(surface);
+    if (issue) settings.add(issue + ` (case "${c.name ?? 'default'}")`);
     const actions = tapsOf(surface);
     for (const [id, field] of editors(surface)) {
       const next = after({ a: field.a, arg: (field.v ?? '') + 'a'.repeat(100) });
@@ -178,7 +182,7 @@ export function auditInteractions(bundle, cases) {
       found.set(step, `${step} in place (case "${c.name ?? 'default'}", tap "${t.label || t.a}")`);
     }
   }
-  return { viewports: [...viewports], swaps: [...found.values()], shifts: [...shifts.values()], replacements: [...replacements] };
+  return { settings: [...settings], viewports: [...viewports], swaps: [...found.values()], shifts: [...shifts.values()], replacements: [...replacements] };
 }
 
 export function pageSwaps(bundle, cases) {

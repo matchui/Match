@@ -250,8 +250,22 @@ struct HarnessSpec: Decodable {
                 // Also render the same sheet body at the requested phone width.
                 let preview = MUSheetController(sheet: p.sheet, ctx: p.ctx, fallbackBg: nil)
                 container.addChild(preview)
-                preview.view.frame = CGRect(x: 0, y: 58, width: spec.width, height: spec.height - 58)
-                preview.view.layer.cornerRadius = 36
+                // Use the same initial detent as UIKit, even though Catalyst
+                // presents a separate desktop window with different dimensions.
+                let fraction: Double
+                switch p.sheet.detents?.first ?? .medium {
+                case .medium: fraction = 0.5
+                case .large: fraction = 1
+                case .fraction(let value): fraction = min(1, max(0.15, Double(value)))
+                }
+                let sheetHeight = 34 + (spec.height - 58 - 34) * fraction
+                preview.view.frame = CGRect(x: 0, y: spec.height - sheetHeight, width: spec.width, height: sheetHeight)
+                // The desktop panel dims a separate window. Recreate the
+                // phone backdrop for this composited preview only.
+                let dimmer = UIView(frame: container.view.bounds)
+                dimmer.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+                container.view.addSubview(dimmer)
+                preview.view.layer.cornerRadius = p.sheet.cornerRadius.map { CGFloat($0) } ?? 38
                 preview.view.layer.cornerCurve = .continuous
                 preview.view.clipsToBounds = true
                 container.view.addSubview(preview.view)
@@ -263,6 +277,7 @@ struct HarnessSpec: Decodable {
                 preview.willMove(toParent: nil)
                 preview.view.removeFromSuperview()
                 preview.removeFromParent()
+                dimmer.removeFromSuperview()
             }
             if root.presentedViewController == nil, let expected = c.expectPages, !expected.isEmpty, let nav = activeNav(root),
                let host = root as? MUAppHostController {

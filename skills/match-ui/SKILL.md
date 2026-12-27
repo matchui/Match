@@ -44,6 +44,14 @@ return (
 
 Details: `match/docs/NATIVE_UX.md`, "Navigation, tabs & transitions".
 
+## Design settings rows
+
+Choose the native control before sketching the board. For a bounded quantity
+use `Stepper` from `match-jsx/components`, with the count next to the grouped
+buttons. Reuse one row layout for peer fields. Measure their heights on the
+rendered boards and compare them with the Match fixture before approval.
+See [settings rows and quantities](../../docs/NATIVE_UX.md#settings-rows-and-quantities).
+
 ## Check control overlap
 
 For layered layouts, include fixtures for each media or control variant. Run

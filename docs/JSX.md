@@ -192,7 +192,7 @@ The kit is pure JSX composition over primitives and hooks. Use core when behavio
 - `Carousel` — page-sized snapping `HScroll` with peeking neighbors.
 - `Sparkline` — compact axisless line chart.
 - `Toast` — timed centered pill; render conditionally and keyed (often in `Screen foot` or a front layer) so each show remounts.
-- `Stepper` — clamped − value + control. Core also exports a `Stepper` primitive (the system control); import one of them per file.
+- `Stepper` — clamped − value + control. For native [settings rows](NATIVE_UX.md#settings-rows-and-quantities), import the system `Stepper` from `match-jsx/components`.
 - `IconButton` — circular icon button.
 - `SectionHead` — section title with optional trailing action.
 

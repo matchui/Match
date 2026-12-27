@@ -41,6 +41,55 @@ test('Canvas renders iOS controls with the screen tint, local overrides and syst
       })
     })
     assert.deepEqual(layouts, [{ inset:18, offsets:[50,100], gap:16 }, { inset:0, offsets:[50,100], gap:16 }])
+    const hitCounts = await page.evaluate(async () => {
+      const { renderMatchScreen } = await import('/renderer.js')
+      const container = document.querySelector('#app')
+      const counts = []
+      for (const y of [72, 10]) {
+        const label = {t:'text',v:'Label',s:'body'}
+        const placed = {t:'canvas',w:150,h:100,cv:'1|v0 0 150 100;@|b5 10 0 0 0 0;@|b5 '+y+' 0 0 0 0',c:[label,label]}
+        const {warningsPromise} = renderMatchScreen({body:[placed]}, {container,platform:'ios'})
+        counts.push((await warningsPromise).filter(w=>w.kind==='layout-overlap').length)
+      }
+      return counts
+    })
+    assert.deepEqual(hitCounts,[0,1])
+    const detents = await page.evaluate(async () => {
+      const { renderMatchScreen } = await import('/renderer.js')
+      const container = document.querySelector('#app')
+      const phone = container.parentElement
+      phone.classList.add('mc-phone-screen')
+      phone.style.cssText = 'position:relative;flex:none;width:390px;height:844px;min-height:844px'
+      const results = []
+      for (const dt of [undefined,['large'],[0.35],['medium','large']]) {
+        let taps = 0
+        const sheet = {id:'sample',dt,dd:dt==null,dismiss:'dismiss',body:[]}
+        renderMatchScreen({sheet,body:[]},{container,platform:'ios',onTap:()=>taps++})
+        phone.querySelector('.m-sheet-scrim').click()
+        results.push([phone.querySelector('.m-sheet').offsetHeight,taps])
+      }
+      phone.querySelector('.m-sheet-scrim').remove()
+      phone.classList.remove('mc-phone-screen')
+      return results
+    })
+    assert.deepEqual(detents,[[410,0],[786,1],[297,1],[410,1]])
+    const steppers = await page.evaluate(async () => {
+      const { renderMatchScreen } = await import('/renderer.js')
+      const container = document.querySelector('#app')
+      return [1,12,24].map(v => {
+        const events = []
+        renderMatchScreen({ body: [{ t:'input', kind:'stepper', min:1, max:24, v:String(v), a:'copies' }] },
+          { container, onTap: (id,value) => events.push([id,value]) })
+        const group = container.querySelector('.m-ios-stepper')
+        for (const button of group.querySelectorAll('button')) button.click()
+        return [group.offsetWidth, group.offsetHeight, events]
+      })
+    })
+    assert.deepEqual(steppers, [
+      [94,32,[['copies','2']]],
+      [94,32,[['copies','11'],['copies','13']]],
+      [94,32,[['copies','23']]],
+    ])
     const results = await page.evaluate(async () => {
       const { renderMatchScreen } = await import('/renderer.js')
       const container = document.querySelector('#app')

@@ -464,7 +464,7 @@ const shown = new WeakMap()
 export const resetCanvasAnim = (host) => shown.delete(host)
 
 /** The node's element. `kids` are its placed children, already rendered. */
-export function renderCanvas(n, { kids = [], host, dark = false, tint, reduceMotion = false }) {
+export function renderCanvas(n, { kids = [], host, measures, dark = false, tint, reduceMotion = false }) {
   const wrap = document.createElement('div')
   wrap.className = 'm-canvas'
   const prog = parseCanvas(n.cv)
@@ -511,6 +511,9 @@ export function renderCanvas(n, { kids = [], host, dark = false, tint, reduceMot
     }
     requestAnimationFrame(tick)
   }
+  // The initial audit runs in requestAnimationFrame, before ResizeObserver.
+  // Place Canvas.At children before their frames can be checked for overlap.
+  if (kids.length) measures?.push(draw)
   new ResizeObserver(draw).observe(wrap)
   return wrap
 }

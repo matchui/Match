@@ -1120,6 +1120,36 @@ body {
 @keyframes mspin { to { transform: rotate(360deg); } }
 
 /* Switch */
+.m-ios-stepper {
+  display: flex;
+  align-items: center;
+  flex: none;
+  background: rgba(120,120,128,.12);
+  border-radius: 9px;
+  position: relative;
+}
+.m-ios-stepper::after {
+  content: "";
+  position: absolute;
+  inset: 7px auto 7px 50%;
+  width: 1px;
+  background: currentColor;
+  opacity: .18;
+  pointer-events: none;
+}
+.m-ios-stepper button {
+  display: grid;
+  place-items: center;
+  background: transparent;
+  color: inherit;
+  border: none;
+  padding: 0;
+  width: 47px;
+  height: 32px;
+  cursor: pointer;
+}
+.m-ios-stepper button:disabled { opacity: .25; cursor: default; }
+.m-ios-stepper button:enabled:active { opacity: .5; }
 .m-switch-row {
   display: flex;
   align-items: center;

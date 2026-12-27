@@ -60,3 +60,16 @@ test('viewer tools float over the surface even when opened by a gallery tap', ()
   assert.deepEqual(go(viewer([{ t: 'stack', dir: 'z', c: [image, dock] }])), []);
   assert.deepEqual(go(viewer([{ t: 'image', w: 48, h: 48 }, dock])), []);
 });
+
+test('a quantity on a pushed page or sheet uses a native stepper', () => {
+  const button = i => ({ t:'button', i, s:'glass' });
+  const label = { t:'text', v:'Copies' };
+  const pair = { t:'row', c:[button('minus'), { t:'stack', c:[{ t:'text', v:'12' }] }, button('plus')] };
+  const fake = page({ t:'row', c:[label, pair] });
+  for (const screen of [fake, {pg:[{...fake,id:'print'}]}, {sheet:fake}]) {
+    assert.match(audit(screen, () => screen).settings[0], /Stepper.*Copies/);
+  }
+  for (const screen of [page(pair), page({ t:'row', c:[label, { t:'input', kind:'stepper', v:'12' }] })]) {
+    assert.deepEqual(audit(screen, () => screen).settings, []);
+  }
+});

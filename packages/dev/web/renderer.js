@@ -1187,12 +1187,20 @@ export function renderMatchScreen(
           const step = n.step ?? 1
           row.append(controlLabel('body', n.label ? fmt.textOf(n.label) : String(val)))
           const ctrl = el('div', '')
-          ctrl.style.cssText = 'display:flex;align-items:center;gap:6px'
+          if (!isAndroid) {
+            row.style.gap = '8px'
+            row.style.justifyContent = 'space-between'
+            ctrl.className = 'm-ios-stepper'
+          } else ctrl.style.cssText = 'display:flex;align-items:center;gap:6px'
           const mkBtn = (txt, next) => {
-            const b = el('button', 'm-btn m-btn-chip', txt)
+            const b = el('button', isAndroid ? 'm-btn m-btn-chip' : '', isAndroid ? txt : '')
+            if (!isAndroid) {
+              b.setAttribute('aria-label', txt === '−' ? 'Decrease' : 'Increase')
+              b.append(createIcon(txt === '−' ? 'minus' : 'plus', { size: 17, weight: 'medium' }))
+            }
             b.type = 'button'
-            b.style.cssText = 'min-width:30px;height:28px;padding:0 8px;border-radius:8px;font-weight:700'
-            b.disabled = !!n.off
+            if (isAndroid) b.style.cssText = 'min-width:30px;height:28px;padding:0 8px;border-radius:8px;font-weight:700'
+            b.disabled = !!n.off || (txt === '−' ? val <= min : val >= max)
             b.onclick = () => n.a && ctx.onTap(n.a, String(Math.max(min, Math.min(max, next))))
             return b
           }
@@ -1489,6 +1497,7 @@ export function renderMatchScreen(
 
       case 'canvas':
         return renderCanvas(n, {
+          measures,
           kids: (n.c || []).map(renderNode),
           host: container,
           dark: (screen.scheme || host.dataset?.theme) === 'dark',
@@ -1754,6 +1763,14 @@ export function renderMatchScreen(
     const scrim = el('div', overlayHost ? 'm-sheet-scrim m-sheet-overlay' : 'm-sheet-scrim')
     const box = el('div', 'm-sheet')
     box.setAttribute('role', 'dialog')
+    if (overlayHost && !isAndroid && !sh.cv) {
+      // Match MUSheetController's first detent. The home indicator stays
+      // outside the fraction of usable space.
+      const first = sh.dt?.[0] ?? 'medium'
+      const fraction = typeof first === 'number' ? Math.max(.15, Math.min(1, first)) : first === 'large' ? 1 : .5
+      box.style.height = `calc(${100 * fraction}% + ${34 - 92 * fraction}px)`
+      if (sh.cr != null) box.style.borderRadius = `${sh.cr}px ${sh.cr}px 0 0`
+    }
     if (sh.bg) applyBgSpec(box, sh.bg)
     // MUSheetController uses a single padded column, including the footer.
     if (!isAndroid) box.style.padding = sh.bleed ? '0' : '18px'
@@ -1774,7 +1791,7 @@ export function renderMatchScreen(
       for (const n of sh.foot) f.append(renderNode(n))
       box.append(f)
     }
-    scrim.onclick = (ev) => { if (ev.target === scrim && sh.dismiss) ctx.onTap(sh.dismiss, '') }
+    scrim.onclick = (ev) => { if (ev.target === scrim && !sh.dd && sh.dismiss) ctx.onTap(sh.dismiss, '') }
     scrim.append(box)
     if (overlayHost) overlayHost.append(scrim)
     else root.append(scrim)

@@ -4,6 +4,7 @@
 // [{ rule, screen, part, caseName, where, message }].
 import fs from 'node:fs';
 import path from 'node:path';
+import { settingsIssue } from '../jsx/settings-rows.mjs';
 import { layoutOverlaps } from './web/layout-overlap.js';
 import { runScreens } from './wire-check.mjs';
 
@@ -311,6 +312,8 @@ function auditNode(node, where, ctx) {
 }
 
 export function auditScreen(screen, label, { catalog = {}, add }) {
+  const issue = settingsIssue(screen.sheet ?? screen.pg?.at(-1) ?? screen);
+  if (issue) add('native-stepper', label, issue);
   if (screen.lead) auditNode(screen.lead, `${label}.lead`, { catalog, add, inFoot: false });
   (screen.peek || []).forEach((n, i) => auditNode(n, `${label}.peek[${i}]`, { catalog, add, inFoot: false }));
   (screen.body || []).forEach((n, i) => auditNode(n, `${label}.body[${i}]`, { catalog, add, inFoot: false }));
