@@ -77,5 +77,11 @@ export function nativeControlIssues(screen, ignored = new Set()) {
     c.forEach(visit);
   }
   nodes.forEach(visit);
+  // Screen.tabs owns navigation. A segmented control in the body is local.
+  const root = screen.body?.[0];
+  if (page === screen && root && !screen.ba && !screen.onBack && !screen.dialog
+      && !screen.tabs?.length && nodes.some(n => contains(n, control))) {
+    add(root, 'native-tab-bar', 'No native tab bar on this root. Use Screen.tabs for peer destinations. Keep a single workflow focused and document why it stands alone.');
+  }
   return [...findings.values()];
 }

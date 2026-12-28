@@ -11,7 +11,7 @@ export function readNativeIgnores(screensDir, id) {
   for (const file of fs.readdirSync(dir, {recursive: true, withFileTypes: true})) {
     if (!file.isFile() || !/\.tsx?$/.test(file.name)) continue;
     const source = fs.readFileSync(path.join(file.parentPath ?? file.path, file.name), 'utf8');
-    const directive = /^\s*(?:\{\s*)?\/\*\s*match-ignore\s+(logo-header|native-button|native-choice|native-toggle)\s+--\s+([^*\n]+?)\s*\*\/\s*\}?\s*<[\w.]+\s+id\s*=\s*(['"])([\w.:-]+)\3/gm;
+    const directive = /^\s*(?:\{\s*)?\/\*\s*match-ignore\s+(logo-header|native-button|native-choice|native-toggle|native-tab-bar)\s+--\s+([^*\n]+?)\s*\*\/\s*\}?\s*<[\w.]+\s+id\s*=\s*(['"])([\w.:-]+)\3/gm;
     for (const [, rule, reason, , target] of source.matchAll(directive)) {
       if (reason.trim()) ignored.add(rule + ':' + target);
     }

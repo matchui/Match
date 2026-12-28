@@ -63,6 +63,7 @@ and sheets. These checks do not block `match jsx`.
 | `logo-header` | Error | A decorative mark and heading lead an interactive surface. Remove the banner. |
 | `native-button` | Warning | A rounded, tappable text container resembles a standard action. Use `Button`. |
 | `native-choice` | Warning | Several tiles send different values to one action. Check whether `Choice` or `Tabs` fits. |
+| `native-tab-bar` | Warning | An interactive root lacks a native tab bar. Use `Screen.tabs` for recurring peer destinations. Keep a single workflow focused. Put an exception on its first body element. |
 | `native-toggle` | Warning | A text row paints its own checkmark. Consider `Toggle` for an independent setting. |
 
 A deliberate exception can be documented immediately before the affected JSX

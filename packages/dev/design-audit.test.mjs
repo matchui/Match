@@ -10,7 +10,7 @@ test('leading icons align with the labeled switch when its description wraps', (
   function check(va, leading, children) {
     const findings = [];
     const row = { t: 'row', va, c: [leading, { t: 'stack', c: children }] };
-    auditScreen({ body: [row] }, 'sample', {
+    auditScreen({ body: [row], ba: 'back' }, 'sample', {
       catalog: { sharing: 'Live share' },
       add: (rule, where, message) => findings.push({ rule, where, message }),
     });

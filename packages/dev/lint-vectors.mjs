@@ -144,10 +144,13 @@ for (const f of fs.readdirSync(vecDir).filter((f) => f.endsWith('.json')).sort()
   if (only.length && !only.includes(screen)) continue
   seen.add(screen)
   const ignored = readNativeIgnores(screens, screen)
+  const warnings = new Set()
   for (const c of vec.cases || []) {
     for (const { rule, message, severity } of nativeControlIssues(c.screen, ignored)) {
-      if (severity === 'warning') console.warn('WARN [' + rule + '] ' + screen + ' ' + c.name + ': ' + message)
-      else add(screen, rule, c.name + ': ' + message)
+      if (severity === 'warning') {
+        if (!warnings.has(message)) console.warn('WARN [' + rule + '] ' + screen + ' ' + c.name + ': ' + message)
+        warnings.add(message)
+      } else add(screen, rule, c.name + ': ' + message)
     }
     walk(screen, c.screen)
     checkRepeats(screen, c.name, c.screen)

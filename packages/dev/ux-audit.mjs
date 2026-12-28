@@ -362,7 +362,7 @@ async function runCli() {
           for (const issue of issues) {
             // Repeat layout errors per case, but report the first example of
             // each shared native-control pattern once per screen.
-            const scope = /^(logo-header|native-button|native-toggle|native-choice)$/.test(issue.rule) ? reported : seen;
+            const scope = /^(logo-header|native-button|native-toggle|native-choice|native-tab-bar)$/.test(issue.rule) ? reported : seen;
             const key = issue.rule + ':' + issue.message;
             if (!scope.has(key)) output.push(issue);
             scope.add(key);

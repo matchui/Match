@@ -48,7 +48,7 @@ Details: `match/docs/NATIVE_UX.md`, "Navigation, tabs & transitions".
 
 Use the native inline title and put useful content or controls first. Keep the
 app logo out of the header. Use Button, Toggle, Choice and Tabs for standard
-interactions. Keep custom drawing for the task itself. Run `match ux-audit`
+interactions. Use Screen.tabs for peer destinations. Avoid inventing tabs just to silence a warning. Keep custom drawing for the task itself. Run `match ux-audit`
 on the compiled fixtures, address native-control warnings and check the first
 viewport. See [the lint rules and local exceptions](../../docs/NATIVE_UX.md#start-with-the-task).
 

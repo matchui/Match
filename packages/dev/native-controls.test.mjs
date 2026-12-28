@@ -14,8 +14,9 @@ const title = {t:'text', ahd:true, v:'Field journal'};
 const logo = {t:'image', w:84, h:62, vec:'bird'};
 const header = {t:'row', id:'banner', c:[{t:'stack', c:[title]},logo]};
 const tile = {t:'row', a:'start', id:'start', nh:48, bg:'#eee', r:12, c:[{t:'text',v:'Start'}]};
-const screen = {body:[{t:'stack', c:[header,tile]}]};
-const rules = s => nativeControlIssues(s).map(i => i.rule);
+const tabs = [{x:'journal'}, {x:'library'}];
+const screen = {tabs,body:[{t:'stack', c:[header,tile]}]};
+const rules = s => nativeControlIssues({tabs,...s}).map(i => i.rule);
 
 test('masthead is a lint error, painted action a warning on root, page and sheet', () => {
   for (const s of [screen, {pg:[{...screen,id:'edit',back:'back'}]}, {sheet:{...screen,dismiss:'close'}}]) {
@@ -45,6 +46,17 @@ test('selector and checkmark are specific warnings, not one per option',()=>{
   const toggle = {t:'row',a:'enable',c:[title,{t:'text',v:'✓'}]};
   assert.deepEqual(rules({body:[choices,toggle]}),['native-choice','native-toggle']);
 });
+test('missing tab bar is advisory on a working root only', () => {
+  const root = {body:[{t:'stack',id:'work',c:[{t:'tabs'}, {t:'button',a:'save'}]}]};
+  const result = auditScreenUX(root);
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.warnings.map(w=>w.rule), ['native-tab-bar']);
+  assert.deepEqual(rules({...root,tabs:[]}), ['native-tab-bar']);
+  for (const extra of [{tabs}, {ba:'back'}, {pg:[{}]}, {sheet:{}}, {widget:{}}, {dialog:{}}, {body:[]}]) {
+    assert.deepEqual(nativeControlIssues({...root,...extra}), []);
+  }
+  assert.deepEqual(nativeControlIssues(root, new Set(['native-tab-bar:work'])), []);
+});
 test('source comment is local to one rule, node and screen, and lint-vectors honors it',t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'match-lint-'));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
@@ -68,6 +80,8 @@ test('source comment is local to one rule, node and screen, and lint-vectors hon
   assert.equal(read('other').size,0);
   assert.equal(auditScreenUX(screen,{},read('test')).errors.length,0);
   assert.equal(auditScreenUX({body:[{...header,id:'other'},tile]}, {}, read('test')).errors.length,1);
+  write('apps/test/root.tsx','{/* match-ignore native-tab-bar -- One continuous recording session. */}\n<Col id="work"/>');
+  assert.ok(read('test').has('native-tab-bar:work'));
   const pass=lint();
   assert.equal(pass.status,0,pass.stderr);
   assert.match(pass.stderr,/native-button/);
