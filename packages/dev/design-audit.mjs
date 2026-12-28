@@ -2,6 +2,9 @@
 // duplicate-text hazards in rendered Match screens that cause real-device UI defects.
 // runDesignAudit() renders bundles with runScreens() (wire-check.mjs) and returns
 // [{ rule, screen, part, caseName, where, message }].
+import { nativeControlIssues } from './native-controls.mjs';
+import { readNativeIgnores } from './native-ignores.mjs';
+import { loadMatchConfig } from '../config/index.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { settingsIssue } from '../jsx/settings-rows.mjs';
@@ -311,7 +314,10 @@ function auditNode(node, where, ctx) {
   }
 }
 
-export function auditScreen(screen, label, { catalog = {}, add }) {
+export function auditScreen(screen, label, { catalog = {}, add, warn = add, ignored }) {
+  for (const {rule, message, severity} of nativeControlIssues(screen, ignored)) {
+    (severity === 'warning' ? warn : add)(rule, label, message, severity);
+  }
   const issue = settingsIssue(screen.sheet ?? screen.pg?.at(-1) ?? screen);
   if (issue) add('native-stepper', label, issue);
   if (screen.lead) auditNode(screen.lead, `${label}.lead`, { catalog, add, inFoot: false });
@@ -321,7 +327,9 @@ export function auditScreen(screen, label, { catalog = {}, add }) {
 }
 
 /** catalogPath: an i18n catalog for resolving keys to English; skip: screen ids not to audit. */
-export function runDesignAudit({ bundlesDir, fixturesDir, catalogPath, parts, skip = [], maxCases = Infinity }) {
+export function runDesignAudit({ bundlesDir, fixturesDir, catalogPath, parts, skip = [], maxCases = Infinity, screensDir }) {
+  screensDir ??= loadMatchConfig({startDir: bundlesDir, required: false})?.screens;
+  const ignores = new Map();
   const catalog = catalogPath ? loadCatalogEn(catalogPath) : {};
   const findings = [];
   const seen = new Set();
@@ -338,13 +346,15 @@ export function runDesignAudit({ bundlesDir, fixturesDir, catalogPath, parts, sk
     onScreen: ({ id, caseName, part, screen }) => {
       if (!screen || typeof screen !== 'object') return;
       const label = `${id}[${part || 'default'}]`;
+      if (!ignores.has(id)) ignores.set(id, readNativeIgnores(screensDir, id));
       auditScreen(screen, label, {
+        ignored: ignores.get(id),
         catalog,
-        add: (rule, where, message) => {
+        add: (rule, where, message, severity) => {
           const key = `${rule}|${label}|${message}`;
           if (seen.has(key)) return;
           seen.add(key);
-          findings.push({ rule, screen: id, part: part || 'default', caseName, where, message });
+          findings.push({ rule, screen: id, part: part || 'default', caseName, where, message, ...(severity && {severity}) });
         },
       });
     },

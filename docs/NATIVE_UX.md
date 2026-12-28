@@ -48,6 +48,38 @@ Preserve its aspect ratio. Let people zoom, pan and return to Fit without leavin
   Include a viewer fixture. Check fit, occlusion, safe areas and fold positions
   in device previews as well.
 
+## Start with the task
+
+Use the native inline title for a working screen. Keep branding in the app icon.
+Remove the logo, category caption and oversized title above the first control.
+Keep illustrations that convey task data in the content they explain.
+
+Run `match ux-audit <screen>` after compiling. The UX audit and vector lint
+report the following patterns from the rendered screen, including pushed pages
+and sheets. These checks do not block `match jsx`.
+
+| Rule | Level | Review |
+| --- | --- | --- |
+| `logo-header` | Error | A decorative mark and heading lead an interactive surface. Remove the banner. |
+| `native-button` | Warning | A rounded, tappable text container resembles a standard action. Use `Button`. |
+| `native-choice` | Warning | Several tiles send different values to one action. Check whether `Choice` or `Tabs` fits. |
+| `native-toggle` | Warning | A text row paints its own checkmark. Consider `Toggle` for an independent setting. |
+
+A deliberate exception can be documented immediately before the affected JSX
+element. Put a unique, literal `id` first on the header container, choice group
+or action. Name one rule and explain why the custom UI is necessary.
+
+```tsx
+{/* match-ignore logo-header -- The insignia identifies the selected team during a handoff. */}
+<Row id="teamIdentity">...</Row>
+```
+
+The local tools read comments from the configured screen directory.
+An exception applies only to that rule and ID in that screen. Anonymous elements,
+missing reasons and file-wide comments have no effect. A service receiving
+only rendered JSON cannot read source comments. Inspect the rendered UI even
+when the checks pass, since shape alone cannot identify every logo or control.
+
 ## Who owns what
 
 | Thing | Owner | How |

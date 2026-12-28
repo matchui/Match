@@ -19,11 +19,13 @@
 //
 //   match lint-vectors [screen ...] [--write-baseline]
 
+import { nativeControlIssues } from './native-controls.mjs'
+import { readNativeIgnores } from './native-ignores.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import { loadMatchConfig } from '../config/index.mjs'
 
-const { vectors: vecDir, vectorBaseline: baselinePath, i18n } = loadMatchConfig()
+const { screens, vectors: vecDir, vectorBaseline: baselinePath, i18n } = loadMatchConfig()
 const strings = JSON.parse(fs.readFileSync(i18n.catalog, 'utf8')).strings
 const args = process.argv.slice(2)
 const writeBaseline = args.includes('--write-baseline')
@@ -141,7 +143,12 @@ for (const f of fs.readdirSync(vecDir).filter((f) => f.endsWith('.json')).sort()
   const screen = vec.screen || f.slice(0, -5)
   if (only.length && !only.includes(screen)) continue
   seen.add(screen)
+  const ignored = readNativeIgnores(screens, screen)
   for (const c of vec.cases || []) {
+    for (const { rule, message, severity } of nativeControlIssues(c.screen, ignored)) {
+      if (severity === 'warning') console.warn('WARN [' + rule + '] ' + screen + ' ' + c.name + ': ' + message)
+      else add(screen, rule, c.name + ': ' + message)
+    }
     walk(screen, c.screen)
     checkRepeats(screen, c.name, c.screen)
     if (c.screen?.dialog) checkDialog(screen, c.screen.dialog)

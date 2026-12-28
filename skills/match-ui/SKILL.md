@@ -44,6 +44,14 @@ return (
 
 Details: `match/docs/NATIVE_UX.md`, "Navigation, tabs & transitions".
 
+## Start with the task
+
+Use the native inline title and put useful content or controls first. Keep the
+app logo out of the header. Use Button, Toggle, Choice and Tabs for standard
+interactions. Keep custom drawing for the task itself. Run `match ux-audit`
+on the compiled fixtures, address native-control warnings and check the first
+viewport. See [the lint rules and local exceptions](../../docs/NATIVE_UX.md#start-with-the-task).
+
 ## Design settings rows
 
 Choose the native control before sketching the board. For a bounded quantity

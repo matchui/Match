@@ -7,6 +7,8 @@
 //   node match/bin/match.mjs ux-audit [screen ...]
 //   or import { auditScreenUX } from '../match/packages/dev/ux-audit.mjs'
 
+import { nativeControlIssues } from './native-controls.mjs';
+import { readNativeIgnores } from './native-ignores.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -42,10 +44,14 @@ function collectActions(nodes) {
  * Pure static + structural UX audit on one rendered MatchScreen wire object.
  * Returns { errors: Array<{rule, message}>, warnings: Array<{rule, message}> }.
  */
-export function auditScreenUX(screen, env) {
+export function auditScreenUX(screen, env, ignored) {
   const errors = [];
   const warnings = [];
   if (!screen || typeof screen !== 'object') return { errors, warnings };
+
+  for (const { rule, message, severity } of nativeControlIssues(screen, ignored)) {
+    (severity === 'error' ? errors : warnings).push({rule, message});
+  }
 
   // 1. Pushed pages must declare an onBack handler so swipe-back / back button can pop them.
   const pages = Array.isArray(screen.pg) ? screen.pg : Array.isArray(screen.pages) ? screen.pages : [];
@@ -312,6 +318,9 @@ async function runCli() {
   const fixturesDir = cfg.fixtures;
 
   const files = fs.readdirSync(bundlesDir).filter((f) => f.endsWith('.js')).sort();
+  for (const id of filter) {
+    if (!files.includes(id + '.js')) throw new Error('No compiled bundle for ' + id + '. Run match jsx first.');
+  }
   let totalCases = 0;
   let totalErrors = 0;
   let totalWarnings = 0;
@@ -320,6 +329,8 @@ async function runCli() {
     const id = file.replace(/\.js$/, '');
     if (filter.length && !filter.includes(id)) continue;
     const bundle = loadBundle(path.join(bundlesDir, file));
+    const ignored = readNativeIgnores(cfg.screens, id);
+    const reported = new Set();
     const fixPath = path.join(fixturesDir, `${id}.json`);
     const cases = fs.existsSync(fixPath)
       ? (JSON.parse(fs.readFileSync(fixPath, 'utf8')).cases || [])
@@ -344,12 +355,29 @@ async function runCli() {
       totalCases++;
       const env = { w: 390, h: 844, scheme: 'light', locale: 'en', dynamicType: 'large', sizeClass: 'compact' };
       const part = c.part ?? '';
+      const errors = [], warnings = [], seen = new Set();
+      function check(screen, viewport) {
+        const result = auditScreenUX(screen, viewport, ignored);
+        for (const [issues, output] of [[result.errors, errors], [result.warnings, warnings]]) {
+          for (const issue of issues) {
+            // Repeat layout errors per case, but report the first example of
+            // each shared native-control pattern once per screen.
+            const scope = /^(logo-header|native-button|native-toggle|native-choice)$/.test(issue.rule) ? reported : seen;
+            const key = issue.rule + ':' + issue.message;
+            if (!scope.has(key)) output.push(issue);
+            scope.add(key);
+          }
+        }
+      }
       const replay = (width) => {
         const viewport = { ...env, w: width };
         const s = bundle.createSession(JSON.stringify({ env: viewport }));
         s.setConfig?.('env', JSON.stringify(viewport));
+        for (const [key, value] of Object.entries(c.config ?? {})) {
+          if (key !== 'env') s.setConfig?.(key, typeof value === 'string' ? value : JSON.stringify(value));
+        }
         s.update(JSON.stringify(c.facts || {}));
-        const initial = JSON.parse(s.screenJson(part));
+        check(JSON.parse(s.screenJson(part)), viewport);
         for (const tap of c.taps ?? []) {
           s.tap(...tapPair(tap));
           s.screenJson(part);
@@ -359,14 +387,13 @@ async function runCli() {
         const screen = JSON.parse(s.screenJson(part));
         if (!layoutCases.has(width)) layoutCases.set(width, []);
         layoutCases.get(width).push({ name: `${id} · ${c.name}`, screen });
-        return initial;
+        check(screen, viewport);
       };
-      const screen = replay(env.w);
+      replay(env.w);
       for (const width of new Set(c.auditWidths ?? [])) {
         if (!Number.isInteger(width) || width < 1 || width > 4096) throw Error('Invalid audit width ' + width);
         if (width !== env.w) replay(width);
       }
-      const { errors, warnings } = auditScreenUX(screen, env);
       const replayErrors = verifyInteractiveExits(bundle, c.facts || {}, env);
       const allErrors = [...errors, ...replayErrors];
 
