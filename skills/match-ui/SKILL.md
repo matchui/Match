@@ -44,9 +44,25 @@ return (
 
 Details: `match/docs/NATIVE_UX.md`, "Navigation, tabs & transitions".
 
+## Native feel the first time
+
+**Read [Native feel the first time](../../docs/NATIVE_UX.md#native-feel-the-first-time) before the first line of JSX.**
+A new screen that skips it looks like a web page and is sent back. In short:
+
+- No title that repeats the selected tab: open with the big number or the content itself.
+- `<Screen scheme="system" bg="background">`, a light and a dark theme, colours by tone. Never pick a colour from `env.scheme`.
+- Tab bar: `Screen.tabs`, always. Icons only is `label: lit('')` with an `a11yLabel`, not a bar of your own.
+- The common action is big and in view at every height (beside the total, not after the list). The rare or
+  destructive one is a small icon beside what it affects. A mini bar opens details, it never records or pays.
+- Lists are inset groups with a coloured leading tile; a detail page shows the thing first and the form after.
+- One name per field, no heading for a group that explains itself.
+- Look at every fixture in light **and** dark before showing it. `match jsx` warns about what it can see
+  (`scheme-unset`, `scheme-contrast`, `title-repeats-tab`, `label-repeats-placeholder`, `sheet-wide-destructive`,
+  `handmade-tab-bar`, `tab-unnamed`): treat each warning as a fault in the design.
+
 ## Start with the task
 
-Use the native inline title and put useful content or controls first. Keep the
+Use the native inline title on screens that are not a tab's root, and put useful content or controls first. Keep the
 app logo out of the header. Use Button, Toggle, Choice and Tabs for standard
 interactions. Use Screen.tabs for peer destinations. Avoid inventing tabs just to silence a warning. Keep custom drawing for the task itself. Run `match ux-audit`
 on the compiled fixtures, address native-control warnings and check the first

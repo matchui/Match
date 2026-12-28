@@ -86,14 +86,14 @@ function ${pascal}({ facts }: { facts: ${pascal}Facts }) {
   useAction('${tap}', () => emit('${cmd}'${cmdFields}));
 ${hasReady ? `  if (!facts.ready) {
     return (
-      <Screen>
+      <Screen scheme="system">
         <Text k="${titleKey}" style="title" />
         <Text k="common.loading" style="sub" tone="dim" />
       </Screen>
     );
   }
 ` : ''}  return (
-    <Screen foot={[<Button action="${tap}" style="primary" fill label={keyText('common.continue_button', 'button')} />]}>
+    <Screen scheme="system" foot={[<Button action="${tap}" style="primary" fill label={keyText('common.continue_button', 'button')} />]}>
       <Text k="${titleKey}" style="title" />
       <Card id="main">
         <Text k="${titleKey}" style="body" />

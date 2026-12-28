@@ -4,6 +4,7 @@ package match.views
  *  Match's looks and icons. An app's bridge starts here, then sets its colours ([MVTheme.tones], then
  *  [MVTheme.applyStandardLooks]), type and icons. Pictures of an app without a bridge are drawn with it. */
 fun MVTheme.Companion.material(dark: Boolean): MVTheme = MVTheme().apply {
+    light = !dark
     fun c(light: Long, night: Long) = (if (dark) night else light).toInt()
     tones = mapOf(
         "background" to c(0xFFF2F2F7, 0xFF0B0C10), "bg" to c(0xFFF2F2F7, 0xFF0B0C10),

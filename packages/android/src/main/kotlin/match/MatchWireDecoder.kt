@@ -151,7 +151,7 @@ class MatchWireDecoder {
             "toolbar" to setOf("l", "t", "b"),
             "search" to setOf("v", "ph", "a"),
             "page" to setOf("id", "tt", "tm", "tb", "bg", "bleed", "back", "zm", "body", "foot"),
-            "tabItem" to setOf("x", "label", "i", "badge"),
+            "tabItem" to setOf("x", "label", "i", "badge", "al"),
             "vector" to setOf("vb", "p", "g"),
             "vecPath" to setOf("d", "f", "s", "sw", "lc", "lj", "ml", "da", "fr", "o"),
             "gradient" to setOf("k", "x1", "y1", "x2", "y2", "cx", "cy", "r", "fx", "fy", "st", "m"),
@@ -2106,16 +2106,18 @@ class MatchWireDecoder {
         var label: MatchText? = null
         var icon = ""
         var badge: String? = null
+        var a11yLabel: String? = null
         objEntries { k ->
             when (k) {
                 "x" -> x = strOrNull() ?: ""
                 "label" -> label = parseText()
                 "i" -> icon = strOrNull() ?: ""
                 "badge" -> badge = strOrNull()
+                "al" -> a11yLabel = strOrNull()
                 else -> skipValue()
             }
         }
-        return MatchTabItem(x, label ?: MatchText(), icon, badge)
+        return MatchTabItem(x, label ?: MatchText(), icon, badge, a11yLabel)
     }
 
     private fun parseScreen(): MatchScreen {

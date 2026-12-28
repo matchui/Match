@@ -73,6 +73,7 @@ test('typing scrolls long screens and sheets but flags unreachable fixed fields'
   const found = await auditFooterKeyboards([
     { name: 'body', screen: { ...base, body } },
     { name: 'sheet', screen: { ...base, sheet: { id: 'editor', body, foot: [], dismiss: '@close' } } },
+    { name: 'sheet with a foot', screen: { ...base, sheet: { id: 'editor', body, foot: [{ t: 'input', id: 'note', a: '@note', kind: 'text', live: true, v: '' }, { t: 'button', id: 'save', a: '@save', s: 'primary', label: { t: 'text', v: 'Save' } }], dismiss: '@close' } } },
     { name: 'obstructed', screen: { ...base, foot: body } },
   ], renderIOS);
   assert.deepEqual([...new Set(found.map(issue => issue.name))], ['obstructed']);

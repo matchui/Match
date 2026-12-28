@@ -2385,15 +2385,38 @@ function packTemplate(key: string, locale: string): string | undefined {
   return entry[locale] ?? entry.en;
 }
 
-function withPackedTemplates(screen: MatchScreenWire, locale: string): string {
-  if (!HAS_PACK) return JSON.stringify(screen);
-  return JSON.stringify(screen, (_k, v) => {
-    if (v && typeof v === 'object' && v.t === 'text' && typeof v.k === 'string' && v.d === undefined) {
-      const d = packTemplate(v.k, locale);
-      if (d !== undefined) return { ...v, d };
+/**
+ * The screen with its packed templates. Rendered objects are never written to: one that carries a packed text is
+ * copied, everything else is passed on as it is. `done` returns the same copy for the same object, because the
+ * iPhone decodes an object it has seen before only once (a memo'd subtree); it holds for one locale.
+ */
+function withPackedTemplates<T>(value: T, locale: string, done: WeakMap<object, unknown>): T {
+  if (!HAS_PACK || !value || typeof value !== 'object') return value;
+  const seen = done.get(value);
+  if (seen !== undefined) return seen as T;
+  let out: any = value;
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      const next = withPackedTemplates(value[i], locale, done);
+      if (next === value[i]) continue;
+      if (out === value) out = value.slice();
+      out[i] = next;
     }
-    return v;
-  });
+  } else {
+    const node = value as Record<string, unknown>;
+    for (const key in node) {
+      const next = withPackedTemplates(node[key], locale, done);
+      if (next === node[key]) continue;
+      if (out === value) out = { ...node };
+      out[key] = next;
+    }
+    if (node.t === 'text' && typeof node.k === 'string' && node.d === undefined) {
+      const d = packTemplate(node.k, locale);
+      if (d !== undefined) out = { ...out, d };
+    }
+  }
+  done.set(value, out);
+  return out;
 }
 
 function cleanupScope(ctx: RenderContext, scope: HookScope): void {
@@ -2609,6 +2632,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
                 label: renderTextProp(tb.label, 'caption')!,
                 i: String(tb.icon),
                 ...(tb.badge !== undefined && tb.badge !== null && tb.badge !== '' ? { badge: String(tb.badge) } : {}),
+                ...(tb.a11yLabel ? { al: String(tb.a11yLabel) } : {}),
               }));
               if (out.props.tab !== undefined) tab = String(out.props.tab);
               if (out.props.onTab) tabAction = registerTap(ctx, (arg) => out.props.onTab(arg), '__tab');
@@ -2696,9 +2720,17 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
       function ensureRendered(part: string): string {
         const screen = ensureRenderedObject(part);
         if (cachedScreenJson === null) {
-          cachedScreenJson = withPackedTemplates(screen, locale);
+          cachedScreenJson = JSON.stringify(packed(screen));
         }
         return cachedScreenJson;
+      }
+
+      // Both forms of the screen carry the packed words: the iPhone reads the object, the others the text.
+      let packedDone = new WeakMap<object, unknown>();
+      let packedLocale = locale;
+      function packed(screen: MatchScreenWire): MatchScreenWire {
+        if (packedLocale !== locale) { packedLocale = locale; packedDone = new WeakMap(); }
+        return withPackedTemplates(screen, locale, packedDone);
       }
 
       const api: Omit<MatchSessionAPI, 'event' | 'restore'> & Partial<MatchSessionAPI> = {
@@ -2877,7 +2909,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
           return best === Infinity ? -1 : Math.max(0, best - ctx.now);
         },
         screenObject(part = ''): MatchScreenWire {
-          return ensureRenderedObject(part);
+          return packed(ensureRenderedObject(part));
         },
         screenJson(part = ''): string {
           return ensureRendered(part);

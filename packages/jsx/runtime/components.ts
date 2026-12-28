@@ -195,7 +195,8 @@ export const Screen = '__screen__' as unknown as Primitive<{
   /** From `usePages`: the `<Page>`s pushed over this screen, bottom first. The platform animates each one in and out and gives it its
    *  swipe or predictive back. Never swap a screen's own body for another page's: `match jsx` refuses it (page-swap). */
   pages?: Child;
-  tabs?: ReadonlyArray<{ x: string; label: TextProp; icon: string; badge?: string | number }>;
+  /** `a11yLabel`: what a screen reader says, for icon-only tabs (`label: lit('')`). */
+  tabs?: ReadonlyArray<{ x: string; label: TextProp; icon: string; badge?: string | number; a11yLabel?: string }>;
   tab?: string;
   onTab?: (x: string) => void;
   children?: Child;

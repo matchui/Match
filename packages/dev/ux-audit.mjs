@@ -18,6 +18,7 @@ import { auditInputKeyboards, auditLayoutOverlaps } from './design-audit.mjs';
 import { STATUS_HINT } from '../jsx/status-shift.mjs';
 import { viewportIssue } from '../jsx/viewport.mjs';
 import { auditInteractions } from '../jsx/page-swap.mjs';
+import { auditFeel } from '../jsx/native-feel.mjs';
 import { loadMatchConfig } from '../config/index.mjs';
 
 function walkNodes(nodes, visit) {
@@ -349,6 +350,11 @@ async function runCli() {
     for (const s of swaps) {
       console.log(`\n${id}\n  ${allowed ? 'WARN' : 'FAIL'} [page-swap] ${s}`);
       if (allowed) totalWarnings++; else totalErrors++;
+    }
+
+    for (const f of auditFeel(bundle, cases, ignored)) {
+      console.log(`\n${id} · ${f.caseName}\n  WARN [${f.rule}] ${f.message}`);
+      totalWarnings++;
     }
 
     for (const c of cases) {

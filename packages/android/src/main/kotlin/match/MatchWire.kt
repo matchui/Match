@@ -402,7 +402,9 @@ data class MatchToolbar(
 
 data class MatchSearch(val value: String, val prompt: MatchText? = null, val action: String)
 
-data class MatchTabItem(val x: String, val label: MatchText, val icon: String, val badge: String? = null)
+data class MatchTabItem(val x: String, val label: MatchText, val icon: String, val badge: String? = null,
+    /** What TalkBack says, for a tab that shows only its icon. */
+    val a11yLabel: String? = null)
 
 data class MatchPage(
     val id: String,

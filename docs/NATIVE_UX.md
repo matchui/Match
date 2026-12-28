@@ -48,9 +48,73 @@ Preserve its aspect ratio. Let people zoom, pan and return to Fit without leavin
   Include a viewer fixture. Check fit, occlusion, safe areas and fold positions
   in device previews as well.
 
+## Native feel the first time
+
+A first version tends to come out as a web page in an app's clothes: a title over everything, forms in
+labelled boxes, wide buttons stacked at the end, one appearance. It passes every technical check and still gets
+"not native", "too generic", "redesign this". Go through this before writing the screen, and again before showing it.
+
+**Before writing**
+
+1. **Name the one thing each tab is for** and give it the top of the screen. The selected tab already says where
+   you are: a title that repeats it is a lost row. Search and an add button can share one row in `head`.
+   What people do want there is live: one slim line with where they are, who they are and today's number.
+2. **Decide what is common and what is rare.** Common: big, in reach, always in view. Rare (clear, delete, sign
+   out): a small icon beside the thing it affects, or a long press; the system alert confirms it.
+3. **Lead with the number or name people look for**, set large (about 44 pt heavy for a total). A row of
+   "Subtotal / Total" under a list is a receipt, not a screen.
+4. **Plan for light, dark, long words, another language and no network** from the first fixture.
+
+**What turns web-like into native**
+
+| First version | Native version | Checked by |
+| --- | --- | --- |
+| Title bar "History" over the History tab | No title; today's total, large, is the first thing | `title-repeats-tab` |
+| Dark only, because no appearance was named | `<Screen scheme="system" bg="background">`, a `light` and a `dark` theme, and Auto / Light / Dark in settings when people ask | `scheme-unset` |
+| Colours that work in one mode (amber on white, white on a pale tile) | Tones (`ink`, `dim`, `sheet`) with a value per mode in the bundle's theme; text on a colour from data is computed from that colour | `scheme-contrast` |
+| A painted bar at the foot, to be smaller or without words | `<Screen tabs>`; for icons only, `label: lit('')` with an `a11yLabel`. The system bar keeps its glass, badge and fold | `handmade-tab-bar`, `tab-unnamed` |
+| "Name" above a field that also says "Name" | A label or a placeholder, not both | `label-repeats-placeholder` |
+| "Clear cart" across the whole sheet, in red | A small trash icon beside "3 items" | `sheet-wide-destructive` |
+| Plain text rows with thin lines between | An inset group: rows of 52 to 64 pt, a coloured leading tile (icon, initial, quantity), two lines at most, the value trailing, the divider starting at the text | look |
+| Settings as "label: value" text in a box | Rows with a small coloured icon tile, an avatar and name above, the choice as a row of glass buttons | look |
+| A detail page that is a form | The thing itself first: its colour as the backdrop, its name and main number large, round − / + buttons to change it, the form below | look |
+| Section headings over every group ("Adjust", "Remarks", "Summary") | No heading when the content explains itself; open an amount field only once its button is on | look |
+| The main button at the end of a long sheet | The main button beside the total at the top, so it is in view at every height | look |
+| A sheet so clear that the list behind shows through the text | A nearly solid sheet fill (about 95%) when it holds amounts or fields | look |
+
+**An action that cannot be undone never sits on a mini bar.** The bar over the tabs opens the details; the
+person records, pays or sends from there.
+
+**Tiles that are read from a distance** (a till, a launcher): the name fills the tile at the largest size that
+fits its longest word, the price stays small. Give each tile its own readable text colour, so that thirty of them can be
+told apart. Test with one-word, three-word and very long names.
+
+**Example: a cart sheet.** First version: a title, a card of lines each with a stepper and a line total, headings for
+"Adjustment" and "Remarks", a subtotal, a total, a red "Clear cart", and Record below all of it. After two rounds
+with the person who uses it: the total at 44 pt with "3 items" and a small trash icon under it, Record beside it;
+lines led by a coloured tile holding the quantity; remarks as chips; Discount, Add and Set total as three buttons
+that turn into a field. Same features, one glance, no scrolling for a normal sale.
+
+**Before showing it to anyone**
+
+- Render every fixture in **both** appearances and look at the pictures, sheets and pushed pages included. The rules
+  above cannot see taste, glass or photos.
+- Switch the appearance and the language **while a sheet is open**.
+- Fix every warning of `match jsx`. The rules in the table print on each build and in `match ux-audit`;
+  a deliberate exception takes a `match-ignore` comment (below) on the element, or on the first element
+  of the body for a rule about the whole screen.
+- Then put it on a phone and ask for shakes. Expect a round about efficiency, not one about looking native.
+
+**What the engine does for you.** A `Sheet`'s main action goes in its `foot`: it stays at the bottom, above the
+keyboard, while the body scrolls. A tone the theme leaves out is written darker in light mode, so `amber` or
+`green` words read on white; a fill keeps the bright value, and a tone the theme sets is used as it is, for both.
+Words on clear glass are ink; only `glass-prominent`, `glass-tint` and `glass-dark` take white. **Not yet:** the web
+preview (Canvas) still draws the bright tones, and puts a sheet's foot right after the body.
+
 ## Start with the task
 
-Use the native inline title for a working screen. Keep branding in the app icon.
+Use the native inline title for a working screen that is not a tab's root; a tab's root needs no title
+that repeats the tab. Keep branding in the app icon.
 Remove the logo, category caption and oversized title above the first control.
 Keep illustrations that convey task data in the content they explain.
 
@@ -263,7 +327,7 @@ another item. A cancelled swipe keeps the selection. Both exits clear it once
 and leave the original page stack intact. Check long names, missing media,
 large text and the final row at narrow and wide widths. MatchCanvas previews
 the sheet content. Check detent height, gestures and the system grabber in
-UIKit. MatchUIKit currently scrolls `Sheet.foot` with the body.
+UIKit, and that a long body scrolls under a `Sheet.foot` that stays, also with the keyboard up.
 
 See Apple’s [Sheets](https://developer.apple.com/design/human-interface-guidelines/sheets)
 and [Materials](https://developer.apple.com/design/human-interface-guidelines/materials).

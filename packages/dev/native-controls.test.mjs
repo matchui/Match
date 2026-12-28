@@ -86,3 +86,24 @@ test('source comment is local to one rule, node and screen, and lint-vectors hon
   assert.equal(pass.status,0,pass.stderr);
   assert.match(pass.stderr,/native-button/);
 });
+
+test('a web-like first version is named rule by rule, and its native counterpart is silent', async () => {
+  const { feelIssues } = await import('../jsx/native-feel.mjs');
+  const word = v => ({ t: 'text', v });
+  const tabs = [{ x: 'log', label: word('History') }, { x: 'me', label: word('Me') }];
+  const found = (screen, opts) => feelIssues(screen, opts).map(i => i.rule).sort();
+  const button = extra => ({ t: 'button', a: 'go', label: word('Save'), ...extra });
+  assert.deepEqual(found({ tabs, tab: 'log', tt: word('History'), body: [{ t: 'input', label: word('Name'), ph: word('Name') }] }),
+    ['label-repeats-placeholder', 'scheme-unset', 'title-repeats-tab']);
+  const cart = clear => ({ scheme: 'system', body: [], sheet: { id: 'cart', body: [button({ s: 'glass-prominent' }), clear] } });
+  assert.deepEqual(found(cart(button({ tone: 'red', fill: true }))), ['sheet-wide-destructive']);
+  assert.deepEqual(found(cart(button({ tone: 'red', i: 'trash', label: undefined }))), []);
+  const item = x => ({ t: 'button', i: 'cart', a: 'tab', x });
+  assert.deepEqual(found({ scheme: 'system', body: [], foot: [{ t: 'row', c: [item('a'), item('b'), item('c')] }] }), ['handmade-tab-bar']);
+  // the engine's own tones read in both modes; one value of the theme's for both is lost in light
+  const late = { scheme: 'system', body: [{ t: 'stack', sf: 'elevated', c: [{ ...word('Waiting'), tone: 'amber' }] }] };
+  const bright = { light: { amber: '#FFB800' }, dark: { amber: '#FFB800' } };
+  for (const scheme of ['light', 'dark']) assert.deepEqual(found(late, { scheme }), []);
+  assert.deepEqual(found(late, { scheme: 'light', theme: bright }), ['scheme-contrast']);
+  assert.deepEqual(found(late, { scheme: 'dark', theme: bright }), []);
+});

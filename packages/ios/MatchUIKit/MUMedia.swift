@@ -99,7 +99,7 @@ final class MUVectorContent: MUContent {
         let v = i.vec.flatMap { ctx.vectors[$0] }
         view.vector = v
         if let v, v.vb.count == 4, v.vb[3] > 0 { aspect = CGFloat(v.vb[2] / v.vb[3]) } else { aspect = 1 }
-        view.currentColor = MU.color(i.color) ?? MU.tone(node.tone) ?? .label
+        view.currentColor = MU.inkColor(i.color) ?? MU.ink(node.tone) ?? .label
         let r = CGFloat(i.radius ?? 0)
         view.layer.cornerRadius = r
         view.layer.masksToBounds = r > 0

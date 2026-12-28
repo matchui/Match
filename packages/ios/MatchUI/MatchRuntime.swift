@@ -1353,7 +1353,7 @@ private enum MatchJSCDecoder {
                   JSValueIsObject(ctx, el), let obj = JSValueToObject(ctx, el, nil) else { continue }
             let names = JSObjectCopyPropertyNames(ctx, obj)
             defer { JSPropertyNameArrayRelease(names) }
-            var x = ""; var label: MatchText?; var icon = ""; var badge: String?
+            var x = ""; var label: MatchText?; var icon = ""; var badge: String?; var a11yLabel: String?
             for j in 0..<JSPropertyNameArrayGetCount(names) {
                 let keyRef = JSPropertyNameArrayGetNameAtIndex(names, j)!
                 guard let pv = JSObjectGetProperty(ctx, obj, keyRef, nil) else { continue }
@@ -1362,10 +1362,11 @@ private enum MatchJSCDecoder {
                 case k("label"): label = decodeText(ctx, pv)
                 case k("i"): icon = jsString(ctx, pv) ?? ""
                 case k("badge"): badge = jsString(ctx, pv)
+                case k("al"): a11yLabel = jsString(ctx, pv)
                 default: break
                 }
             }
-            if let label { out.append(MatchTabItem(x: x, label: label, icon: icon, badge: badge)) }
+            if let label { out.append(MatchTabItem(x: x, label: label, icon: icon, badge: badge, a11yLabel: a11yLabel)) }
         }
         return out
     }

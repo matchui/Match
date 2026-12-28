@@ -33,6 +33,8 @@ import { loadMatchConfig } from '../config/index.mjs';
 import { svgPlugin } from './svg.mjs';
 import { STATUS_HINT } from './status-shift.mjs';
 import { HOW, auditInteractions, sourceSwaps } from './page-swap.mjs';
+import { auditFeel } from './native-feel.mjs';
+import { readNativeIgnores } from '../dev/native-ignores.mjs';
 import { addPin, bundleMeta, metaErrors, metaHeader, readPins, removePin } from './bundle-meta.mjs';
 
 const cfg = loadMatchConfig();
@@ -358,6 +360,11 @@ function checkPages(screenId, bundle) {
     ...replacements.map(s => `live-input-replaced: ${s}`),
   ];
   if (errors.length) throw new Error(`match-jsx/${screenId}: ${errors.join('\n  ')}`);
+  // Advice only: whatever goes wrong in it must not stop a build.
+  let feel = [];
+  try { feel = auditFeel(bundle, cases, readNativeIgnores(SCREENS_DIR, screenId)); } catch (e) { console.warn(`warning: match-jsx/${screenId}: native-feel could not run: ${e.message}`); }
+  for (const f of feel) console.warn(`warning: match-jsx/${screenId}: ${f.rule}: ${f.message} (case "${f.caseName}")`);
+  if (feel.length) console.warn('  Fix these before showing the screen to anyone: match/docs/NATIVE_UX.md, "Native feel the first time".');
   const found = [
     ...screenFiles(screenId).flatMap((f) => sourceSwaps(fs.readFileSync(f, 'utf8'))
       .map((s) => `${path.relative(ROOT, f)}:${s.line}: ${s.code} shows and hides the back button by page`)),

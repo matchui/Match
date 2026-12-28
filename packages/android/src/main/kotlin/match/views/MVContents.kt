@@ -445,7 +445,7 @@ fun showButtonMenu(anchor: View, items: List<match.MatchButton>, ctx: MVContext)
 
 private fun menuRow(c: android.content.Context, item: match.MatchButton, ctx: MVContext, menuInk: Int, size: Int): View {
     val on = !(item.off ?: false)
-    val tone = MV.tone(ctx.theme, item.tone)?.takeIf { on }
+    val tone = MV.ink(ctx.theme, item.tone)?.takeIf { on }
     val label = item.label?.renderedString ?: ""
     return android.widget.TextView(c).apply {
         text = label
@@ -901,7 +901,7 @@ class MVTextContent(host: MVNodeView) : MVContent(host) {
                 val st = MV.token(ctx.theme, sp.style ?: t.style)
                 val face = MV.typeface(sp.weight?.let(MV::weight) ?: st.weight, sp.mono == true || st.mono)
                 b.setSpan(MVFontSpan(MV.sp(sp.size?.toFloat() ?: st.size), face), start, b.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                val fg = MV.color(ctx.theme, sp.color) ?: MV.tone(ctx.theme, sp.tone ?: node.tone) ?: MV.textColor(ctx.theme, sp.copy(tone = null), null)
+                val fg = MV.inkColor(ctx.theme, sp.color) ?: MV.ink(ctx.theme, sp.tone ?: node.tone) ?: MV.textColor(ctx.theme, sp.copy(tone = null), null)
                 b.setSpan(android.text.style.ForegroundColorSpan(fg), start, b.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 inks = inks * 31 + fg
             }
@@ -1077,7 +1077,7 @@ class MVIconContent(host: MVNodeView) : MVContent(host) {
         if (p != null) { path.addPath(p); path.fillType = p.fillType }
         val side = MV.dp((i.size ?: 18).toFloat())
         size = side to side
-        view.tint = MV.color(ctx.theme, i.color) ?: MV.tone(ctx.theme, node.tone) ?: MV.tone(ctx.theme, "ink") ?: Color.BLACK
+        view.tint = MV.inkColor(ctx.theme, i.color) ?: MV.ink(ctx.theme, node.tone) ?: MV.tone(ctx.theme, "ink") ?: Color.BLACK
         view.rot = (i.rot ?: 0.0).toFloat()
         view.invalidate()
     }
@@ -1257,11 +1257,11 @@ class MVButtonContent(host: MVNodeView) : MVRowContent(host) {
 
         val fg = MV.color(ctx.theme, b.color) ?: run {
             // In a floating toolbar a glass button's words are the accent, not the pair ink (compose).
-            if (glassy && host.env.inToolbar && !prominent) MV.tone(ctx.theme, tone) ?: pair?.first ?: ctx.theme.tint ?: Color.WHITE
+            if (glassy && host.env.inToolbar && !prominent) MV.ink(ctx.theme, tone) ?: pair?.first ?: ctx.theme.tint ?: Color.WHITE
             else if (look?.ink == "pair") pair?.second ?: Color.WHITE
             else {
                 val fallback = look?.ink?.removePrefix("tone:") ?: "ink"
-                MV.tone(ctx.theme, tone) ?: MV.color(ctx.theme, fallback) ?: Color.WHITE
+                MV.ink(ctx.theme, tone) ?: MV.color(ctx.theme, fallback) ?: Color.WHITE
             }
         }
         if (node.padX == null && node.pad == null) d.padH = look?.padH ?: 16f

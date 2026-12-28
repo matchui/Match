@@ -79,7 +79,7 @@ class MVTabBar(context: Context, theme: MVTheme = MVTheme.standard) : ViewGroup(
 
     /** Icons only, each name its cell's content description (a narrow or short window). */
     var compact = false
-        set(v) { if (v != field) { field = v; cells.forEach { it.contentDescription = if (v) it.label else null }; requestLayout(); invalidate() } }
+        set(v) { if (v != field) { field = v; cells.forEach { it.contentDescription = it.item.a11yLabel ?: if (v) it.label else null }; requestLayout(); invalidate() } }
 
     /** The app's own drawable for a tab, in place of the theme's icon for `item.icon` (tinted like it). */
     var iconFor: ((MatchTabItem) -> Drawable?)? = null
@@ -237,7 +237,7 @@ class MVTabBar(context: Context, theme: MVTheme = MVTheme.standard) : ViewGroup(
         fun bind(i: MatchTabItem) {
             item = i
             label = i.label.renderedString
-            contentDescription = if (compact) label else null
+            contentDescription = i.a11yLabel ?: if (compact) label else null
             drawable = iconFor?.invoke(i)?.mutate()
             path = if (drawable == null) theme.icon(i.icon) else null
             requestLayout(); invalidate()

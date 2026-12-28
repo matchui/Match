@@ -842,7 +842,7 @@ final class MUIconContent: MUContent {
     override func configure(_ node: MatchNode) {
         guard case .image(let i) = node.kind else { return }
         let name = i.sfSymbol ?? MU.sfSymbol(i.icon) ?? "questionmark"
-        let col = MU.color(i.color) ?? MU.tone(node.tone) ?? .label
+        let col = MU.inkColor(i.color) ?? MU.ink(node.tone) ?? .label
         var img = MU.symbol(name, size: CGFloat(i.size ?? 18), weight: i.weight == nil ? .semibold : MU.weight(i.weight), variable: i.variableValue)
         switch i.mode {
         case "hierarchical": img = img?.applyingSymbolConfiguration(UIImage.SymbolConfiguration(hierarchicalColor: col))
@@ -987,7 +987,7 @@ final class MUButtonContent: MURowContent {
         let fg: UIColor = MU.color(b.color) ?? {
             if look.ink == "pair" { return pair?.ink ?? .white }
             let fallback = look.ink.hasPrefix("tone:") ? String(look.ink.dropFirst(5)) : look.ink
-            return MU.tone(tone) ?? MU.color(fallback) ?? .label
+            return MU.ink(tone) ?? MU.color(fallback) ?? .label
         }()
         if node.padX == nil && node.pad == nil { d.padH = look.padH }
         if node.padY == nil && node.pad == nil { d.padV = look.padV }
@@ -1121,11 +1121,13 @@ final class MUButtonContent: MURowContent {
                 }
             }
         }
+        // Clear glass shows what is behind it, so its words are ink as on any surface; only tinted glass takes white.
+        let clear = glass && style != "glass-prominent" && (node.surface == nil || node.surface == "glass")
         let fg: UIColor = MU.color(b.color) ?? {
             switch style {
-            case "outline", "plain", "cancel": return MU.tone(b.tone ?? node.tone) ?? .label
-            case "chip": return b.lit == true ? (pair?.ink ?? .white) : (MU.tone(b.tone ?? node.tone) ?? .label)
-            default: return pair?.ink ?? .white
+            case "outline", "plain", "cancel": return MU.ink(b.tone ?? node.tone) ?? .label
+            case "chip" where b.lit != true: return MU.ink(b.tone ?? node.tone) ?? .label
+            default: return clear ? (MU.ink(b.tone ?? node.tone) ?? .label) : (pair?.ink ?? .white)
             }
         }()
         if node.pad == nil && node.padX == nil && node.padY == nil && style != "plain" && style != "icon" {

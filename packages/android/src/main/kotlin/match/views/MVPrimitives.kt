@@ -153,7 +153,7 @@ class MVVectorContent(host: MVNodeView) : MVContent(host) {
         val i = k.v
         view.vector = i.vec?.let { ctx.vectors[it] }
         view.cover = i.fit == "cover"
-        view.current = MV.color(ctx.theme, i.color) ?: MV.tone(ctx.theme, node.tone) ?: MV.tone(ctx.theme, "ink") ?: Color.BLACK
+        view.current = MV.inkColor(ctx.theme, i.color) ?: MV.ink(ctx.theme, node.tone) ?: MV.tone(ctx.theme, "ink") ?: Color.BLACK
         w = (i.w ?: i.size)?.let { MV.dp(it.toFloat()) }
         h = (i.h ?: i.size)?.let { MV.dp(it.toFloat()) }
         ratio = i.ratio?.takeIf { it > 0 }?.toFloat()

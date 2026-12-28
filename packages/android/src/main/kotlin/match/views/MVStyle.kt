@@ -55,6 +55,24 @@ object MV {
         }
     }
 
+    // The engine's bright tones, right for a fill and on a dark screen, as words and icons on a light one: 4.5:1 or
+    // better on white and on a soft fill of the same tone. The iPhone's `MU.ink` has the same values.
+    private val lightInks = mapOf(
+        "green" to 0xFF17702F.toInt(), "amber" to 0xFF8F5200.toInt(), "orange" to 0xFFB03C00.toInt(), "red" to 0xFFC00018.toInt(),
+        "blue" to 0xFF0058C4.toInt(), "violet" to 0xFF8A3DB3.toInt(), "slate" to 0xFF5F646E.toInt(),
+    )
+    private const val MATERIAL_BLUE = 0xFF007AFF.toInt() // MVTheme.material's own, not a colour the app chose
+
+    /** A tone as the colour of words and icons; one the app's theme sets is used as it is. */
+    fun ink(theme: MVTheme, name: String?): Int? {
+        val own = theme.tones[name ?: return null]
+        if (theme.light && (own == null || (name == "blue" && own == MATERIAL_BLUE))) lightInks[name]?.let { return it }
+        return tone(theme, name)
+    }
+
+    /** [color] for words and icons: a tone's name gives its [ink]. */
+    fun inkColor(theme: MVTheme, raw: String?): Int? = if (raw in lightInks) ink(theme, raw) else color(theme, raw)
+
     private val colorCache = HashMap<String, Int?>()
 
     fun color(theme: MVTheme, raw: String?): Int? {
@@ -160,7 +178,7 @@ object MV {
         theme.textStyles[style ?: "body"]?.color?.let { color(theme, it) }
 
     fun textColor(theme: MVTheme, t: match.MatchText, nodeTone: String?): Int =
-        color(theme, t.color) ?: tone(theme, t.tone ?: nodeTone) ?: styleColor(theme, t.style) ?: tone(theme, "ink") ?: Color.BLACK
+        inkColor(theme, t.color) ?: ink(theme, t.tone ?: nodeTone) ?: styleColor(theme, t.style) ?: tone(theme, "ink") ?: Color.BLACK
 
     fun cased(theme: MVTheme, t: match.MatchText): String {
         val s = t.renderedString

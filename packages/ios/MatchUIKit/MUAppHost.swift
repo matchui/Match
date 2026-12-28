@@ -569,6 +569,10 @@ struct MUPageSpec: Equatable {
 
 // MARK: - Sheet
 
+private extension UIView {
+    var mu_holdsFirstResponder: Bool { isFirstResponder || subviews.contains { $0.mu_holdsFirstResponder } }
+}
+
 @MainActor public final class MUSheetController: UIViewController, UIAdaptivePresentationControllerDelegate {
     let ctx: MUContext
     private(set) var sheet: MatchSheet
@@ -584,12 +588,21 @@ struct MUPageSpec: Equatable {
         let frame = view.convert(end, from: window.screen.coordinateSpace)
         let overlap = n.name == UIResponder.keyboardWillHideNotification || !frame.intersects(view.bounds)
             ? 0 : max(0, view.bounds.maxY - frame.minY - view.safeAreaInsets.bottom)
+        guard keyboardInset != overlap else { return }
+        keyboardInset = overlap
         focusTracker.inset = overlap
-        scroll.contentInset.bottom = overlap
-        focusTracker.reveal()
+        let duration = (n.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? 0
+        let curve = (n.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber)?.uintValue ?? 0
+        UIView.animate(withDuration: duration, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .init(rawValue: curve << 16)]) {
+            self.layoutContent()
+        }
     }
+    private var keyboardInset: CGFloat = 0
     private let titleLabel = UILabel()
     private var column: MUColumn!
+    /// The sheet's `foot`: it stays at the bottom, above the keyboard, while the body scrolls.
+    private let footBox = UIView()
+    private var footCol: MUColumn!
 
     init(sheet: MatchSheet, ctx: MUContext, fallbackBg: String?) {
         self.sheet = sheet
@@ -631,9 +644,16 @@ struct MUPageSpec: Equatable {
         scroll.addSubview(titleLabel)
         column = MUColumn(ctx: ctx, container: scroll)
         column.spacing = 16
-        focusTracker.observe(view)
+        view.addSubview(footBox)
+        footCol = MUColumn(ctx: ctx, container: footBox)
+        footCol.spacing = 16
+        focusTracker.observe(view, footer: footBox)
         for name in [UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardWillHideNotification] {
             NotificationCenter.default.addObserver(self, selector: #selector(sheetKeyboard(_:)), name: name, object: nil)
+        }
+        // Its traits settle after the host's: when it is presented, and when the scheme changes under it.
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: MUSheetController, _: UITraitCollection) in
+            self.refreshTraits()
         }
         apply()
     }
@@ -649,8 +669,12 @@ struct MUPageSpec: Equatable {
         if let s = screen.sheet { set(s) }
     }
 
-    func invalidate() { if isViewLoaded { column.markDirty(); view.setNeedsLayout() } }
-    func refreshTraits() { if isViewLoaded { column.refreshTraits(); apply() } }
+    func invalidate() { if isViewLoaded { column.markDirty(); footCol.markDirty(); view.setNeedsLayout() } }
+    func refreshTraits() {
+        guard isViewLoaded else { return }
+        ctx.enter(traits: traitCollection)
+        column.refreshTraits(); footCol.refreshTraits(); apply()
+    }
 
     public func configurePresentation() {
         if sheet.cover == true { modalPresentationStyle = .fullScreen; return }
@@ -680,28 +704,56 @@ struct MUPageSpec: Equatable {
         let t = sheet.title?.renderedString ?? ""
         titleLabel.text = t
         titleLabel.isHidden = t.isEmpty
-        column.set(sheet.body + sheet.foot)
+        column.set(sheet.body)
+        footCol.set(sheet.foot)
         isModalInPresentation = sheet.dismissDisabled == true
         view.setNeedsLayout()
     }
 
     public override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        layoutContent()
+    }
+
+    private func layoutContent() {
         defer { focusTracker.reveal() }
         backdrop.frame = view.bounds
         // clear of the bars and cameras at the sides, like the screen under it
         let safe = view.safeAreaInsets
         let b = view.bounds.inset(by: UIEdgeInsets(top: 0, left: safe.left, bottom: 0, right: safe.right))
-        scroll.frame = b
         let pad: CGFloat = sheet.bleed == true ? 0 : 18
+        // The body needs some room of its own (`least`): a foot too tall for that scrolls with it, and one that only
+        // the keyboard leaves no room for stays under the keyboard, unless it holds the field being typed in.
+        let least: CGFloat = 88
+        footCol.insets = UIEdgeInsets(top: 8, left: pad, bottom: safe.bottom > 0 && pad > 0 ? 8 : pad, right: pad)
+        let footH = footCol.isEmpty ? 0 : footCol.layout(width: b.width)
+        let room = b.height - safe.top - safe.bottom - footH
+        let pinned = footH > 0 && room >= least
+        footBox.isHidden = footH == 0
+        let home: UIView = pinned ? view : scroll
+        if footBox.superview !== home { home.addSubview(footBox) }
+        if pinned {
+            let lift = room - keyboardInset >= least || footBox.mu_holdsFirstResponder ? keyboardInset : 0
+            let top = max(0, b.height - safe.bottom - lift - footH)
+            footBox.frame = CGRect(x: b.minX, y: top, width: b.width, height: footH)
+            scroll.frame = CGRect(x: b.minX, y: b.minY, width: b.width, height: top)
+            scroll.contentInset.bottom = lift > 0 ? 0 : max(0, keyboardInset - footH)
+        } else {
+            scroll.frame = b
+            scroll.contentInset.bottom = keyboardInset
+        }
         var y = pad
         if !titleLabel.isHidden {
             let s = titleLabel.sizeThatFits(CGSize(width: b.width - pad * 2, height: .greatestFiniteMagnitude))
             titleLabel.frame = CGRect(x: pad, y: y, width: b.width - pad * 2, height: ceil(s.height))
             y += ceil(s.height) + 16
         }
-        column.insets = UIEdgeInsets(top: 0, left: pad, bottom: pad, right: pad)
-        let h = column.layout(width: b.width, origin: CGPoint(x: 0, y: y))
+        column.insets = UIEdgeInsets(top: 0, left: pad, bottom: footH > 0 ? 8 : pad, right: pad)
+        var h = column.layout(width: b.width, origin: CGPoint(x: 0, y: y))
+        if footH > 0, !pinned {
+            footBox.frame = CGRect(x: 0, y: y + h, width: b.width, height: footH)
+            h += footH
+        }
         scroll.contentSize = CGSize(width: b.width, height: y + h)
     }
 
@@ -754,6 +806,8 @@ struct MUPageSpec: Equatable {
     private var debugBanner: UIControl?
     private var toast: UILabel?
     private var envKey = ""
+    /// The scheme was set on this controller because there was no window yet.
+    private var schemeOnSelf = false
     private var selectingTabIndex: Int?
 
     public init(
@@ -876,7 +930,7 @@ struct MUPageSpec: Equatable {
         reportEnv()
     }
 
-    /// Same default as the SwiftUI host: dark unless the screen says "light" or "system".
+    /// Dark unless the screen says "light" or "system".
     private func applyScheme() {
         let style: UIUserInterfaceStyle
         switch model.screen?.scheme {
@@ -885,8 +939,14 @@ struct MUPageSpec: Equatable {
         default: style = .dark
         }
         if let w = view.window {
+            // The window leads from here on. What was set on this controller before it had one would win over
+            // every later choice; an app's own override stays.
+            if schemeOnSelf { schemeOnSelf = false; overrideUserInterfaceStyle = .unspecified }
             if w.overrideUserInterfaceStyle != style { w.overrideUserInterfaceStyle = style }
+            // A sheet that is up took the window's style when it was presented.
+            if let vc = sheetVC, vc.overrideUserInterfaceStyle != style { vc.overrideUserInterfaceStyle = style }
         } else if overrideUserInterfaceStyle != style {
+            schemeOnSelf = true
             overrideUserInterfaceStyle = style
         }
     }
@@ -1015,6 +1075,7 @@ struct MUPageSpec: Equatable {
                 item.title = t.label.renderedString
                 item.image = MU.image(MU.sfSymbol(t.icon) ?? t.icon, size: 22)
                 item.badgeValue = t.badge
+                item.accessibilityLabel = t.a11yLabel
                 item.tag = i
                 nav.tabBarItem = item
             }

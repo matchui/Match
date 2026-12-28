@@ -50,6 +50,26 @@ import MatchCore
         }
     }
 
+    /// A tone as the colour of words and icons. The engine's own tones are bright, right for a fill and on a dark
+    /// screen; in light mode words take a darker value, 4.5:1 or better on white and on a soft fill of the same
+    /// tone. A tone the theme sets is used as it is. `LIGHT_INK` in packages/jsx/native-feel.mjs has the same values.
+    static func ink(_ name: String?) -> UIColor? {
+        guard let name, theme.tones[name] == nil, let light = lightInks[name], let bright = tone(name) else { return tone(name) }
+        return UIColor { $0.userInterfaceStyle == .dark ? bright : light }
+    }
+    private static let lightInks: [String: UIColor] = [
+        "green": rgb(0x17702F), "amber": rgb(0x8F5200), "orange": rgb(0xB03C00), "red": rgb(0xC00018),
+        "blue": rgb(0x0058C4), "violet": rgb(0x8A3DB3), "slate": rgb(0x5F646E),
+    ]
+    private static func rgb(_ v: Int) -> UIColor {
+        UIColor(red: CGFloat(v >> 16) / 255, green: CGFloat((v >> 8) & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: 1)
+    }
+    /// `color` for words and icons: a tone's name gives its `ink`.
+    static func inkColor(_ raw: String?) -> UIColor? {
+        if let raw, lightInks[raw] != nil { return ink(raw) }
+        return color(raw)
+    }
+
     static func color(_ raw: String?) -> UIColor? {
         guard let raw, !raw.isEmpty else { return nil }
         if raw == "accent" { return tint }
@@ -191,7 +211,7 @@ import MatchCore
     }
 
     static func textColor(_ t: MatchText, nodeTone: String?) -> UIColor {
-        color(t.color) ?? tone(t.tone ?? nodeTone) ?? theme.textStyles[t.style ?? "body"]?.color ?? tone("ink") ?? .label
+        inkColor(t.color) ?? ink(t.tone ?? nodeTone) ?? theme.textStyles[t.style ?? "body"]?.color ?? tone("ink") ?? .label
     }
 
     static func cased(_ t: MatchText) -> String {

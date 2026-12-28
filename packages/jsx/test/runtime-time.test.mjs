@@ -9,7 +9,7 @@ const require = createRequire('/Users/qqs/Documents/GitHub/onlyTrails/web/packag
 const esbuild = require('esbuild');
 const runtimeDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../runtime');
 
-async function bundleApp(source) {
+async function bundleApp(source, strings = {}) {
   const outfile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'match-runtime-')), 'app.mjs');
   await esbuild.build({
     stdin: { contents: source, loader: 'tsx', sourcefile: 'app.tsx' },
@@ -18,6 +18,7 @@ async function bundleApp(source) {
     target: ['es2019'],
     jsx: 'automatic',
     jsxImportSource: 'match-jsx',
+    define: { __MATCH_STRINGS__: JSON.stringify(strings) },
     outfile,
     plugins: [{
       name: 'match-jsx-alias',
@@ -149,6 +150,22 @@ test('memo skips unchanged subtrees, preserves tap handlers, and updates on loca
   const obj3 = s.screenObject();
   assert.equal(globalThis.__childRenders(), 2);
   assert.ok(texts(obj3).includes('A:1'));
+});
+
+test('packed words reach both forms of the screen, and memoized nodes stay the same objects', async () => {
+  const mod = await bundleApp(`
+    import { createMatchBundle, memo } from 'match-jsx';
+    import { Screen, Text, Col, Button } from 'match-jsx/components';
+    const Card = memo(function Card() { return <Col><Text k="shop.total" /><Button label="shop.pay" onTap={() => {}} /></Col>; });
+    export default createMatchBundle({ id: 't', version: '1', render: ({ facts }) => <Screen title={{ k: 'shop.total' }}><Text v={String(facts.n)} /><Card /></Screen> });
+  `, { 'shop.total': { en: 'Total', th: 'รวม' }, 'shop.pay': { en: 'Pay', th: 'จ่าย' } });
+  const s = mod.default.createSession();
+  const card = (n) => { s.update(JSON.stringify({ n })); const o = s.screenObject(); assert.deepEqual(JSON.parse(s.screenJson()), JSON.parse(JSON.stringify(o))); return o.body[1]; };
+  const first = card(1);
+  assert.deepEqual([first.c[0].d, first.c[1].label.d], ['Total', 'Pay']);
+  assert.strictEqual(card(2), first);
+  s.setConfig('locale', '"th"');
+  assert.deepEqual([card(3).c[0].d, card(3).c[1].label.d], ['รวม', 'จ่าย']);
 });
 
 test('request answers come back through @reply and run inside the screen', async () => {

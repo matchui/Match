@@ -52,6 +52,8 @@ class MVInputLook {
 }
 
 class MVTheme {
+    /** A look for light mode: the engine's own tones are then written darker in words and icons ([MV.ink]). */
+    var light = false
     var tones: Map<String, Int> = emptyMap()          // colour ints, by tone name
     var tint: Int? = null
     var fills: Map<String, Pair<Int, Int>> = emptyMap()  // tone -> fill to ink-on-fill

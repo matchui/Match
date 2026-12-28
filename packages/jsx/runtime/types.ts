@@ -502,6 +502,8 @@ export interface MatchTabItemWire {
   label: MatchTextWire;
   i: string;
   badge?: string;
+  /** The name a screen reader says, for a tab that shows only its icon. */
+  al?: string;
 }
 
 export interface MatchPageWire {

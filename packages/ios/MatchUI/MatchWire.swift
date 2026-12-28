@@ -6,8 +6,8 @@ import Foundation
 // Performance architecture:
 // - `MatchNode` is a compact ~64-byte value type (down from 824 bytes) by boxing
 //   rare universal modifiers into an immutable `MatchNodeModifiers?` class.
-// - `chromeFlags` is a precomputed bitmask so `MatchRenderer` skips unused
-//   SwiftUI modifiers, @State storage, and gesture recognizers completely.
+// - `chromeFlags` is a precomputed bitmask so the engine skips unused
+//   chrome and gesture recognizers completely.
 // - `structuralHash` enables O(1) fast-path rejection in `Equatable` diffs.
 
 public struct MatchTap: Equatable, Hashable, Sendable {
@@ -704,12 +704,14 @@ public struct MatchTabItem: Codable, Equatable, Sendable {
     public let label: MatchText
     public let icon: String
     public let badge: String?
+    /// What VoiceOver says, for a tab that shows only its icon.
+    public let a11yLabel: String?
 
-    public init(x: String, label: MatchText, icon: String, badge: String? = nil) {
-        self.x = x; self.label = label; self.icon = icon; self.badge = badge
+    public init(x: String, label: MatchText, icon: String, badge: String? = nil, a11yLabel: String? = nil) {
+        self.x = x; self.label = label; self.icon = icon; self.badge = badge; self.a11yLabel = a11yLabel
     }
 
-    enum CodingKeys: String, CodingKey { case x, label, icon = "i", badge }
+    enum CodingKeys: String, CodingKey { case x, label, icon = "i", badge, a11yLabel = "al" }
 }
 
 public struct MatchPage: Codable, Equatable, Sendable {
@@ -1130,7 +1132,7 @@ public struct MatchNode: Codable, Equatable, Sendable {
         self.structuralHash = h.finalize()
     }
 
-    // Backwards-compatible inline accessors for MatchRenderer
+    // Inline accessors for the rare modifiers
     @inlinable public var tap: MatchTap? { modifiers?.tap }
     @inlinable public var flex: Int? { modifiers?.flex }
     @inlinable public var opacity: Double? { modifiers?.opacity }

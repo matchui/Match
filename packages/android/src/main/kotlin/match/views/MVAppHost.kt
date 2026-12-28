@@ -288,6 +288,7 @@ class MVPresented(private val context: Context, private val cancelable: Boolean 
     private var sheet: Dialog? = null
     private var sheetId: String? = null
     private var sheetFrag: MVFragmentView? = null
+    private var footFrag: MVFragmentView? = null
     private var alert: AlertDialog? = null
     private var alertId: String? = null
 
@@ -312,7 +313,7 @@ class MVPresented(private val context: Context, private val cancelable: Boolean 
                 val which = when (acts.size - 1 - i) { 0 -> AlertDialog.BUTTON_POSITIVE; 1 -> AlertDialog.BUTTON_NEGATIVE; else -> AlertDialog.BUTTON_NEUTRAL }
                 a.getButton(which)?.let { btn ->
                     btn.isEnabled = b.off != true
-                    if (b.tone != null) MV.tone(theme, b.tone)?.let { btn.setTextColor(it) }
+                    if (b.tone != null) MV.ink(theme, b.tone)?.let { btn.setTextColor(it) }
                 }
             }
         }
@@ -320,19 +321,30 @@ class MVPresented(private val context: Context, private val cancelable: Boolean 
 
     private fun syncSheet(s: MatchSheet?, vecs: Map<String, match.MatchVector>, theme: MVTheme, onTap: (String, String) -> Unit, slot: (MatchSlot, View?) -> View?) {
         if (s == null) { sheetId = null; sheet?.let { sheet = null; it.setOnDismissListener(null); it.dismiss() }; return }
-        val nodes = listOfNotNull(s.title?.let { MatchNode(MatchNodeKind.Text(it.copy(style = it.style ?: "title"))) }) + s.body + s.foot
-        if (s.id == sheetId && sheet?.isShowing == true) { sheetFrag?.set(nodes, vecs); return }
+        val nodes = listOfNotNull(s.title?.let { MatchNode(MatchNodeKind.Text(it.copy(style = it.style ?: "title"))) }) + s.body
+        if (s.id == sheetId && sheet?.isShowing == true) { sheetFrag?.set(nodes, vecs); footFrag?.let { it.set(s.foot, vecs); it.visibility = if (s.foot.isEmpty()) View.GONE else View.VISIBLE }; return }
         sheet?.let { it.setOnDismissListener(null); it.dismiss() }
         sheetId = s.id
-        val frag = MVFragmentView(context, theme).apply {
+        val pad = if (s.bleed == true) 0 else MV.dp(18f).toInt()
+        fun part(top: Int) = MVFragmentView(context, theme).apply {
             spacing = 16f
             this.onTap = onTap; this.slot = slot
-            val pad = if (s.bleed == true) 0 else MV.dp(18f).toInt()
-            setPadding(pad, pad, pad, pad)
+            setPadding(pad, top, pad, pad)
         }
+        val frag = part(pad)
         sheetFrag = frag
         frag.set(nodes, vecs)
-        val scroll = ScrollView(context).apply { isVerticalScrollBarEnabled = false; addView(frag, ViewGroup.LayoutParams(-1, -2)) }
+        // The foot stays under the body, which scrolls by itself and gives way when the sheet has no more height.
+        val foot = part(0)
+        footFrag = foot
+        foot.set(s.foot, vecs)
+        foot.visibility = if (s.foot.isEmpty()) View.GONE else View.VISIBLE
+        val body = ScrollView(context).apply { isVerticalScrollBarEnabled = false; addView(frag, ViewGroup.LayoutParams(-1, -2)) }
+        val scroll = android.widget.LinearLayout(context).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            addView(body, android.widget.LinearLayout.LayoutParams(-1, -2, 1f))
+            addView(foot, android.widget.LinearLayout.LayoutParams(-1, -2))
+        }
         val radius = MV.dp((s.cornerRadius ?: 24.0).toFloat())
         val surface = s.bg?.let { MV.color(theme, it) } ?: theme.surfaces["sheet"] ?: theme.surfaces["raised"] ?: android.graphics.Color.WHITE
         scroll.background = GradientDrawable().apply {
