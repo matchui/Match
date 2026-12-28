@@ -154,6 +154,10 @@ final class MUScrollListContent: MUContent {
     private var contentH: CGFloat = 0
     private var laidOut = false
     private var pendingScroll: String?
+    /// The room layout gave this scroll, and how far it runs on past it under the screen's bars and foot (`runUnder`).
+    private(set) var box = CGRect.zero
+    private var under = UIEdgeInsets.zero
+    var scrollView: UIScrollView { scroll }
 
     override init(host: MUNodeView) {
         super.init(host: host)
@@ -185,18 +189,43 @@ final class MUScrollListContent: MUContent {
     }
 
     override func layout(_ rect: CGRect, inner: CGRect) {
-        let atBottom = scroll.contentOffset.y >= scroll.contentSize.height - scroll.bounds.height - 4
-        scroll.frame = rect
+        box = rect
         contentH = column.layout(width: rect.width)
-        scroll.contentSize = CGSize(width: rect.width, height: contentH)
-        let maxY = max(0, contentH - rect.height)
+        place(under)
+        laidOut = true
+    }
+
+    /// Lets the content pass under what floats over the screen's edges, and rest clear of it.
+    func runUnder(top: CGFloat, bottom: CGFloat) {
+        let next = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
+        if next != under { place(next) }
+    }
+
+    private func place(_ next: UIEdgeInsets) {
+        let old = scroll.contentInset, y = scroll.contentOffset.y
+        let atTop = y <= 1 - old.top
+        let atBottom = y >= scroll.contentSize.height + old.bottom - scroll.bounds.height - 4
+        under = next
+        if next != .zero, scroll.contentInsetAdjustmentBehavior != .never { scroll.contentInsetAdjustmentBehavior = .never }
+        scroll.keyboardDismissMode = next.bottom > 0 ? .interactive : .none
+        // Content fades out under the bars; the automatic style can end it at a hard line.
+        if #available(iOS 26.0, *), next != .zero, scroll.topEdgeEffect.style != .soft {
+            scroll.topEdgeEffect.style = .soft
+            scroll.bottomEdgeEffect.style = .soft
+        }
+        let frame = CGRect(x: box.minX, y: box.minY - next.top, width: box.width, height: box.height + next.top + next.bottom)
+        if scroll.frame != frame { scroll.frame = frame }
+        if old != next { scroll.contentInset = next }
+        scroll.contentSize = CGSize(width: box.width, height: contentH)
+        let top = -next.top, maxY = max(top, contentH + next.bottom - frame.height)
         if let id = pendingScroll, let f = column.frame(ofId: id) {
             pendingScroll = nil
-            scroll.setContentOffset(CGPoint(x: 0, y: min(maxY, max(0, f.maxY - rect.height))), animated: laidOut)
+            scroll.setContentOffset(CGPoint(x: 0, y: min(maxY, max(top, f.maxY + next.bottom - frame.height))), animated: laidOut)
         } else if list?.anchor == "bottom", !laidOut || atBottom {
             scroll.contentOffset = CGPoint(x: 0, y: maxY)
+        } else if old.top != next.top {
+            scroll.contentOffset = CGPoint(x: 0, y: atTop ? top : min(maxY, y - (next.top - old.top)))
         }
-        laidOut = true
     }
 }
 

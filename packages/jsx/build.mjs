@@ -352,14 +352,16 @@ const matchJsxResolvePlugin = {
 function checkPages(screenId, bundle) {
   const file = cfg.fixtures ? path.join(cfg.fixtures, `${screenId}.json`) : '';
   const cases = file && fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).cases ?? [] : [];
-  const { swaps, shifts, replacements, viewports, settings } = auditInteractions(bundle, cases);
+  const { swaps, shifts, replacements, viewports, floating, settings } = auditInteractions(bundle, cases);
   const errors = [
     ...settings.map(s => `native-stepper: ${s}`),
     ...viewports.map(s => `viewport-tools: ${s}`),
+    ...(cfg.raw.floatingChrome?.[screenId] ? [] : floating.map(s => `floating-chrome: ${s}`)),
     ...shifts.map(s => `status-layout-shift: ${s}. ${STATUS_HINT}`),
     ...replacements.map(s => `live-input-replaced: ${s}`),
   ];
   if (errors.length) throw new Error(`match-jsx/${screenId}: ${errors.join('\n  ')}`);
+  if (cfg.raw.floatingChrome?.[screenId]) for (const s of floating) console.warn(`warning: match-jsx/${screenId}: floating-chrome: ${s}`);
   // Advice only: whatever goes wrong in it must not stop a build.
   let feel = [];
   try { feel = auditFeel(bundle, cases, readNativeIgnores(SCREENS_DIR, screenId)); } catch (e) { console.warn(`warning: match-jsx/${screenId}: native-feel could not run: ${e.message}`); }

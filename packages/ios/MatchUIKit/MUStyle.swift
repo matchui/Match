@@ -13,6 +13,9 @@ import MatchCore
     /// The palette and text styles of the host being rendered or touched; each host sets it on entry.
     static var theme = MUTheme.standard
     static var baseTint: UIColor = .systemBlue
+    /// The wire's name for `baseTint`. Compare this, not colours: a theme's own tint hides `baseTint`,
+    /// and two dynamic colours made from one name are not equal.
+    static var baseTintName: String?
     static var tint: UIColor {
         get { theme.tint ?? baseTint }
         set { baseTint = newValue }

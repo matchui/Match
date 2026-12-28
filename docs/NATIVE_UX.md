@@ -29,6 +29,43 @@ current value next to the control. A custom label replaces that value.
   Compare the design and the app as well as Canvas and UIKit. Two renderers
   can reproduce the same design error.
 
+## Header and composer float
+
+What stays while content scrolls floats over it. The header, a search field, a message composer and a
+main action sit above the content, and the content passes under them to the screen's edges. Do not stack
+them above or below a `<Scroll>`: the content then stops at a hard line and the screen looks like a web page.
+
+| It is | Put it in |
+| --- | --- |
+| Title, Back, one or two actions | `<Screen title toolbar>` |
+| Search, filters, a custom header | `search` or `head` |
+| Composer, main action, player | `foot` |
+
+```tsx
+<Screen layout="fit" bleed title={title} toolbar={{ trail: newChat }} foot={
+  <Row surface="glass" radius={26} pad={6} fill>
+    <Input kind="multiline" live value={draft} onChange={setDraft} flex={1} />
+    {send}
+  </Row>
+}>
+  <Scroll id="thread" anchor="bottom" flex={1} fill>
+    <Stack padX={18} padY={16} gap={22} fill>{messages}</Stack>
+  </Scroll>
+</Screen>
+```
+
+- Leave the foot itself clear. The control has the glass and the radius, not a strip behind it.
+- Put padding inside the `<Scroll>`, not around it, so the scroll reaches the edges.
+- On iPhone and iPad a `<Scroll>` that reaches the top or the foot of a `layout="fit"` screen runs under the
+  bars by itself, keeps its last line clear of the foot and moves with the keyboard. Side by side scrolls do
+  this too: give `foot` a `<Row>` with one cell for each. The page scroll of a screen without `layout` already does.
+  Android still ends a `fit` scroll at the bars.
+- **Build and UX audit: `floating-chrome`** fails on controls stacked beside the scroll that fills the screen, on
+  padding around it in a `fit` screen, and on a solid strip behind the foot, in every fixture and after every tap.
+  Include a fixture with content longer than the screen, and look at it scrolled halfway. A screen that must keep a
+  fixed bar is named with its reason in `match.config.json`, `"floatingChrome": { "ledger": "its totals row is part of the table" }`,
+  and warns instead.
+
 ## Maximize the content viewport
 
 Give the primary content all usable space. This is the default for Match viewers,

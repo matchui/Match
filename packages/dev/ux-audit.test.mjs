@@ -24,6 +24,20 @@ test('a collapsed toolbar must actually lead to a working exit', () => {
   assert.equal(verifyInteractiveExits(cover(false))[0].rule, 'sheet-unexitable');
 });
 
+test('floating-chrome finds bars that content stops at, and leaves floating ones and cards alone', async () => {
+  const { floatingIssues } = await import('../jsx/floating.mjs');
+  const thread = { t: 'list', dir: 'sv', id: 'thread', flex: 1, c: [] };
+  const composer = { t: 'stack', dir: 'h', c: [{ t: 'input', id: 'draft' }] };
+  const found = (screen) => floatingIssues({ lay: 'fit', ...screen }).length;
+  assert.equal(found({ body: [thread, composer] }), 1);
+  assert.equal(found({ body: [{ t: 'stack', c: [composer, thread, composer] }] }), 2);
+  assert.equal(found({ body: [{ t: 'stack', py: 12, c: [thread] }] }), 1);
+  assert.equal(found({ body: [thread], foot: [{ t: 'stack', bg: 'background', c: [composer] }] }), 1);
+  assert.equal(found({ body: [thread], foot: [{ ...composer, sf: 'glass', r: 26 }] }), 0);
+  assert.equal(found({ body: [{ t: 'stack', r: 16, c: [thread, composer] }] }), 0);
+  assert.equal(found({ body: [{ t: 'stack', dir: 'h', c: [thread, composer] }] }), 0);
+});
+
 test('viewport-tools keeps controls out of fullscreen media flow and permits a separate fold region', async () => {
   const { auditScreenUX } = await import('./ux-audit.mjs');
   const viewer = { t: 'stack', gs: { p: [1, 6] }, dir: 'z', c: [
