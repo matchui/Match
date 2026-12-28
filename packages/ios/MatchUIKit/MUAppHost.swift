@@ -920,15 +920,16 @@ struct MUPageSpec: Equatable {
         applied = screen
         ctx.vectors = screen.vecs ?? [:]
         ctx.requestedAnim = nil
-        if screen.tint != lastTint || MU.tint != (MU.color(screen.tint) ?? .systemBlue) {
+        let retint = screen.tint != lastTint || screen.tint != MU.baseTintName
+        if retint {
             lastTint = screen.tint
+            MU.baseTintName = screen.tint
             let t = MU.color(screen.tint)
             MU.tint = t ?? .systemBlue
             MU.theme.colorCache.removeAll()
             MU.theme.gradientCache.removeAll()
             view.window?.tintColor = t
             view.tintColor = t
-            allScreens().forEach { $0.refreshTraits() }
         }
         applyScheme()
         if animated {
@@ -947,6 +948,8 @@ struct MUPageSpec: Equatable {
                 ctx.animating = false
             }
         }
+        // Only now: before the new nodes are in, a redraw would put a field's previous value back over what was just typed.
+        if retint { allScreens().forEach { $0.refreshTraits() } }
         syncSheet(screen)
         syncDialog(screen)
     }
