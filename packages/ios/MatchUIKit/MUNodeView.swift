@@ -246,7 +246,7 @@ struct MUChromeDefaults {
     private(set) var kids: [MUNodeView] = []
     private var behind: [MUNodeView] = []
     private var front: [MUNodeView] = []
-    private var allKids: [MUNodeView] = []
+    private(set) var allKids: [MUNodeView] = []
     private var layerFill = true
     private var layerAlign: (CGFloat, CGFloat) = (0.5, 0.5)
 
