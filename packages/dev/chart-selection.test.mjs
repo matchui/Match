@@ -35,7 +35,7 @@ test('UIKit paints a fixed-domain line identically with and without selection', 
     }}
   `)
   const harness = fileURLToPath(new URL('./ios-uikit/run.mjs', import.meta.url))
-  execFileSync(process.execPath, [harness, '--project', project, '--app', 'chart', '--renderer', 'uikit'])
+  execFileSync(process.execPath, [harness, '--project', project, '--app', 'chart'])
   const [a, b] = ['static', 'interactive'].map(name =>
     decodePng(path.join(project, 'build/ios-shots/chart/uikit', name + '.png')))
   assert.equal(a.width, b.width)

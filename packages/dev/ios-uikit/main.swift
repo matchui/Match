@@ -1,13 +1,8 @@
 import UIKit
-#if MATCH_WITH_SWIFTUI
-import SwiftUI
-#endif
 
 // Dev harness: renders fixture cases of a Match bundle in a real app window (Mac Catalyst) and saves a
-// screenshot per case. Built twice from this file: the SwiftUI-free MatchUIKit host, and (MATCH_WITH_SWIFTUI)
-// the SwiftUI MatchAppHost as the visual reference.
+// screenshot per case.
 
-#if !MATCH_WITH_SWIFTUI
 // Catalyst lacks the iPhone edge gesture. Drive an interactive UIKit pop with
 // a deterministic slide and forward both lifecycle callbacks to the real host.
 @MainActor final class SwipeProbe: NSObject, UINavigationControllerDelegate, UIViewControllerAnimatedTransitioning {
@@ -39,7 +34,6 @@ import SwiftUI
         }
     }
 }
-#endif
 
 struct HarnessCase: Decodable {
     let name: String
@@ -151,30 +145,25 @@ struct HarnessSpec: Decodable {
                     }
                 }
             }
-            #if !MATCH_WITH_SWIFTUI
             if let host = root as? MUAppHostController {
                 for json in c.events ?? [] { host.model.event(json: json) }
                 if let ms = c.clock { host.model.advanceFixtureClock(by: ms) }
                 if !fast && (c.events != nil || (c.clock ?? 0) > 0) { await pause(c.wait ?? 0.2) }
             }
-            #endif
             if fast {
                 window.layoutIfNeeded()
                 CATransaction.flush()
                 await pause(c.wait ?? 0.18)
             }
-            #if !MATCH_WITH_SWIFTUI
             if spec.phoneInsets == true, let p = root.presentedViewController as? MUSheetController, p.sheet.cover == true {
                 applyPhoneInsets(p)
                 await pause(0.08)
             }
-            #endif
             if let y = c.scrollY, let sv = firstScroll(root.view) {
                 sv.setContentOffset(CGPoint(x: 0, y: y - sv.adjustedContentInset.top), animated: false)
                 await pause(0.4)
             }
             var entry: [String: Any] = ["name": c.name, "firstMs": first]
-            #if !MATCH_WITH_SWIFTUI
             entry["tapCount"] = tapCount
             func activeNav(_ vc: UIViewController) -> UINavigationController? {
                 if let tab = vc as? UITabBarController, let active = tab.selectedViewController { return activeNav(active) }
@@ -229,7 +218,6 @@ struct HarnessSpec: Decodable {
             }
             entry["centers"] = centers
             entry["layoutErrors"] = errors
-            #endif
             if c.drive == true { entry["controls"] = controls(window) }
             if c.drive == true {
                 entry["driven"] = drive(root.view)
@@ -244,7 +232,6 @@ struct HarnessSpec: Decodable {
             }
             entry["labels"] = measuredLabels(root.presentedViewController?.view ?? root.view)
             shot(c.name)
-            #if !MATCH_WITH_SWIFTUI
             if let p = root.presentedViewController as? MUSheetController, p.sheet.cover != true {
                 // Catalyst presents a desktop-sized panel in another window.
                 // Also render the same sheet body at the requested phone width.
@@ -356,7 +343,6 @@ struct HarnessSpec: Decodable {
                     entry["layoutErrors"] = errors
                 }
             }
-            #endif
             if let f = spec.find { entry["found"] = find(window, f) }
             if let p = root.presentedViewController {
                 var d = String(describing: type(of: p))
@@ -368,7 +354,6 @@ struct HarnessSpec: Decodable {
                 let img = r.image { _ in p.view.drawHierarchy(in: p.view.bounds, afterScreenUpdates: true) }
                 try? img.pngData()?.write(to: URL(fileURLWithPath: spec.out + "/" + c.name + "-presented.png"))
             }
-            #if !MATCH_WITH_SWIFTUI
             if c.expectSheet != nil, let host = root as? MUAppHostController,
                let p = host.presentedViewController as? MUSheetController, p.sheet.dismissDisabled != true,
                let pc = p.presentationController {
@@ -386,7 +371,6 @@ struct HarnessSpec: Decodable {
                 entry["afterDismiss"] = ids
                 entry["layoutErrors"] = errors
             }
-            #endif
             entry["actions"] = log
             entry["views"] = count(window)
             report.append(entry)
@@ -483,10 +467,8 @@ struct HarnessSpec: Decodable {
             case let t as UITextView where t.isEditable:
                 t.text = "typed"; t.delegate?.textViewDidChange?(t); out.append("textview")
             default:
-                #if !MATCH_WITH_SWIFTUI
                 if let c = v as? MUChartCanvas { c.select(x: c.bounds.width * 0.5); out.append("chart") }
                 if let p = v as? HarnessProbe { p.fire(); out.append("slot") }
-                #endif
             }
         }
         for v in found { walk(v) }
@@ -494,16 +476,10 @@ struct HarnessSpec: Decodable {
     }
 
     func isExtension(_ v: UIView) -> Bool {
-        #if MATCH_WITH_SWIFTUI
-        return false
-        #else
         return v is HarnessProbe || (v as? MUChartCanvas)?.onSelect != nil
-        #endif
     }
 
-    #if !MATCH_WITH_SWIFTUI
     weak var currentHost: MUAppHostController?
-    #endif
 
     // Measure the active surface only. Hidden navigation stacks and labels behind a
     // sheet would otherwise mask missing content. Coordinates are in logical points.
@@ -535,12 +511,6 @@ struct HarnessSpec: Decodable {
     }
 
     func makeHost(_ c: HarnessCase) -> (UIViewController, (String, String) -> Bool) {
-        #if MATCH_WITH_SWIFTUI
-        // The SwiftUI host owns its model privately; taps go through a second model is not possible, so the
-        // reference build only supports facts (no taps).
-        let vc = UIHostingController(rootView: MatchAppHost(bundleName: spec.bundle, initialFactsJson: c.facts))
-        return (vc, { _, _ in false })
-        #else
         // "probe" is what an app's own native extension looks like: a UIKit view returned for a slot name.
         let host = MUAppHostController(bundleName: spec.bundle, initialFactsJson: c.facts, slot: { [weak self] s in
             guard s.name == "probe" else { return nil }
@@ -554,11 +524,9 @@ struct HarnessSpec: Decodable {
         let inner = host.ctx.onTap
         host.ctx.onTap = { [weak self] a, b in self?.log.append(a + "(" + b + ")"); inner(a, b) }
         return (host, { [weak host] a, b in host?.model.dispatchTap(a, b) ?? false })
-        #endif
     }
 }
 
-#if !MATCH_WITH_SWIFTUI
 /// A stand-in for an app's native extension: shows the state JSX gives it and sends an event back.
 final class HarnessProbe: UIControl, MUSlotUpdating {
     private let label = UILabel()
@@ -578,31 +546,6 @@ final class HarnessProbe: UIControl, MUSlotUpdating {
     override var intrinsicContentSize: CGSize { CGSize(width: UIView.noIntrinsicMetric, height: 56) }
     override func layoutSubviews() { super.layoutSubviews(); label.frame = bounds }
 }
-#endif
 
-#if MATCH_WITH_SWIFTUI
-final class RefSceneDelegate: UIResponder, UIWindowSceneDelegate {
-    var window: UIWindow?
-    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
-        guard let ws = scene as? UIWindowScene else { return }
-        let w = UIWindow(windowScene: ws)
-        w.rootViewController = UIViewController()
-        w.makeKeyAndVisible()
-        window = w
-        Harness.shared.start(w)
-    }
-}
-
-final class RefAppDelegate: UIResponder, UIApplicationDelegate {
-    func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
-        let cfg = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
-        cfg.delegateClass = RefSceneDelegate.self
-        return cfg
-    }
-}
-
-UIApplicationMain(CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromClass(RefAppDelegate.self))
-#else
 MainActor.assumeIsolated { MUApp.didShow = { w, _ in Harness.shared.start(w) } }
 MUApp.run { UIViewController() }
-#endif

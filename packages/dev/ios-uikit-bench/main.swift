@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-// Benchmark host: times the SwiftUI Match renderer against the UIKit prototype on the same wire trees.
+// Benchmark host: times the MatchUIKit renderer, alone and inside a SwiftUI screen, on the same wire trees.
 // Mac Catalyst, release build. Times are main-thread CPU for "set tree -> layout -> CATransaction.flush()".
 
 struct BenchSpec: Decodable {
@@ -51,45 +51,6 @@ struct Stat: Encodable {
     var fallbacks: Int { get }
 }
 
-struct SwiftUIRoot: View {
-    let nodes: [MatchNode]
-    let vecs: [String: MatchVector]
-    let lazy: Bool
-    var body: some View {
-        let ctx = MatchRenderContext(onTap: { _, _ in }, vectors: vecs)
-        ScrollView(showsIndicators: false) {
-            Group {
-                if lazy {
-                    LazyVStack(alignment: .leading, spacing: 14) { MatchChildren(nodes, ctx: ctx) }
-                } else {
-                    VStack(alignment: .leading, spacing: 14) { MatchChildren(nodes, ctx: ctx) }
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .padding(.bottom, 24)
-        }
-        .background(Color(.systemBackground))
-        .environment(\.colorScheme, .dark)
-    }
-}
-
-@MainActor final class SwiftUIBench: BenchRenderer {
-    let host: UIHostingController<SwiftUIRoot>
-    let lazy: Bool
-    var view: UIView { host.view }
-    var fallbacks: Int { 0 }
-    init(lazy: Bool) {
-        self.lazy = lazy
-        host = UIHostingController(rootView: SwiftUIRoot(nodes: [], vecs: [:], lazy: lazy))
-        host.overrideUserInterfaceStyle = .dark
-        host.safeAreaRegions = []
-    }
-    func set(_ screen: MatchScreen) {
-        host.rootView = SwiftUIRoot(nodes: screen.peek + screen.body, vecs: screen.vecs ?? [:], lazy: lazy)
-    }
-}
-
 func layerStats(_ l: CALayer) -> (count: Int, hash: Int) {
     var count = 0
     var h = Hasher()
@@ -113,13 +74,7 @@ func viewCount(_ v: UIView) -> Int { 1 + v.subviews.reduce(0) { $0 + viewCount($
 
     init(spec: BenchSpec, container: UIView) { self.spec = spec; self.container = container }
 
-    func make(_ name: String) -> BenchRenderer {
-        switch name {
-        case "swiftui-lazy": return SwiftUIBench(lazy: true)
-        case "swiftui-full": return SwiftUIBench(lazy: false)
-        default: return makeExtraRenderer(name)
-        }
-    }
+    func make(_ name: String) -> BenchRenderer { makeRenderer(name) }
 
     func commit(_ v: UIView) {
         v.setNeedsLayout()
@@ -415,7 +370,7 @@ func viewCount(_ v: UIView) -> Int { 1 + v.subviews.reduce(0) { $0 + viewCount($
         }
         if let shots = spec.shots {
             try? FileManager.default.createDirectory(atPath: shots, withIntermediateDirectories: true)
-            for rn in spec.renderers where rn != "swiftui-lazy" {
+            for rn in spec.renderers {
                 for f in spec.fixtures {
                     let r = make(rn); mount(r); r.set(f.screen); commit(r.view); spin(0.25)
                     shot(r, "\(shots)/\(f.name).\(rn).png")
@@ -518,8 +473,6 @@ func viewCount(_ v: UIView) -> Int { 1 + v.subviews.reduce(0) { $0 + viewCount($
         for f in spec.fixtures { for rn in rns { cold(f.name, f.screen, rn, scenario: "cold") } }
         for p in spec.stress {
             for rn in rns {
-                // Non-lazy SwiftUI needs ~1.5 s per cold render of 1000 rows; skipped to keep the run short.
-                if rn == "swiftui-full" && p.name.hasPrefix("1000") { continue }
                 cold(p.name, p.a, rn, scenario: "stress-cold", maxIters: 4)
                 // Recorded screens are small: more samples, because a->b and b->a cost differently.
                 update(p.name, p.a, p.b, rn, scenario: "stress-update", maxIters: spec.bundle.isEmpty ? 60 : 8)

@@ -6,7 +6,7 @@ import CoreText
 @preconcurrency import UserNotifications
 
 /// Boots a compiled Match JSX bundle (`<bundleName>.js`) inside JavaScriptCore and publishes its screen tree.
-/// SwiftUI-free twin of MatchAppModel: observers set `onChange` instead of subscribing to @Published.
+/// Observers set `onChange`.
 @MainActor
 public final class MUAppModel {
     /// Called after any published value changed.

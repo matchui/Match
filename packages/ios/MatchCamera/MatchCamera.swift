@@ -2,8 +2,7 @@ import AVFoundation
 import UIKit
 
 // The live camera behind `<Camera>`. A target of its own, so only an app that shows a camera names it: Apple asks every app
-// whose code does for NSCameraUsageDescription in its Info.plist. At launch: `MUCamera.view = MatchCamera.view`
-// (`MatchCameraSlot.view = …` for the SwiftUI renderer).
+// whose code does for NSCameraUsageDescription in its Info.plist. At launch: `MUCamera.view = MatchCamera.view`.
 
 @MainActor public enum MatchCamera {
     /// The preview for these settings: `current` again when it is one of ours, else a new one.

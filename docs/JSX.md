@@ -229,8 +229,8 @@ const at = ([d, e]) => [d, 5 + (1 - (e - min) / (max - min)) * 122];
 - **Limits:** 2000 shapes, 40000 numbers, 64 gradients, 16 groups deep, 200 placed nodes. Over one, or with a path that doesn't
   parse, the phones draw nothing and `match lint-wire` says so. A shape with a number that isn't one is left out. A group's
   `opacity` fades each shape on its own, so shapes that overlap show through each other.
-- **Older engines** draw nothing and take no space: gate on `canDraw('canvas')` or `requires.ui`. The older SwiftUI renderer and home
-  screen widgets don't draw it. `match ux-audit` warns about a canvas without `a11yLabel` or `a11yHidden`.
+- **Older engines** draw nothing and take no space: gate on `canDraw('canvas')` or `requires.ui`. Home screen
+  widgets don't draw it. `match ux-audit` warns about a canvas without `a11yLabel` or `a11yHidden`.
 
 What a drawing means is defined by `packages/dev/web/canvas.js`; the web, `MUCanvasCore.swift` and `MatchCanvas.kt` must all
 pass `packages/jsx/test/canvas.vectors.json`. Example: `packages/jsx/test/fixtures/elevation.tsx`.

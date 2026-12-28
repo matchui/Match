@@ -6,9 +6,7 @@ import UIKit
 import MatchCore
 #endif
 
-// The vector wire model lives in MatchUI/MatchVector.swift, which imports SwiftUI. SwiftUI-free builds get the same
-// types from here; builds that also compile the SwiftUI renderer define MATCH_WITH_SWIFTUI and use the original.
-#if !MATCH_WITH_SWIFTUI
+// The vector wire model. MatchWatch, which draws with SwiftUI, has the same types in MatchUI/MatchVector.swift.
 public enum MatchVecPaint: Codable, Equatable, Sendable {
     case current
     case color(String)
@@ -95,7 +93,6 @@ public struct MatchVector: Codable, Equatable, Sendable {
     public let g: [MatchVecGradient]?
 }
 
-#endif
 
 #if canImport(UIKit)
 private struct MUAffine {

@@ -2,6 +2,9 @@
 
 How an app lays out its repo, links Match, and hosts Match screens natively.
 
+Before designing the first screen, read [Native feel the first time](NATIVE_UX.md#native-feel-the-first-time):
+it is the difference between an app and a web page in a shell, and `match jsx` checks part of it.
+
 ---
 
 ## 1. Clear Ownership Boundary
@@ -221,15 +224,15 @@ setContentView(view)
 
 `MatchUIKit` (`packages/ios/MatchUIKit`, entry `MUAppHostController`) draws everything with UIKit and
 links no SwiftUI. The host owns the real `UITabBarController`, `UINavigationController`,
-`UISheetPresentationController` and `UIAlertController` from what the screen declares. The older
-SwiftUI host (`MatchUI`'s `MatchAppHost`) remains only for apps that have not moved yet.
+`UISheetPresentationController` and `UIAlertController` from what the screen declares. An app
+with a SwiftUI shell embeds it with `MUFragment` (`MatchUIKitSwiftUI`).
 
 **Native extensions are UIKit**: a `UIView`, or a `UIViewController` whose view you return.
 
 | Need | How |
 |---|---|
 | A native widget inside a Match screen (map layer, camera overlay, custom drawing, a game view) | `<Slot name="…" />` in JSX, and a `slot:` closure on the host that returns a `UIView` for that name. |
-| A live camera (`<Camera>`) | Add the `MatchCamera` target (`packages/ios`), set `MUCamera.view = MatchCamera.view` at launch (`MatchCameraSlot.view` for the SwiftUI renderer) and say why in `NSCameraUsageDescription`. It is not part of the engine: Apple asks every app whose code names the camera to explain it, used or not. Without it the element is a black box. |
+| A live camera (`<Camera>`) | Add the `MatchCamera` target (`packages/ios`), set `MUCamera.view = MatchCamera.view` at launch and say why in `NSCameraUsageDescription`. It is not part of the engine: Apple asks every app whose code names the camera to explain it, used or not. Without it the element is a black box. |
 | A native capability with no UI (sensor, keychain, purchase) | A command from JSX; the app answers it and sends the result back with `host.model.event(json:)`. |
 | A whole native screen | Present or push your own `UIViewController` from the app, usually in answer to a command. Match does not own that screen. |
 
@@ -308,7 +311,7 @@ Beyond colours and type, a theme can state how the app draws its controls, so a 
 
 Not themeable yet (the engine's own defaults apply): letter spacing on capitalised styles and card radii. The `n`, `args` and `d` text fields are read by the Swift JSON decoder only; the JS-bridge decoder, Android and the canvas ignore them. `packages/dev/ios-uikit-bench/run.mjs --vectors <dir>` renders recorded screens through this view and fails if an updated view differs from a fresh one or if two themes leak into each other.
 
-The fixture app `apps/extend` in MatchApps is the smallest working example of 1 and 3, and its check (`node ../Match/packages/dev/ios-uikit/run.mjs --project . --app extend --renderer uikit`) fails if a keystroke, a chart scrub or a slot event stops reaching JSX.
+`node ../Match/packages/dev/ios-uikit/run.mjs --project . --app <app>` fails if a keystroke, a chart scrub or a slot event in your fixtures (`drive: true`) stops reaching JSX.
 
 #### An existing app on the UIKit host
 

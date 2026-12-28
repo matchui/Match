@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Builds (release, Mac Catalyst) and runs the SwiftUI-vs-UIKit Match renderer benchmark.
-//   node run.mjs --project <MatchApps dir> --app showcase [--iters 30] [--renderers a,b] [--shots dir] [--no-uikit]
+// Builds (release, Mac Catalyst) and runs the MatchUIKit renderer benchmark. Renderers: uikit, and island-uikit (inside a SwiftUI screen).
+//   node run.mjs --project <dir> --app <app> [--iters 30] [--renderers a,b] [--shots dir]
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -13,31 +13,26 @@ const ios = path.resolve(here, '../../ios/MatchUI')
 const argv = process.argv.slice(2)
 const opt = (k, d) => { const i = argv.indexOf('--' + k); return i >= 0 ? argv[i + 1] : d }
 const project = path.resolve(opt('project', process.cwd()))
-const app = opt('app', 'showcase')
+const app = opt('app')
+if (!app) throw Error('Name the app: --app <app>')
 const iters = Number(opt('iters', 30))
-const noUIKit = argv.includes('--no-uikit')
-const renderers = opt('renderers', noUIKit ? 'swiftui-lazy,swiftui-full' : 'swiftui-lazy,swiftui-full,uikit').split(',')
+const renderers = opt('renderers', 'uikit').split(',')
 const work = path.join(os.tmpdir(), 'match-uikit-bench')
 const appDir = path.join(work, 'MatchBench.app')
 const exe = path.join(appDir, 'Contents/MacOS/MatchBench')
 fs.mkdirSync(path.dirname(exe), { recursive: true })
 
-const srcs = ['MatchWire.swift', 'MatchIconMap.swift', 'MatchVector.swift', 'MatchRenderer.swift', 'MatchRuntime.swift', 'MatchBundleStore.swift', 'MatchPatchStore.swift'].map((f) => path.join(ios, f))
+const srcs = ['MatchWire.swift', 'MatchIconMap.swift', 'MatchRuntime.swift', 'MatchBundleStore.swift', 'MatchPatchStore.swift'].map((f) => path.join(ios, f))
 srcs.push(path.join(here, 'main.swift'))
-if (noUIKit) srcs.push(path.join(here, 'NoUIKit.swift'))
-else {
-  // The UIKit engine under test is the real one (packages/ios/MatchUIKit); MATCH_WITH_SWIFTUI makes it share the
-  // vector model with the SwiftUI renderer compiled beside it.
-  const uk = path.resolve(here, '../../ios/MatchUIKit')
-  srcs.push(path.join(here, 'MatchUIKitBench.swift'), ...fs.readdirSync(uk).filter((f) => f.endsWith('.swift')).map((f) => path.join(uk, f)))
-}
+const uk = path.resolve(here, '../../ios/MatchUIKit')
+srcs.push(path.join(here, 'MatchUIKitBench.swift'), ...fs.readdirSync(uk).filter((f) => f.endsWith('.swift')).map((f) => path.join(uk, f)))
 
 const stampFile = path.join(work, 'stamp')
 const stamp = srcs.map((f) => f + ':' + fs.statSync(f).mtimeMs).join('|')
 if (!fs.existsSync(exe) || !fs.existsSync(stampFile) || fs.readFileSync(stampFile, 'utf8') !== stamp) {
   const sdk = spawnSync('xcrun', ['--sdk', 'macosx', '--show-sdk-path'], { encoding: 'utf8' }).stdout.trim()
   const t0 = Date.now()
-  const r = spawnSync('xcrun', ['swiftc', '-O', '-wmo', '-D', 'MATCH_WITH_SWIFTUI', '-target', 'arm64-apple-ios26.0-macabi', '-sdk', sdk,
+  const r = spawnSync('xcrun', ['swiftc', '-O', '-wmo', '-target', 'arm64-apple-ios26.0-macabi', '-sdk', sdk,
     '-F', sdk + '/System/iOSSupport/System/Library/Frameworks', '-I', sdk + '/System/iOSSupport/usr/lib/swift',
     '-module-name', 'MatchBench', '-o', exe, ...srcs], { encoding: 'utf8' })
   if (r.status !== 0) {

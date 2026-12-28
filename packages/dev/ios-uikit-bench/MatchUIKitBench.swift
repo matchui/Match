@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-// Benchmark adapter for the MatchUIKit engine: the same scrolling column the SwiftUI root builds
+// Benchmark adapter for the MatchUIKit engine: a scrolling column as a page builds it
 // (lazy, 14pt spacing, 16/8/24 padding), with no host chrome around it.
 @MainActor final class MUBenchRoot: UIScrollView {
     let ctx = MUContext()
@@ -41,7 +41,6 @@ import UIKit
 @MainActor final class UIKitBench: BenchRenderer {
     let root = MUBenchRoot(frame: .zero)
     var view: UIView { root }
-    /// The engine has no SwiftUI fallback path left.
     var fallbacks: Int { 0 }
     func set(_ screen: MatchScreen) { root.set(screen) }
 }
@@ -81,27 +80,6 @@ struct IslandRoot: View {
     }
 }
 
-/// The same shell with the SwiftUI renderer in the fragments' place (what such an app has today).
-struct SwiftUIFragmentRoot: View {
-    let peek: [MatchNode]
-    let body_: [MatchNode]
-    let vecs: [String: MatchVector]
-    var body: some View {
-        let ctx = MatchRenderContext(onTap: { _, _ in }, vectors: vecs)
-        ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("Native header").font(.headline)
-                if !peek.isEmpty { VStack(alignment: .leading, spacing: 14) { MatchChildren(peek, ctx: ctx) } }
-                Divider()
-                VStack(alignment: .leading, spacing: 14) { MatchChildren(body_, ctx: ctx) }
-            }
-            .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 24)
-        }
-        .background(Color(.systemBackground))
-        .environment(\.colorScheme, .dark)
-    }
-}
-
 @MainActor final class HostedBench<Root: View>: BenchRenderer {
     let host: UIHostingController<Root>
     let build: (MatchScreen) -> Root
@@ -120,11 +98,10 @@ extension MatchScreen {
     static let benchEmpty = try! JSONDecoder().decode(MatchScreen.self, from: Data(#"{"v":1,"lead":null,"peek":[],"body":[],"foot":[]}"#.utf8))
 }
 
-@MainActor func makeExtraRenderer(_ name: String) -> BenchRenderer {
+@MainActor func makeRenderer(_ name: String) -> BenchRenderer {
     switch name {
     case "uikit": return UIKitBench()
     case "island-uikit": return HostedBench { IslandRoot(peek: $0.peek, body_: $0.body, vecs: $0.vecs ?? [:]) }
-    case "island-swiftui": return HostedBench { SwiftUIFragmentRoot(peek: $0.peek, body_: $0.body, vecs: $0.vecs ?? [:]) }
     default: preconditionFailure("unknown renderer \(name)")
     }
 }

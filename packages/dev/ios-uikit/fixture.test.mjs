@@ -11,7 +11,7 @@ test('UIKit replays Canvas actions, events and timers even without strictTaps', 
   const fixture = harnessCase({
     name: 'replay', taps: ['summary', ['set', 2], {a: 'rep', x: 5}],
     events: [{ type: 'seek' }], clock: 140, expectText: ['Rep 6'], expectSheet: null,
-  }, 'uikit')
+  })
   assert.deepEqual(fixture.taps, [['summary', ''], ['set', '2'], ['rep', '5']])
   assert.deepEqual(fixture.events, ['{"type":"seek"}'])
   assert.equal(fixture.clock, 140)
@@ -19,13 +19,12 @@ test('UIKit replays Canvas actions, events and timers even without strictTaps', 
   assert.equal(fixture.expectNoSheet, true)
 })
 
-test('explicit native routes replace Canvas actions and SwiftUI remains facts-only', () => {
+test('explicit native routes replace Canvas actions', () => {
   const c = {name:'guide', taps:['open'], nativeTaps:[['native', 'id']], expectSheet:'guide'}
-  assert.deepEqual(harnessCase(c, 'uikit').taps, [['native', 'id']])
-  assert.deepEqual(harnessCase(c, 'swiftui').taps, [])
-  assert.equal(harnessCase(c, 'uikit').expectNoSheet, false)
-  assert.equal(harnessCase({name:'live'}, 'uikit').clock, undefined)
-  assert.throws(() => harnessCase({name:'bad', taps:[{}]}, 'uikit'), /bad: empty fixture tap #1/)
+  assert.deepEqual(harnessCase(c).taps, [['native', 'id']])
+  assert.equal(harnessCase(c).expectNoSheet, false)
+  assert.equal(harnessCase({name:'live'}).clock, undefined)
+  assert.throws(() => harnessCase({name:'bad', taps:[{}]}), /bad: empty fixture tap #1/)
 })
 
 // MATCH_TEST_CATALYST=1 node --test packages/dev/ios-uikit/fixture.test.mjs
@@ -61,7 +60,7 @@ test('native reports reject a dropped tap, wrong page and unexpected cover', {
     {name:'covered', taps:['cover'], expectSheet:null},
   ]}))
   const run = spawnSync(process.execPath, [
-    fileURLToPath(new URL('./run.mjs', import.meta.url)), '--app', app, '--project', project, '--renderer', 'uikit',
+    fileURLToPath(new URL('./run.mjs', import.meta.url)), '--app', app, '--project', project,
   ], {encoding:'utf8'})
   assert.equal(run.status, 1, run.stderr)
   const report = JSON.parse(fs.readFileSync(path.join(project, 'build', 'ios-shots', app, 'uikit', 'report.json')))
