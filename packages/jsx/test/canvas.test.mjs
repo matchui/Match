@@ -151,3 +151,11 @@ test('a path the phones can’t read is an empty drawing, and a canvas needs a l
   const labelled = await canvasOf(`<Canvas viewBox={[10, 10]} a11yHidden><Canvas.Circle cx={5} cy={5} r={5} /></Canvas>`);
   assert.ok(!auditScreenUX(labelled.screen).warnings.some((w) => w.rule === 'canvas-no-label'));
 });
+
+test('a path in any SVG commands is drawn, and nonsense is not', { skip: esbuild ? false : 'needs esbuild (MATCH_ESBUILD)' }, async () => {
+  const drawn = async (d) => layoutCanvas(parseCanvas((await canvasOf(`<Canvas viewBox={[100, 100]} h={100}><Canvas.Path d="${d}" /></Canvas>`)).node.cv), 100, 100)[0]?.d;
+  assert.deepEqual((await drawn('m10 10 h20 v20 l-20 0 z')).n, [10, 10, 30, 10, 30, 30, 10, 30]);
+  const half = await drawn('M10 50 A40 40 0 0 1 90 50');
+  assert.ok(half.n.slice(-2).every((v, i) => Math.abs(v - [90, 50][i]) < 0.01) && half.n.some((v, i) => i % 2 && Math.abs(v - 10) < 0.01), 'over the top');
+  assert.equal(await drawn('M10 undefined L20 20'), undefined);
+});

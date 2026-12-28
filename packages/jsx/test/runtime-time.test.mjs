@@ -419,3 +419,25 @@ test('empty conditional children reserve no text row or stack gap', async () => 
   const stack = JSON.parse(mod.default.createSession().screenJson()).body[0];
   assert.deepEqual(stack.c.map(n => n.v), ['0', ' ', '']);
 });
+
+test('a DatePicker given a plain date answers with the day that was picked, east of London too', async () => {
+  const zone = process.env.TZ;
+  process.env.TZ = 'Asia/Bangkok';
+  try {
+    const mod = await bundleApp(`
+      import { createMatchBundle, useState } from 'match-jsx';
+      import { DatePicker, Screen, Text } from 'match-jsx/components';
+      function App() {
+        const [day, setDay] = useState('2026-06-21');
+        return <Screen><DatePicker value={day} onChange={setDay} /><Text v={day} /></Screen>;
+      }
+      export default createMatchBundle({ id: 't', version: '1', render: () => <App /> });`);
+    const session = mod.default.createSession();
+    const [picker] = JSON.parse(session.screenJson()).body;
+    assert.equal(picker.v, '2026-06-21T05:00:00Z');
+    session.tap(picker.a, '2026-06-30T17:30:00Z'); // half past midnight on 1 July there
+    assert.deepEqual(texts(JSON.parse(session.screenJson())), ['2026-07-01']);
+  } finally {
+    if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;
+  }
+});
