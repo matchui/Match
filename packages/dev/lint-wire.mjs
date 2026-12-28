@@ -120,7 +120,7 @@ export function lintWire({ bundlesDir, fixturesDir, screens }) {
       }
     }
     if (obj.t === 'canvas' && !parseCanvas(obj.cv)) {
-      issues.push(`${loc}.cv: this <Canvas> draws nothing on the phones. Its viewBox needs a size, a path's `d` must be valid SVG path data, and a drawing holds at most 2000 shapes and 40000 numbers`);
+      issues.push(`${loc}.cv: this <Canvas> draws nothing on the phones. Its viewBox needs a size, every path's d must be valid SVG path data, and a drawing holds at most 2000 shapes and 40000 numbers`);
     } else if (typeof obj.t === 'string' && obj.t.startsWith('cv.')) {
       issues.push(`${loc}: a Canvas shape (${obj.t}) outside a <Canvas> draws nothing`);
     }
