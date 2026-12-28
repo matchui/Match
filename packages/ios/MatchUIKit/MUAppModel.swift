@@ -238,6 +238,9 @@ public final class MUAppModel {
         if next != self.screen {
             self.screen = next
             onChange?()
+            #if DEBUG
+            if isActive { recordForFeedback() }
+            #endif
         }
         performCommands(runtime.drainCommandsJson())
         scheduleClock()
@@ -313,8 +316,18 @@ public final class MUAppModel {
         }
     }
 
+    #if DEBUG
+    /// A feedback report names the screen it is about, as it does for screens inside another app (MUScreenDriver).
+    private func recordForFeedback() {
+        MatchDevLiveReload.shared.recordActiveScreen(id: bundleName, part: "", factsJSON: currentFactsJson, screenJSON: "")
+    }
+    #endif
+
     public func setActive(_ active: Bool) {
         guard active != isActive else { return }
+        #if DEBUG
+        if active { recordForFeedback() } else { MatchDevLiveReload.shared.forgetActiveScreen(id: bundleName, part: "") }
+        #endif
         if active {
             isActive = true
             clockAt = Date()

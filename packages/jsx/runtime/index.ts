@@ -1,4 +1,5 @@
 import { fixedGlassScheme } from './glass-theme.mjs';
+import { pickedDate } from './picked-date';
 // Match JSX micro-runtime: React-like hooks (useState, useReducer, useMemo, useRef) +
 // declarative JSX compilation directly to Match UI v1 wire JSON.
 //
@@ -1971,10 +1972,11 @@ function renderIntrinsic(
     case 'datepicker': {
       base.t = 'input';
       base.kind = props.mode ?? 'date';
-      base.v = String(props.value ?? '');
+      const picked = pickedDate(String(props.value ?? ''));
+      base.v = picked.v;
       if (props.label !== undefined) base.label = renderTextProp(props.label, 'label');
       if (props.disabled) base.off = true;
-      const a = registerTap(ctx, props.onChange, undefined, base.id);
+      const a = registerTap(ctx, props.onChange ? (v) => props.onChange(picked.back(v)) : undefined, undefined, base.id);
       if (a) base.a = a;
       return base;
     }

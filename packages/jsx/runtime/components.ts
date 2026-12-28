@@ -829,6 +829,8 @@ export const Picker = 'picker' as unknown as Primitive<VisualProps & {
 export const DatePicker = 'datepicker' as unknown as Primitive<VisualProps & {
   id?: string;
   label?: TextProp;
+  /** A moment (`2026-06-21T05:00:00Z`), or the person's own calendar and clock (`2026-06-21`, `18:30`,
+   *  `2026-06-21T18:30`). `onChange` answers in the same form. */
   value: string;
   mode?: 'date' | 'time' | 'datetime';
   disabled?: boolean;

@@ -1,5 +1,6 @@
 // `<Canvas>`: writes its shapes as the one text program every renderer parses. The grammar, the limits and
 // what a program draws are in `packages/dev/web/canvas.js`; the phones' twins follow it.
+import { readPath } from './svg-path.mjs';
 import type { MatchNodeWire } from './types';
 
 /** A colour (`#RRGGBB`, `#RRGGBBAA`, `rgba(…)`), a theme tone (`accent`, `ink`, `green`…), either with an alpha
@@ -35,6 +36,11 @@ export function canvasProgram(props: Record<string, any>, shapes: MatchNodeWire[
     }
     return out;
   };
+  /** Path data as it is when it is already absolute M L C Z, else the same path written that way. */
+  const data = (d: string): string => {
+    const segs = /[^MLCZ0-9eE., +-]/.test(d) ? readPath(d) : null;
+    return segs ? segs.map((s) => s.c + (nums(s.p) ?? '')).join('') : raw(d);
+  };
   const colour = (c: CanvasColor): string => (typeof c === 'string' ? word(c) : `${word(c.light)}/${word(c.dark)}`);
   const grads: string[] = [];
   const paint = (p: any): string | null => {
@@ -61,7 +67,7 @@ export function canvasProgram(props: Record<string, any>, shapes: MatchNodeWire[
       }
       return p.close ? `${d}Z` : d;
     }
-    return typeof p.d === 'string' && p.d ? raw(p.d) : null;
+    return typeof p.d === 'string' && p.d ? data(p.d) : null;
   };
 
   const write = (nodes: MatchNodeWire[]): void => {
@@ -94,7 +100,7 @@ export function canvasProgram(props: Record<string, any>, shapes: MatchNodeWire[
           s += field('x', [p.x ?? 0, p.y ?? 0, p.rotate ?? 0, sc[0], sc[1], p.origin?.[0] ?? 0, p.origin?.[1] ?? 0]);
         }
         if (p.opacity !== undefined) s += field('o', [p.opacity]);
-        if (typeof p.clip === 'string') s += `|d${raw(p.clip)}${p.evenOdd ? '|e' : ''}`;
+        if (typeof p.clip === 'string') s += `|d${data(p.clip)}${p.evenOdd ? '|e' : ''}`;
         else if (Array.isArray(p.clip)) s += field('r', p.clip) + radius(p.clipRadius);
         if (!ok) continue;
         steps.push(s);

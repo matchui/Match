@@ -215,7 +215,7 @@ const at = ([d, e]) => [d, 5 + (1 - (e - min) / (max - min)) * 122];
 )}
 ```
 
-- **Shapes:** `Canvas.Path` (`points`, or `d` with absolute `M L C Z`), `Line`, `Rect`, `Circle`, `Arc` (degrees,
+- **Shapes:** `Canvas.Path` (`points`, or `d` with any SVG path data), `Line`, `Rect`, `Circle`, `Arc` (degrees,
   clockwise from 12 o'clock), and `Group` (`x`, `y`, `rotate`, `scale`, `origin`, `opacity`, `clip`). They may come
   from components, `map` and fragments. Later shapes cover earlier ones, and the canvas clips to its box.
 - **Size:** coordinates are in `viewBox` units. `fit="contain"` scales everything like a picture; `fit="stretch"` fills the
