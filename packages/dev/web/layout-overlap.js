@@ -31,3 +31,17 @@ export function layoutOverlaps(frames) {
   }
   return hits
 }
+
+/** Buttons and fields that sit a little above or below the middle of their row. Only a near miss counts: a button
+ * level with the last line of a tall field, or at the top of a tall row, is meant. */
+export function layoutOffCentre(frames) {
+  return frames.flatMap((f, i) => {
+    const row = frames[f.parent]
+    if (row?.kind !== 'row' || (f.kind !== 'button' && f.kind !== 'input') || f.cut || row.cut) return []
+    if (!(f.h > 1) || row.h >= f.h * 2) return []
+    const off = f.y + f.h / 2 - (row.y + row.h / 2)
+    if (Math.abs(off) <= 1 || Math.abs(off) > 8) return []
+    return [{ item: i, message: 'off-centre: ' + (f.id ? '#' + f.id : f.kind) + ' sits ' + Math.abs(off).toFixed(1) + 'pt '
+      + (off > 0 ? 'below' : 'above') + ' the middle of its row' }]
+  })
+}

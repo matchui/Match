@@ -123,7 +123,7 @@ struct CatalystRequest: Decodable {
         var frames = [[String: Any]]()
         func visit(_ v: UIView, parent: Int, clip: CGRect, scroll: UIScrollView?) {
             guard !v.isHidden, v.alpha > 0.01 else { return }
-            let rect = v.convert(v.bounds, to: root).intersection(clip)
+            let whole = v.convert(v.bounds, to: root), rect = whole.intersection(clip)
             let nextClip = v.clipsToBounds ? rect : clip
             guard !nextClip.isEmpty else { return }
             var index = parent
@@ -146,6 +146,7 @@ struct CatalystRequest: Decodable {
                 index = frames.count
                 frames.append(["parent": parent, "scrollRemaining": remaining, "kind": kind, "id": n.id ?? "", "tap": n.tap != nil,
                                "surface": n.surface ?? "", "bg": n.bg ?? "",
+                               "cut": abs(rect.height - whole.height) > 0.5,
                                "x": rect.minX, "y": rect.minY, "w": rect.width, "h": rect.height])
             }
             for subview in v.subviews { visit(subview, parent: index, clip: nextClip, scroll: v as? UIScrollView ?? scroll) }

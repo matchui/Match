@@ -8,7 +8,7 @@ import { loadMatchConfig } from '../config/index.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { settingsIssue } from '../jsx/settings-rows.mjs';
-import { layoutOverlaps } from './web/layout-overlap.js';
+import { layoutOffCentre, layoutOverlaps } from './web/layout-overlap.js';
 import { runScreens } from './wire-check.mjs';
 
 function loadCatalogEn(p) {
@@ -392,7 +392,8 @@ export async function auditLayoutOverlaps(cases, render, width = 390) {
   return probes.flatMap(({name}, i) => {
     const frames = issues[i]?.find(m => m.startsWith('layout-frames:'));
     if (!frames) return [{name, message: 'layout-audit: missing native geometry'}];
-    return layoutOverlaps(JSON.parse(frames.slice('layout-frames:'.length)))
+    const boxes = JSON.parse(frames.slice('layout-frames:'.length));
+    return [...layoutOverlaps(boxes), ...layoutOffCentre(boxes)]
       .map(({message}) => ({name, message: message + ' at ' + width + 'pt width'}));
   });
 }
