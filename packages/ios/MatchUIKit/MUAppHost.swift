@@ -86,7 +86,7 @@ struct MUPageSpec: Equatable {
 
 // Track focus separately from the keyboard frame. Next, typing and live updates
 // can move the active input without a keyboard notification.
-@MainActor private final class MUKeyboardFocus: NSObject {
+@MainActor private final class MUKeyboardFocus: NSObject, UIGestureRecognizerDelegate {
     private weak var field: UIView?
     private weak var root: UIView?
     private weak var footer: UIView?
@@ -103,7 +103,31 @@ struct MUPageSpec: Equatable {
                      UITextField.textDidEndEditingNotification, UITextView.textDidEndEditingNotification] {
             NotificationCenter.default.addObserver(self, selector: #selector(edit(_:)), name: name, object: nil)
         }
+        // A tap beside the fields, or a swipe down on the foot, puts the keyboard away. Dragging the content only does
+        // so once the finger reaches the keyboard, which is under the foot, and a `fit` screen may have nothing to drag.
+        let tap = UITapGestureRecognizer(target: self, action: #selector(putAway))
+        let swipe = UISwipeGestureRecognizer(target: self, action: #selector(putAway))
+        swipe.direction = .down
+        for g in [tap, swipe] { g.cancelsTouchesInView = false; g.delegate = self }
+        root.addGestureRecognizer(tap)
+        footer?.addGestureRecognizer(swipe)
     }
+
+    @objc private func putAway() { root?.endEditing(true) }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard let root, root.mu_holdsFirstResponder else { return false }
+        guard g is UITapGestureRecognizer else { return true }
+        // What the tap is already for goes first: a control, a field, a row with an action, anything in the foot.
+        var at = touch.view
+        while let v = at, v !== root {
+            if v is UIControl || v === footer || (v as? UITextView)?.isEditable == true || (v as? MUNodeView)?.node.tap != nil { return false }
+            at = v.superview
+        }
+        return true
+    }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 
     @objc private func edit(_ note: Notification) {
         guard let input = note.object as? UIView, let root, input.isDescendant(of: root) else { return }
@@ -729,11 +753,22 @@ private extension UIView {
         sp.preferredCornerRadius = sheet.cornerRadius.map { CGFloat($0) }
     }
 
+    /// From iOS 26 the system draws a sheet below full height in glass, unless something opaque covers it.
+    private var systemMaterial: Bool {
+        #if targetEnvironment(macCatalyst)
+        return false
+        #else
+        guard #available(iOS 26.0, *) else { return false }
+        return sheet.cover != true && modalPresentationStyle == .pageSheet
+        #endif
+    }
+
     private func apply() {
         ctx.enter(traits: traitCollection)
         let b = (sheet.bg ?? fallbackBg).flatMap { MU.backdrop($0) }
         backdrop.set(b)
         backdrop.isHidden = b == nil
+        view.backgroundColor = b == nil && systemMaterial ? .clear : .secondarySystemBackground
         let t = sheet.title?.renderedString ?? ""
         titleLabel.text = t
         titleLabel.isHidden = t.isEmpty

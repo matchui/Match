@@ -146,7 +146,11 @@ test('native overlap audit uses the top sheet and measures actual UIKit frames',
   const issues = await auditLayoutOverlaps([
     {name:'blocked',screen:sheet(overlapping)},
     {name:'clear',screen:sheet([{...overlapping[0],gap:8}])},
+    {name:'low',screen:sheet([{t:'row',va:'bottom',c:[{t:'button',id:'tall',a:'@tall',label:{t:'text',v:'Go'},w:80,h:46},{t:'button',id:'send',a:'@send',label:{t:'text',v:'Go'},w:80,h:40}]}])},
+    {name:'level',screen:sheet([{t:'row',c:[{t:'button',id:'tall',a:'@tall',label:{t:'text',v:'Go'},w:80,h:46},{t:'button',id:'send',a:'@send',label:{t:'text',v:'Go'},w:80,h:40}]}])},
+    {name:'composer',screen:sheet([{t:'row',va:'bottom',c:[{t:'input',id:'words',kind:'multiline',flex:1,v:''},{t:'button',id:'send',a:'@send',label:{t:'text',v:'Send'},w:80,h:40}]}])},
   ],renderIOS,420);
-  assert.deepEqual(issues.map(x => x.name), ['blocked']);
+  assert.deepEqual(issues.map(x => x.name), ['blocked','low']);
+  assert.match(issues[1].message, /#send sits 3.0pt below/);
   assert.match(issues[0].message, /#thumbnail covers #play .*420pt/);
 });

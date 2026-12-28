@@ -97,6 +97,8 @@ final class MUStackContent: MUContent {
         return kids.contains { $0.isSpacer || $0.greedyH }
     }
 
+    override func lastLineMiddle() -> CGFloat? { mode == .z ? nil : kids.last?.lastLineMiddle() }
+
     override func firstBaseline() -> CGFloat? {
         guard mode != .z, let k = kids.first else { return nil }
         return k.firstBaseline(k.measure(MUProposal(nil)))
@@ -342,6 +344,9 @@ class MURowContent: MUContent {
         let spacerW = spacers > 0 ? max(0, rect.width - used) / CGFloat(spacers) : 0
         var maxB: CGFloat = 0
         if valign == "baseline" { for (i, k) in kids.enumerated() where !k.isSpacer { maxB = max(maxB, k.firstBaseline(ss[i])) } }
+        // Beside a field that grows, the buttons keep to the middle of its last line, so they are level with it at one
+        // line and stay at the bottom at five.
+        let lastLine = valign == "bottom" ? kids.lazy.compactMap { $0.lastLineMiddle() }.first : nil
         var x = rect.minX
         if justify == "center" || justify == "end" { x += spacerW + gap }
         for (i, k) in kids.enumerated() {
@@ -357,7 +362,9 @@ class MURowContent: MUContent {
             let y: CGFloat
             switch valign {
             case "top": y = rect.minY
-            case "bottom": y = rect.maxY - s.height
+            case "bottom":
+                let lift = lastLine.map { k.lastLineMiddle() == nil ? max(0, $0 - s.height / 2) : 0 } ?? 0
+                y = max(rect.minY, rect.maxY - s.height - lift)
             case "baseline": y = rect.minY + maxB - k.firstBaseline(s)
             default: y = rect.midY - s.height / 2
             }

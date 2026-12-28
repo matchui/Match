@@ -443,6 +443,11 @@ final class MUInputContent: MUContent, UITextFieldDelegate, UITextViewDelegate, 
 
     private var stacked: Bool { kind == "progress" }
 
+    override func lastLineMiddle() -> CGFloat? {
+        guard let t = control as? UITextView else { return nil }
+        return t.textContainerInset.bottom + (t.font?.lineHeight ?? 20) / 2
+    }
+
     override func measure(_ p: MUProposal) -> CGSize {
         let ls = labelSize()
         if stacked {
