@@ -375,9 +375,9 @@ open class MVRowContent(host: MVNodeView) : MVContent(host) {
                 cx += spacerW + (if (explicitSpacer) 0f else effectiveGap)
                 continue
             }
-            if (k.greedyH) s = s.first to h
+            if (k.greedyH || valign == "stretch") s = s.first to h
             val ky = when (valign) {
-                "top" -> y
+                "top", "stretch" -> y
                 "bottom" -> y + h - s.second
                 "baseline" -> y + maxBaseline - k.firstBaseline(s)
                 else -> y + (h - s.second) / 2
@@ -851,6 +851,46 @@ class MVTextView(host: MVNodeView) : View(host.context) {
     var text = ""
     var layout: Layout? = null
     val paint = android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+
+    /** Words that are a link: where they are in the text and what a tap on them does. */
+    class Link(val start: Int, val end: Int, val words: String, val tap: () -> Unit)
+    var links: List<Link> = emptyList()
+    private var pressed: Link? = null
+
+    private fun linkAt(x: Float, y: Float): Link? {
+        val l = layout ?: return null
+        if (links.isEmpty() || y < 0 || y > l.height) return null
+        val line = l.getLineForVertical(y.toInt())
+        if (x < l.getLineLeft(line) || x > l.getLineRight(line)) return null
+        val at = l.getOffsetForHorizontal(line, x)
+        return links.firstOrNull { at >= it.start && at <= it.end }
+    }
+
+    // Only a touch on a link is taken; any other goes to what the text is in.
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
+        when (e.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> pressed = linkAt(e.x, e.y)
+            android.view.MotionEvent.ACTION_UP -> { val on = pressed; pressed = null; if (on != null && linkAt(e.x, e.y) === on) { on.tap(); return true } }
+            android.view.MotionEvent.ACTION_CANCEL -> pressed = null
+        }
+        return pressed != null || super.onTouchEvent(e)
+    }
+
+    // TalkBack offers each link as an action of the text.
+    override fun onInitializeAccessibilityNodeInfo(info: android.view.accessibility.AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        links.forEachIndexed { n, link -> info.addAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(LINK_ACTION + n, link.words)) }
+    }
+
+    override fun performAccessibilityAction(action: Int, args: android.os.Bundle?): Boolean {
+        val link = links.getOrNull(action - LINK_ACTION) ?: return super.performAccessibilityAction(action, args)
+        link.tap()
+        return true
+    }
+
+    private companion object { const val LINK_ACTION = 0x02000000 }
+
     override fun onDraw(canvas: Canvas) {
         val l = layout ?: return
         canvas.save()
@@ -890,21 +930,29 @@ class MVTextContent(host: MVNodeView) : MVContent(host) {
         view.paint.isStrikeThruText = t.strike == true
         view.paint.letterSpacing = t.tracking?.let { (it / (t.size ?: tok.size.toDouble())).toFloat() } ?: 0f
         val spans = t.spans
+        view.links = emptyList()
         if (spans.isNullOrEmpty()) { string = MV.cased(ctx.theme, t); spanKey = if (t.isPlainText) 0 else t.hashCode() or 1 }
         else {
             // Each run in its own style, size, weight and colour (compose's AnnotatedString of t.spans).
             val b = android.text.SpannableStringBuilder()
             var inks = 0 // the runs' resolved colours: one text under two themes is two layouts
+            val links = ArrayList<MVTextView.Link>()
             for (sp in spans) {
                 val start = b.length
                 b.append(MV.cased(ctx.theme, sp))
                 val st = MV.token(ctx.theme, sp.style ?: t.style)
-                val face = MV.typeface(sp.weight?.let(MV::weight) ?: st.weight, sp.mono == true || st.mono)
+                val upright = MV.typeface(sp.weight?.let(MV::weight) ?: st.weight, sp.mono == true || st.mono || sp.fontFamily == "mono")
+                val face = if (sp.italic == true) android.graphics.Typeface.create(upright, if (upright.isBold) android.graphics.Typeface.BOLD_ITALIC else android.graphics.Typeface.ITALIC) else upright
                 b.setSpan(MVFontSpan(MV.sp(sp.size?.toFloat() ?: st.size), face), start, b.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 val fg = MV.inkColor(ctx.theme, sp.color) ?: MV.ink(ctx.theme, sp.tone ?: node.tone) ?: MV.textColor(ctx.theme, sp.copy(tone = null), null)
                 b.setSpan(android.text.style.ForegroundColorSpan(fg), start, b.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 inks = inks * 31 + fg
+                MV.color(ctx.theme, sp.background)?.let { b.setSpan(android.text.style.BackgroundColorSpan(it), start, b.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+                if (sp.underline == true) b.setSpan(android.text.style.UnderlineSpan(), start, b.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                if (sp.strike == true) b.setSpan(android.text.style.StrikethroughSpan(), start, b.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                sp.action?.let { action -> links += MVTextView.Link(start, b.length, b.substring(start)) { ctx.onTap(action, "") } }
             }
+            view.links = links
             string = b
             spanKey = (t.hashCode() * 31 + inks) or 1
         }

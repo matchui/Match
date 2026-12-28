@@ -638,6 +638,7 @@ class MatchWireDecoder {
         var numv: List<Double>? = null
         var args: List<MatchTextArg>? = null
         var fallback: String? = null
+        var action: String? = null
         objEntries { k ->
             when (k) {
                 "k" -> key = strOrNull()
@@ -685,6 +686,7 @@ class MatchWireDecoder {
                     }
                 }
                 "d" -> fallback = strOrNull()
+                "a" -> action = strOrNull()
                 else -> skipValue()
             }
         }
@@ -696,6 +698,7 @@ class MatchWireDecoder {
             underline = underline, strike = strike, contentTransition = contentTransition,
             minScale = minScale, selectable = selectable, markdown = markdown, timer = timer,
             timerStyle = timerStyle, gradient = gradient, num = numv, args = args, fallback = fallback,
+            action = action,
         )
     }
 

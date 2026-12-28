@@ -888,7 +888,7 @@ private enum MatchJSCDecoder {
         var underline: Bool?; var strike: Bool?; var contentTransition: String?
         var minScale: Double?; var selectable: Bool?; var markdown: Bool?
         var timer: Double?; var timerStyle: String?; var gradient: String?; var marquee: Bool?
-        var num: [Double]?; var args: [MatchTextArg]?; var fallback: String?
+        var num: [Double]?; var args: [MatchTextArg]?; var fallback: String?; var action: String?
 
         for i in 0..<count {
             let keyRef = JSPropertyNameArrayGetNameAtIndex(names, i)!
@@ -924,6 +924,7 @@ private enum MatchJSCDecoder {
             case k("n"): num = decodeDoubleArray(ctx, pv)
             case k("args"): args = decodeTextArgs(ctx, pv)
             case k("d"): fallback = jsString(ctx, pv)
+            case k("a"): action = jsString(ctx, pv)
             case k("spans"):
                 if JSValueIsArray(ctx, pv), let arr = JSValueToObject(ctx, pv, nil) {
                     let n = arrayLength(ctx, arr)
@@ -945,7 +946,7 @@ private enum MatchJSCDecoder {
             strike: strike, contentTransition: contentTransition,
             minScale: minScale, selectable: selectable, markdown: markdown,
             timer: timer, timerStyle: timerStyle, gradient: gradient, marquee: marquee,
-            num: num, args: args, fallback: fallback
+            num: num, args: args, fallback: fallback, action: action
         )
     }
 

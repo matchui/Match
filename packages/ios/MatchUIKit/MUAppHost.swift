@@ -169,6 +169,9 @@ struct MUPageSpec: Equatable {
     private var barBack: String?
     private var customBackground: UIView?
     private var refresher: UIRefreshControl?
+    /// The `<Scroll>` of a `fit` screen that runs under its bars.
+    private weak var fitScroll: UIScrollView?
+    private var footEdge: UIInteraction?
 
     init(ctx: MUContext, background: UIView? = nil) {
         self.ctx = ctx
@@ -358,7 +361,7 @@ struct MUPageSpec: Equatable {
         }
         MUBarChrome.applyBarOver(s.barOver, to: navigationItem)
         navigationItem.largeTitleDisplayMode = s.largeTitle && !s.inlineTitleOnly ? .always : .never
-        let tracked: UIScrollView? = isList ? table?.table : (s.mode == .scroll ? scroll : nil)
+        let tracked: UIScrollView? = isList ? table?.table : (s.mode == .scroll ? scroll : s.mode == .fit ? fitScroll : nil)
         setContentScrollView(tracked)
         if toolbarKey != s.toolbar || barBack != s.backAction || (s.toolbar == nil && navigationItem.rightBarButtonItems?.isEmpty == false) {
             toolbarKey = s.toolbar
@@ -487,11 +490,41 @@ struct MUPageSpec: Equatable {
             fitBox.frame = b.inset(by: safe).inset(by: UIEdgeInsets(top: 0, left: 0, bottom: min(keyboardInset, max(0, b.height - safe.top - safe.bottom)), right: 0))
             if footH > 0 { fitCol.insets.bottom = max(96, footH + 8) }
             fitCol.layout(width: w, height: fitBox.bounds.height)
+            runScrollsUnderChrome()
         case .pinned:
             fitBox.frame = CGRect(x: x, y: safe.top, width: w, height: max(0, b.height - safe.top - safe.bottom - keyboardInset - footH - 8))
             fitCol.layout(width: w, height: fitBox.bounds.height)
         case .form, .list:
             break
+        }
+    }
+
+    /// Bars, the composer and other chrome float: a `<Scroll>` that reaches the top or the foot of a `fit`
+    /// screen draws on to the screen's edge, under them, and its content rests clear of them.
+    private func runScrollsUnderChrome() {
+        let top = fitBox.frame.minY + fitCol.insets.top, bottom = fitBox.frame.maxY - fitCol.insets.bottom
+        var tracked: UIScrollView?
+        func visit(_ v: MUNodeView) {
+            if v.layer.masksToBounds { return } // a card keeps its content inside
+            guard let list = v.content as? MUScrollListContent else { v.allKids.forEach(visit); return }
+            let r = v.convert(list.box, to: view)
+            let atTop = abs(r.minY - top) <= 1, atFoot = abs(r.maxY - bottom) <= 1
+            list.runUnder(top: atTop ? r.minY : 0, bottom: atFoot ? max(0, view.bounds.maxY - r.maxY) : 0)
+            if atTop || atFoot, r.width > (tracked?.bounds.width ?? 0) { tracked = list.scrollView }
+        }
+        fitBox.subviews.forEach { if let v = $0 as? MUNodeView { visit(v) } }
+        guard tracked !== fitScroll else { return }
+        fitScroll = tracked
+        setContentScrollView(tracked)
+        if #available(iOS 26.0, *) {
+            let edge = footEdge as? UIScrollEdgeElementContainerInteraction ?? {
+                let made = UIScrollEdgeElementContainerInteraction()
+                made.edge = .bottom
+                footBox.addInteraction(made)
+                footEdge = made
+                return made
+            }()
+            edge.scrollView = tracked
         }
     }
 
@@ -980,15 +1013,16 @@ private extension UIView {
         applied = screen
         ctx.vectors = screen.vecs ?? [:]
         ctx.requestedAnim = nil
-        if screen.tint != lastTint || MU.tint != (MU.color(screen.tint) ?? .systemBlue) {
+        let retint = screen.tint != lastTint || screen.tint != MU.baseTintName
+        if retint {
             lastTint = screen.tint
+            MU.baseTintName = screen.tint
             let t = MU.color(screen.tint)
             MU.tint = t ?? .systemBlue
             MU.theme.colorCache.removeAll()
             MU.theme.gradientCache.removeAll()
             view.window?.tintColor = t
             view.tintColor = t
-            allScreens().forEach { $0.refreshTraits() }
         }
         applyScheme()
         if animated {
@@ -1007,6 +1041,8 @@ private extension UIView {
                 ctx.animating = false
             }
         }
+        // Only now: before the new nodes are in, a redraw would put a field's previous value back over what was just typed.
+        if retint { allScreens().forEach { $0.refreshTraits() } }
         syncSheet(screen)
         syncDialog(screen)
     }

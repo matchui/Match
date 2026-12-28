@@ -357,6 +357,7 @@ class MURowContent: MUContent {
             let y: CGFloat
             switch valign {
             case "top": y = rect.minY
+            case "stretch": y = rect.minY; s.height = rect.height
             case "bottom": y = rect.maxY - s.height
             case "baseline": y = rect.minY + maxB - k.firstBaseline(s)
             default: y = rect.midY - s.height / 2
@@ -633,7 +634,7 @@ final class MUTextContent: MUContent {
 }
 
 /// Spans, markdown, live timers, gradient fills, custom leading and selectable text.
-final class MURichTextContent: MUContent {
+final class MURichTextContent: MUContent, UITextViewDelegate {
     private var label: UILabel?
     private var textView: UITextView?
     private var attributed = NSAttributedString()
@@ -681,7 +682,11 @@ final class MURichTextContent: MUContent {
             }
             out.append(m)
         } else if let spans = t.spans, !spans.isEmpty {
-            for sp in spans { out.append(NSAttributedString(string: MU.cased(sp), attributes: attrs(sp, base: t))) }
+            for (n, sp) in spans.enumerated() {
+                var a = attrs(sp, base: t)
+                if sp.action != nil { a[.link] = URL(string: "match-tap:\(n)") }
+                out.append(NSAttributedString(string: MU.cased(sp), attributes: a))
+            }
         } else {
             out.append(NSAttributedString(string: MU.cased(t), attributes: attrs(t, base: nil)))
         }
@@ -730,7 +735,8 @@ final class MURichTextContent: MUContent {
         ascender = f.ascender
         gradient = t.gradient.map { $0.split(separator: ",").compactMap { MU.color(String($0)) } }
         attributed = build(t)
-        if t.selectable == true {
+        // A label has no links: UITextView gives them their touch area, their pressed state and VoiceOver's rotor.
+        if t.selectable == true || t.hasLinks {
             label?.removeFromSuperview(); label = nil
             let tv = textView ?? UITextView()
             if textView == nil {
@@ -739,6 +745,8 @@ final class MURichTextContent: MUContent {
                 tv.backgroundColor = .clear
                 tv.textContainerInset = .zero
                 tv.textContainer.lineFragmentPadding = 0
+                tv.linkTextAttributes = [:] // a link looks as its span says
+                tv.delegate = self
                 host.addSubview(tv)
                 textView = tv
             }
@@ -768,6 +776,15 @@ final class MURichTextContent: MUContent {
         }
     }
 
+    func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
+        guard case .link(let url) = textItem.content, url.scheme == "match-tap", let n = Int(url.absoluteString.dropFirst("match-tap:".count)),
+              let spans = text?.spans, spans.indices.contains(n), let action = spans[n].action else { return nil }
+        return UIAction { [weak self] _ in self?.host.ctx.onTap(action, "") }
+    }
+
+    /// No system preview for a link: what it does is the app's to say.
+    func textView(_ textView: UITextView, menuConfigurationFor textItem: UITextItem, defaultMenu: UIMenu) -> UITextItem.MenuConfiguration? { nil }
+
     private func tick() {
         guard let t = text, host.window != nil else { return }
         let before = attributed.string.count
@@ -793,10 +810,10 @@ final class MURichTextContent: MUContent {
             s = MU.attributedSize(attributed, width: w, lines: lines, lineHeight: lineHeight)
             // UILabel can wrap attributed strings differently from boundingRect.
             // Measure at the final width so the last line is not silently cut.
-            if lines != 1, let label {
+            if lines != 1, let drawn = label ?? textView {
                 let width = fill ? w : s.width
                 if width > 0 {
-                    s.height = label.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+                    s.height = ceil(drawn.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
                 }
             }
         }
@@ -1127,6 +1144,8 @@ final class MUButtonContent: MURowContent {
             switch style {
             case "outline", "plain", "cancel": return MU.ink(b.tone ?? node.tone) ?? .label
             case "chip" where b.lit != true: return MU.ink(b.tone ?? node.tone) ?? .label
+            // Their fill is a tenth of ink, so white would vanish on it in light mode.
+            case "tool" where !glass && node.bg == nil, "round" where !glass && node.bg == nil: return MU.ink(b.tone ?? node.tone) ?? .label
             default: return clear ? (MU.ink(b.tone ?? node.tone) ?? .label) : (pair?.ink ?? .white)
             }
         }()

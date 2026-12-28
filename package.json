@@ -8,6 +8,7 @@
   "workspaces": [
     "packages/config",
     "packages/jsx",
+    "packages/markdown",
     "packages/codegen",
     "packages/dev",
     "packages/server"

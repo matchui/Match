@@ -1526,7 +1526,9 @@ function renderIntrinsic(
       base.t = 'stack';
       if (props.vertical) {
         base.w = 1;
-        base.h = 24;
+        // `fill`: as tall as a `valign="stretch"` row.
+        if (!props.fill) base.h = 24;
+        else delete base.fill;
         base.sf = 'line';
       } else {
         base.h = 1;
@@ -1689,15 +1691,21 @@ function renderIntrinsic(
       } else if (props.n !== undefined) {
         base.n = props.n;
       } else if (props.spans) {
-        base.spans = (props.spans as any[]).map((sp) =>
+        // The engines draw each run by its own fields only, so a run without a size or weight takes the text's here.
+        const inherited = {
+          ...(props.size !== undefined ? { sz: props.size } : {}),
+          ...(props.fontWeight !== undefined ? { wt: props.fontWeight } : {}),
+        };
+        base.spans = (props.spans as any[]).map((sp, at) =>
           typeof sp === 'string'
-            ? { t: 'text', v: sp, s: style }
+            ? { t: 'text', v: sp, s: style, ...inherited }
             : {
                 t: 'text',
                 ...(sp.k ? { k: sp.k } : {}),
                 ...(sp.v !== undefined ? { v: String(sp.v) } : {}),
                 ...(sp.n !== undefined ? { n: sp.n } : {}),
                 s: sp.style ?? style,
+                ...(sp.style ? {} : inherited),
                 ...(sp.tone ? { tone: sp.tone } : {}),
                 ...(sp.color ? { color: sp.color } : {}),
                 ...(sp.size !== undefined ? { sz: sp.size } : {}),
@@ -1711,6 +1719,7 @@ function renderIntrinsic(
                 ...(sp.radius !== undefined ? { r: sp.radius } : {}),
                 ...(sp.underline ? { ul: true } : {}),
                 ...(sp.strike ? { st: true } : {}),
+                ...(sp.onTap ? { a: registerTap(ctx, sp.onTap, undefined, base.id ? `${base.id}/${at}` : undefined) } : {}),
               },
         );
       } else if (typeof props.children === 'string' || typeof props.children === 'number') {
@@ -1920,6 +1929,8 @@ function renderIntrinsic(
       if (props.min !== undefined) base.min = props.min;
       if (props.max !== undefined) base.max = props.max;
       if (props.step !== undefined) base.step = props.step;
+      // The lines of a multiline field travel as its min and max, which it has no other use for.
+      if (props.rows) [base.min, base.max] = props.rows;
       if (props.items) base.items = renderChoiceItems(props.items);
       if (props.pickStyle) base.ps = props.pickStyle;
       if (props.submitLabel) base.sl = props.submitLabel;

@@ -246,7 +246,7 @@ struct MUChromeDefaults {
     private(set) var kids: [MUNodeView] = []
     private var behind: [MUNodeView] = []
     private var front: [MUNodeView] = []
-    private var allKids: [MUNodeView] = []
+    private(set) var allKids: [MUNodeView] = []
     private var layerFill = true
     private var layerAlign: (CGFloat, CGFloat) = (0.5, 0.5)
 
@@ -773,7 +773,7 @@ struct MUChromeDefaults {
             }
             if let label = n.a11yLabel, !label.isEmpty { words.append(label) }
             else if case .text(let text) = n.kind {
-                if text.selectable == true { return false }
+                if text.selectable == true || text.hasLinks { return false }
                 let value = text.renderedString
                 if !value.isEmpty { words.append(value) }
             } else {

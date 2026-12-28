@@ -25,6 +25,8 @@ struct CatalystRequest: Decodable {
     let strings: [String: String]?
     /// The app's look as data (runner.mjs reads it from the web renderer's tokens and the schema's icon table).
     let theme: Theme?
+    /// Or the colours a bundle brings itself (`createMatchBundle({ theme })`), put together as `MUTheme.bundle` does in an app.
+    let bundleTheme: [String: [String: String]]?
 
     struct Theme: Decodable {
         struct Style: Decodable { let size: Double; let weight: Int; let color: String?; let caps: Bool?; let mono: Bool?; let digits: Bool? }
@@ -411,7 +413,7 @@ final class CatalystScreenView: UIView {
             while end < r.items.count, end - next < 24, tall < 16000, dark(r.items[end], r) == isDark {
                 CatalystAudit.start()
                 let host = CatalystScreenView(screen: r.items[end].screen, dark: isDark, theme: isDark ? night : light,
-                                              background: UIColor(css: (isDark ? r.theme?.dark : r.theme?.light)?["bg"]))
+                                              background: UIColor(css: (isDark ? r.theme?.dark : r.theme?.light)?["bg"] ?? r.bundleTheme?[isDark ? "dark" : "light"]?["background"]))
                 host.overrideUserInterfaceStyle = style
                 host.semanticContentAttribute = r.rtl == true ? .forceRightToLeft : .unspecified
                 window.rootViewController?.view.addSubview(host)
@@ -453,7 +455,7 @@ final class CatalystScreenView: UIView {
     /// The theme for one scheme: the app's, sent as data and put together as an app's own bridge does; else the engine's.
     private func look(_ r: CatalystRequest, dark: Bool) -> MUTheme {
         MU.invalidateMetrics()
-        let theme = MUTheme()
+        let theme = r.bundleTheme.flatMap(MUTheme.bundle) ?? MUTheme()
         let big = r.big == true
         theme.scalesText = big
         if let t = r.theme {

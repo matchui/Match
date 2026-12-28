@@ -44,6 +44,7 @@ pass, and a bundle that throws is quarantined. Phones refresh the manifest in th
   refuses the whole value.
 - **Screen chrome is declared, hosts draw it:** \`<Screen title titleMode toolbar onBack search
   onRefresh tabs tab onTab pages head foot lead dialog sheet barOver>\`. See [NATIVE_UX.md](NATIVE_UX.md).
+- **The header and the composer float.** They go in `title`/`toolbar`, `head` and `foot`, never in a stack beside the `<Scroll>` (`floating-chrome` fails the build). See [Header and composer float](NATIVE_UX.md#header-and-composer-float).
 - **Routine success** updates the affected value in the current view. Keep the same `pages` and `sheet` and test both on success and Undo. See [Feedback after an action](NATIVE_UX.md#feedback-after-an-action).
 - **Inspect a selection over its collection** with `<Screen sheet={selected ? <Sheet id="detail" detents={['large']} onDismiss={close}>…</Sheet> : null}>`. Connect the trailing Close button to the same handler. See [Full-height detail sheets](NATIVE_UX.md#full-height-detail-sheets).
 - **More than one page: `usePages`**, never a `page` state that picks the body (`match jsx` refuses it, `page-swap`): `const nav = usePages<{ trail: { id: string } }>()`, `<Screen pages={nav.pages({ trail: (at, { id }) => <Page {...at} title={…}>…</Page> })}>`, `nav.push('trail', { id })`. See [NATIVE_UX.md](NATIVE_UX.md#navigation-tabs--transitions).
@@ -92,8 +93,10 @@ All fields are optional.
 
 | Surface | API |
 |---|---|
-| `Text`, span | `font="sans\|serif\|rounded\|mono\|<family>"`, `italic`, `tracking` (pt), `casing="upper\|lower"`; `leading` (line-height multiplier) on `Text`; spans add `bg`, `radius`, `underline`, `strike`. Custom font files are copied from the app's fonts directory; use the font file basename / family name in `font`. |
+| `Text`, span | `font="sans\|serif\|rounded\|mono\|<family>"`, `italic`, `tracking` (pt), `casing="upper\|lower"`; `leading` (line-height multiplier) on `Text`; spans add `bg`, `radius`, `underline`, `strike`. A span without a `size`, `fontWeight` or `style` takes the `Text`'s. A span with `onTap` is a link inside the sentence; ask `canDraw("text.links")` when older engines must offer another way. Custom font files are copied from the app's fonts directory; use the font file basename / family name in `font`. |
 | Time | `useEffect(fn, deps?)`, `useInterval(ms \| null, fn)`, `useTimeout(ms \| null, fn)`, `useNow()`, `useEvent(name, fn)`, `useViewport()`. Hosts drive the deterministic session clock with `advance(ms)` / `nextTimerMs()`; events enter through `session.event(json)`. |
+| `Input multiline` | `rows={[fewest, most]}`: the field starts at the fewest lines, grows as text is typed, and scrolls past the most. |
+| `Row` | `valign="stretch"`: every child is as tall as the row, for cards of one height or a bar beside a quote; `<Divider vertical fill />` spans such a row. |
 | Layout | `opacity`, `rotate` (degrees), `scale`, `clip`, `z` on stack/card/box/row/text/image nodes. `layer="behind" \| "front"` removes a child from normal layout and draws it in the parent's bounds behind/in front of its siblings. |
 | Image | `fill` (or `w="fill"`) takes the proposed width and derives height from `ratio`, `h`, or intrinsic aspect. |
 | Screen | `bleed` drops the host body horizontal padding; `scheme="light" \| "dark" \| "system"`; `back` is a fixed full-bleed node behind all content; `fit` disables scrolling and fills the viewport so flex children can expand. `Sheet bleed` drops sheet padding. |
@@ -197,6 +200,11 @@ The kit is pure JSX composition over primitives and hooks. Use core when behavio
 - `SectionHead` — section title with optional trailing action.
 
 Every kit component exposes color overrides and defaults to `kitColors` (`ink`, `muted`, `surface`, `active`, `border`, `accent`).
+
+## `match-jsx/markdown`
+
+`packages/markdown` draws Markdown with native text, tables and code. `<Markdown source={text} streaming={busy} />` is
+all a chat needs; [its README](../packages/markdown/README.md) lists the props and what it reads.
 
 ## Canvas
 

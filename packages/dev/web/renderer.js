@@ -1002,7 +1002,7 @@ export function renderMatchScreen(
         e.style.flexDirection = 'row'
         const gap = n.gap ?? 0
         if (gap >= 0) e.style.gap = gap + 'px'
-        const vaMap = { top: 'flex-start', center: 'center', bottom: 'flex-end', baseline: 'baseline' }
+        const vaMap = { top: 'flex-start', center: 'center', bottom: 'flex-end', baseline: 'baseline', stretch: 'stretch' }
         e.style.alignItems = vaMap[n.va] || 'center'
         const jMap = { start: 'flex-start', center: 'center', end: 'flex-end', between: 'space-between', around: 'space-around' }
         if (n.justify && jMap[n.justify]) e.style.justifyContent = jMap[n.justify]
@@ -1041,6 +1041,11 @@ export function renderMatchScreen(
           for (const sp of n.spans) {
             const sEl = el('span', sp.s ? `m-t-${sp.s}` : '', fmt.textOf(sp))
             styleTextEl(sEl, sp, n.tone)
+            if (sp.a) {
+              sEl.style.cursor = 'pointer'
+              sEl.setAttribute('role', 'link')
+              sEl.onclick = (ev) => { ev.stopPropagation(); ctx.onTap(sp.a, '') }
+            }
             e.append(sEl)
           }
         } else {
@@ -1288,7 +1293,10 @@ export function renderMatchScreen(
         const box = el('div', 'm-input-box' + (multiline ? ' m-input-multi' : '') + (n.off ? ' m-off' : ''))
         const inp = el(multiline ? 'textarea' : 'input', 'm-input-el')
         if (!multiline) inp.type = n.kind === 'password' ? 'password' : (n.kind === 'number' ? 'number' : (n.kind === 'email' ? 'email' : (n.kind === 'url' ? 'url' : (n.kind === 'phone' ? 'tel' : (n.kind === 'search' ? 'search' : 'text')))))
-        else inp.rows = 3
+        else {
+          inp.rows = n.min ?? 3
+          if (n.min !== undefined) box.style.minHeight = '0'
+        }
         inp.value = n.v ?? ''
         if (n.ph) inp.placeholder = fmt.textOf(n.ph)
         if (n.off) inp.disabled = true

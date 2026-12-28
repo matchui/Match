@@ -146,6 +146,8 @@ data class MatchText(
     val args: List<MatchTextArg>? = null,
     /** Template to use when the app has no string for `key`. */
     val fallback: String? = null,
+    /** A span's own tap: its words are a link inside the text. */
+    val action: String? = null,
 ) {
     val renderedString: String
         get() {

@@ -627,6 +627,8 @@ export interface TextSpan extends TypeProps {
   radius?: EdgeInsets4;
   underline?: boolean;
   strike?: boolean;
+  /** Makes these words a link inside the text (gate on `canDraw('text.links')`; an older engine draws them untappable). */
+  onTap?: () => void;
 }
 
 export const Text = 'text' as unknown as <K extends Key>(props: VisualProps & TypeProps & {
@@ -802,6 +804,9 @@ export const Input = 'input' as unknown as Primitive<VisualProps & {
   min?: number;
   max?: number;
   step?: number;
+  /** `kind="multiline"`: the fewest and the most lines the field is tall; past the most it scrolls. `[1, 6]` is a
+   *  chat's composer. Three to eight without it. */
+  rows?: readonly [fewest: number, most: number];
   items?: ChoiceItemSpec[];
   pickStyle?: PickerStyle;
   submitLabel?: SubmitLabel;
@@ -1016,6 +1021,8 @@ export const Spacer = 'spacer' as unknown as Primitive<Record<string, never>>;
 export const Divider = 'divider' as unknown as Primitive<{
   /** Draw a vertical hairline inside a `Row` instead of a horizontal hairline. */
   vertical?: boolean;
+  /** With `vertical`: as tall as its `<Row valign="stretch">` instead of 24 pt. */
+  fill?: boolean;
 }>;
 
 // --- High-level Expressive & Liquid Glass Kit --------------------------------

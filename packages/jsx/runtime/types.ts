@@ -14,7 +14,8 @@ export type Tone =
   | 'orange';
 
 export type Align = 'leading' | 'center' | 'trailing';
-export type VAlign = 'top' | 'center' | 'bottom' | 'baseline';
+/** `stretch`: every child is as tall as the row (cards of one height, a bar beside a quote). */
+export type VAlign = 'top' | 'center' | 'bottom' | 'baseline' | 'stretch';
 export type Surface = 'default' | 'glass' | 'glass-dark' | 'glass-tint' | 'elevated' | 'inset' | 'solid' | 'soft' | 'line';
 export type Justify = 'start' | 'center' | 'end' | 'between' | 'around';
 export type ChartKind = 'bar' | 'ring' | 'line' | 'area' | 'bars' | 'pie' | 'donut';

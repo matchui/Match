@@ -376,7 +376,7 @@ class MVInputContent(host: MVNodeView) : MVContent(host) {
         }
         f.imeOptions = if (kind == "search") EditorInfo.IME_ACTION_SEARCH else EditorInfo.IME_ACTION_DONE
         f.minLines = 1
-        if (multiline) { f.maxLines = 6; f.gravity = android.view.Gravity.TOP or android.view.Gravity.START }
+        if (multiline) { f.maxLines = inp.max?.toInt() ?: 6; f.gravity = android.view.Gravity.TOP or android.view.Gravity.START }
         else { f.maxLines = 1; f.gravity = android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.START }
         f.textSize = look.fontSize
         f.includeFontPadding = false
@@ -393,7 +393,7 @@ class MVInputContent(host: MVNodeView) : MVContent(host) {
         if (border != null) fieldBg.setStroke(max(1, MV.dp(1f).toInt()), border) else fieldBg.setStroke(0, Color.TRANSPARENT)
         f.background = fieldBg
         // Compose's minLines = 3 field is three font sizes tall plus its padding (heightInLines), not three line heights.
-        f.minimumHeight = (if (multiline) MV.sp(look.fontSize) * 3 + 2 * pv else MV.dp(look.minHeight)).toInt()
+        f.minimumHeight = (if (multiline) MV.sp(look.fontSize) * (inp.min ?: 3.0).toFloat() + 2 * pv else MV.dp(look.minHeight)).toInt()
         f.isEnabled = !off
         // Controlled: the wire value wins only when it differs from what is typed (compose's draft).
         val v = inp.value ?: ""

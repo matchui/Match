@@ -52,6 +52,8 @@ public struct MatchText: Codable, Equatable, Hashable, Sendable {
     public let args: [MatchTextArg]?
     /// Template to use when the app has no string for `key`.
     public let fallback: String?
+    /// A span's own tap: its words are a link inside the text.
+    public let action: String?
 
     public init(
         key: String? = nil,
@@ -84,8 +86,10 @@ public struct MatchText: Codable, Equatable, Hashable, Sendable {
         marquee: Bool? = nil,
         num: [Double]? = nil,
         args: [MatchTextArg]? = nil,
-        fallback: String? = nil
+        fallback: String? = nil,
+        action: String? = nil
     ) {
+        self.action = action
         self.key = key; self.literal = literal; self.spans = spans; self.style = style
         self.tone = tone; self.color = color; self.align = align; self.maxLines = maxLines
         self.size = size; self.weight = weight; self.mono = mono; self.fontFamily = fontFamily
@@ -100,12 +104,15 @@ public struct MatchText: Codable, Equatable, Hashable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case key = "k", literal = "v", spans, style = "s", tone, color, align, maxLines = "ml", size = "sz", weight = "wt", mono, fontFamily = "ff", italic = "it", tracking = "tk", leading = "ld", casing = "cs", background = "bg", radius = "r", underline = "ul", strike = "st", contentTransition = "ct", minScale = "ms", selectable = "sel", markdown = "md", timer = "tm", timerStyle = "ts", gradient = "gr", marquee = "mq"
-        case num = "n", args, fallback = "d"
+        case num = "n", args, fallback = "d", action = "a"
     }
 
     /// The app's words for a text that names a catalog key or a number instead of carrying a literal
     /// (its language, plural rules and units). Set once at launch, on the main thread; nil shows the key.
     public nonisolated(unsafe) static var resolver: ((MatchText) -> String)?
+
+    /// Some of its words are a link.
+    public var hasLinks: Bool { spans?.contains { $0.action != nil } == true }
 
     public var renderedString: String {
         if num != nil, let r = MatchText.resolver { return r(self) }

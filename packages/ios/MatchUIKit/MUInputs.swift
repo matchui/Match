@@ -423,9 +423,11 @@ final class MUInputContent: MUContent, UITextFieldDelegate, UITextViewDelegate, 
         case is MUSlideConfirm: return CGSize(width: w ?? 320, height: MUSlideConfirm.height)
         case let t as UITextView:
             let width = w ?? 240
-            let lh = t.font?.lineHeight ?? 20
+            let lh = t.font?.lineHeight ?? 20, pad = t.textContainerInset.top + t.textContainerInset.bottom
             let fit = t.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
-            return CGSize(width: width, height: min(max(fit, lh * 3 + 24), lh * 8 + 24))
+            // `rows`: the fewest and the most lines.
+            let low = ceil(lh * CGFloat(input?.min ?? 3) + pad), high = ceil(lh * CGFloat(input?.max ?? 8) + pad)
+            return CGSize(width: width, height: min(max(ceil(fit), low), max(low, high)))
         case let f as MUField:
             return CGSize(width: w ?? 240, height: ceil((f.font?.lineHeight ?? 20) + 2 * (MU.theme.inputLook?.padV ?? 12)))
         case is UISegmentedControl: return CGSize(width: w ?? c.intrinsicContentSize.width, height: c.intrinsicContentSize.height)
@@ -488,6 +490,11 @@ final class MUInputContent: MUContent, UITextFieldDelegate, UITextViewDelegate, 
             c.frame = CGRect(x: rect.maxX - cs.width, y: rect.midY - cs.height / 2, width: cs.width, height: cs.height)
         } else {
             c.frame = rect
+        }
+        if let t = c as? UITextView {
+            // Past its most lines the field keeps its height and scrolls; until then the page does.
+            let scrolls = t.bounds.height > 0 && t.sizeThatFits(CGSize(width: t.bounds.width, height: .greatestFiniteMagnitude)).height > t.bounds.height + 1
+            if t.isScrollEnabled != scrolls { t.isScrollEnabled = scrolls }
         }
         if let t = c as? UITextView, let ph = placeholder {
             // Where the text starts, and wrapped like the text (a long placeholder is not cut to one line).
