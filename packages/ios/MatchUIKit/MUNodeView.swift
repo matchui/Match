@@ -172,6 +172,8 @@ enum MUKind {
     var kidsParent: UIView { host }
     /// Distance from the content's top to its first text baseline.
     func firstBaseline() -> CGFloat? { nil }
+    /// Distance from the content's bottom up to the middle of its last line, for a field that grows with its words.
+    func lastLineMiddle() -> CGFloat? { nil }
     /// Chart nodes reuse "bg" for the track colour, so they take no surface chrome (same as the SwiftUI renderer).
     var ignoresSurface: Bool { false }
     var chrome: MUChromeDefaults { MUChromeDefaults() }
@@ -950,6 +952,8 @@ struct MUChromeDefaults {
         if let b = content.firstBaseline() { return padT + b }
         return size.height
     }
+
+    func lastLineMiddle() -> CGFloat? { content.lastLineMiddle().map { $0 + padB } }
 
     // MARK: place
 

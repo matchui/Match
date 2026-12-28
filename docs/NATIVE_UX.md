@@ -140,7 +140,15 @@ that turn into a field. Same features, one glance, no scrolling for a normal sal
 - Fix every warning of `match jsx`. The rules in the table print on each build and in `match ux-audit`;
   a deliberate exception takes a `match-ignore` comment (below) on the element, or on the first element
   of the body for a rule about the whole screen.
+- Run `match ux-audit`: **off-centre** measures the native boxes and names a button or field that sits 1 to 8 pt above
+  or below the middle of a one-line row. Give the fixtures a case for each state of a composer (empty, one line,
+  several lines, busy).
 - Then put it on a phone and ask for shakes. Expect a round about efficiency, not one about looking native.
+
+**What the engine does for you (iOS).** Beside a field that grows, a `<Row valign="bottom">` keeps its buttons level
+with the last line. A tap beside the fields, or a swipe down on the foot, puts the keyboard away. A sheet with no
+`bg` and a detent below `large` is drawn in the system's glass, so leave `bg` out to let the page show through; a
+short list needs no `title`, only the grabber.
 
 **What the engine does for you.** A `Sheet`'s main action goes in its `foot`: it stays at the bottom, above the
 keyboard, while the body scrolls. A tone the theme leaves out is written darker in light mode, so `amber` or
