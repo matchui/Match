@@ -293,7 +293,8 @@ Rules:
   `selectionMode: .selectOne`, which the system draws on its own glass; a custom segmented view is not.
 - In a Match screen the build refuses both **(`match jsx`, `match ux-audit`: glass-on-glass)**: a glass surface
   in `toolbar`, and clear glass inside another glass surface. The bar draws the glass, and puts neighbouring items in
-  one capsule, so a name among the `trail` buttons reads as one more button. A page's name goes in `title`.
+  one capsule, so a name among the `trail` buttons reads as one more button. A page's name goes in `title`; with its picture, as a
+  plain `<Row>` in `toolbar.lead`, which iPhone puts on a capsule of its own beside the back button.
   `glass-prominent`, a tinted main action, may sit on glass.
 - Sidebars are flush with the window edge unless the design explicitly asks for a floating one.
 

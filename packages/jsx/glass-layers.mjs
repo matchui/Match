@@ -20,7 +20,7 @@ export function glassIssues(screen) {
     if (!n || typeof n !== 'object') return;
     const glass = isGlass(n);
     if (glass && on) out.add(on === 'bar'
-      ? `${name(n)} draws glass inside the toolbar, which is glass already. Put a name in \`title\`; make an action a plain <Button>.`
+      ? `${name(n)} draws glass inside the toolbar, which is glass already. Put a name in \`title\`, or without a surface in \`toolbar.lead\`; make an action a plain <Button>.`
       : `${name(n)} draws glass on glass. Keep the outer layer and make the inner one plain (\`style="plain"\`, or no \`surface\`).`);
     for (const c of list(n.c)) visit(c, glass ? 'glass' : on);
   };

@@ -606,10 +606,23 @@ struct MUPageSpec: Equatable {
             box.widthAnchor.constraint(equalToConstant: s.width).isActive = true
             box.heightAnchor.constraint(equalToConstant: s.height).isActive = true
             let item = UIBarButtonItem(customView: box)
-            // One layer: an item that brings glass of its own stands apart from the bar's, not inside it.
-            if #available(iOS 26.0, *), v.node.surface?.hasPrefix("glass") == true { item.hidesSharedBackground = true }
+            if #available(iOS 26.0, *) {
+                // One layer: an item that brings glass of its own stands apart from the bar's, not inside it.
+                if v.node.surface?.hasPrefix("glass") == true { item.hidesSharedBackground = true }
+                // A name is not one of the buttons beside it: it gets a capsule of its own.
+                else if !hasAction(v) { item.sharesBackground = false }
+            }
             return item
         }
+    }
+
+    private static func hasAction(_ view: UIView) -> Bool {
+        if view is UIControl { return true }
+        if let n = (view as? MUNodeView)?.node {
+            if n.tap != nil { return true }
+            if case .button = n.kind { return true }
+        }
+        return view.subviews.contains(where: hasAction)
     }
 
     /// `barOver` (wire `bo`): the bar floats over the content, transparent at the scroll edge,
