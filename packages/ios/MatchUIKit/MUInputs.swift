@@ -491,8 +491,16 @@ final class MUInputContent: MUContent, UITextFieldDelegate, UITextViewDelegate, 
             let cs = controlSize(nil)
             l.frame = CGRect(x: rect.minX, y: rect.midY - ls.height / 2, width: max(0, rect.width - cs.width - 8), height: ls.height)
             c.frame = CGRect(x: rect.maxX - cs.width, y: rect.midY - cs.height / 2, width: cs.width, height: cs.height)
+        } else if c is UITextView, rect.height > inner.height {
+            // The app gave it less room than its fewest lines: it keeps to that, or the words start above the box.
+            c.frame = CGRect(x: rect.minX, y: inner.minY, width: rect.width, height: inner.height)
         } else {
             c.frame = rect
+        }
+        if let t = c as? UITextView {
+            // Past its most lines the field keeps its height and scrolls; until then the page does.
+            let scrolls = t.bounds.height > 0 && t.sizeThatFits(CGSize(width: t.bounds.width, height: .greatestFiniteMagnitude)).height > t.bounds.height + 1
+            if t.isScrollEnabled != scrolls { t.isScrollEnabled = scrolls }
         }
         if let t = c as? UITextView, let ph = placeholder {
             // Where the text starts, and wrapped like the text (a long placeholder is not cut to one line).
