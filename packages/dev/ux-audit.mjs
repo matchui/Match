@@ -338,11 +338,15 @@ async function runCli() {
       : [{ name: 'default', facts: {} }];
 
     const allowed = !!cfg.raw.pageSwap?.[id];
-    const { swaps, shifts, replacements, floating } = auditInteractions(bundle, cases);
+    const { swaps, shifts, replacements, floating, glass } = auditInteractions(bundle, cases);
     const fixedBar = !!cfg.raw.floatingChrome?.[id];
     for (const issue of floating) {
       console.log(`\n${id}\n  ${fixedBar ? 'WARN' : 'FAIL'} [floating-chrome] ${issue}`);
       if (fixedBar) totalWarnings++; else totalErrors++;
+    }
+    for (const issue of glass) {
+      console.log(`\n${id}\n  FAIL [glass-on-glass] ${issue}`);
+      totalErrors++;
     }
     for (const issue of replacements) {
       console.log(`\n${id}\n  FAIL [live-input-replaced] ${issue}`);

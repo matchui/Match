@@ -605,7 +605,10 @@ struct MUPageSpec: Equatable {
             v.place(CGRect(origin: .zero, size: s))
             box.widthAnchor.constraint(equalToConstant: s.width).isActive = true
             box.heightAnchor.constraint(equalToConstant: s.height).isActive = true
-            return UIBarButtonItem(customView: box)
+            let item = UIBarButtonItem(customView: box)
+            // One layer: an item that brings glass of its own stands apart from the bar's, not inside it.
+            if #available(iOS 26.0, *), v.node.surface?.hasPrefix("glass") == true { item.hidesSharedBackground = true }
+            return item
         }
     }
 
