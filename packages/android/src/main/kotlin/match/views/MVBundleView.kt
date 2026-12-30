@@ -96,7 +96,18 @@ class MVBundleView(
         data.sent(json)
     }
 
-    private fun env() = session.config("env", MVTheme.Env.json(context, locale = locale))
+    /** How much of this view the keyboard covers, in dp. */
+    private var keyboard = 0
+
+    private fun env() = session.config("env", MVTheme.Env.json(context, locale = locale, keyboard = keyboard))
+
+    override fun onApplyWindowInsets(insets: android.view.WindowInsets): android.view.WindowInsets {
+        val all = androidx.core.view.WindowInsetsCompat.toWindowInsetsCompat(insets, this)
+        val now = (all.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime()).bottom / resources.displayMetrics.density).toInt()
+        // after this pass: a screen drawn from inside it would ask for a layout that is already under way
+        if (now != keyboard) { keyboard = now; post { if (!closed) guarded { env(); if (shown) settle() } } }
+        return super.onApplyWindowInsets(insets)
+    }
 
     fun give(factsJson: String) {
         if (closed || factsJson == facts) return

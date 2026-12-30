@@ -282,6 +282,8 @@ class MVInputContent(host: MVNodeView) : MVContent(host) {
     private var minV = 0f
     private var maxV = 100f
     private var liveSlider = false
+    /** The height the screen asks for (`<Input h>`), in px: the field is then just that tall, whatever its kind. */
+    private var asked: Float? = null
     private var fieldBg = android.graphics.drawable.GradientDrawable()
 
     override val greedyW: Boolean get() = true
@@ -393,7 +395,8 @@ class MVInputContent(host: MVNodeView) : MVContent(host) {
         if (border != null) fieldBg.setStroke(max(1, MV.dp(1f).toInt()), border) else fieldBg.setStroke(0, Color.TRANSPARENT)
         f.background = fieldBg
         // Compose's minLines = 3 field is three font sizes tall plus its padding (heightInLines), not three line heights.
-        f.minimumHeight = (if (multiline) MV.sp(look.fontSize) * 3 + 2 * pv else MV.dp(look.minHeight)).toInt()
+        asked = node.h?.let { MV.dp(it.toFloat()) }
+        f.minimumHeight = (if (asked != null) 0f else if (multiline) MV.sp(look.fontSize) * 3 + 2 * pv else MV.dp(look.minHeight)).toInt()
         f.isEnabled = !off
         // Controlled: the wire value wins only when it differs from what is typed (compose's draft).
         val v = inp.value ?: ""
@@ -421,7 +424,8 @@ class MVInputContent(host: MVNodeView) : MVContent(host) {
 
     private fun fieldHeight(w: Float): Float {
         val f = field ?: return 0f
-        f.measure(View.MeasureSpec.makeMeasureSpec(max(1, w.toInt()), View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        f.measure(View.MeasureSpec.makeMeasureSpec(max(1, w.toInt()), View.MeasureSpec.EXACTLY),
+            asked?.let { View.MeasureSpec.makeMeasureSpec(max(1, it.toInt()), View.MeasureSpec.EXACTLY) } ?: View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
         return f.measuredHeight.toFloat()
     }
 

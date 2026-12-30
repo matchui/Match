@@ -254,7 +254,7 @@ class MVNodeView(context: Context, var node: MatchNode, var env: MVEnv, val ctx:
                 "soft" -> fill = (MV.tone(ctx.theme, n.tone) ?: MV.tone(ctx.theme, "ink") ?: 0).let { if (it == 0) android.graphics.Color.argb(36, 128, 128, 128) else alpha(it, 0.14f) }
                 // glass-tint: the tone colour at the theme's glassTintAlpha (glass itself stays raised@0.72 for now).
                 "glass-tint" -> fill = (MV.color(ctx.theme, bgc) ?: MV.tone(ctx.theme, n.tone) ?: ctx.theme.tint)?.let { alpha(it, ctx.theme.glassTintAlpha) }
-                "glass", "glass-dark" -> fill = ctx.theme.surfaces["raised"]?.let { alpha(it, 0.72f) }
+                "glass", "glass-dark" -> fill = ctx.theme.surfaces["raised"]?.let { alpha(it, 0.94f) } // nothing is blurred behind it here: any thinner and words over a picture can not be read
                 "inset" -> fill = ctx.theme.surfaces["raised"]?.let { alpha(it, 0.6f) }
                 "line" -> fill = MV.tone(ctx.theme, "line") ?: android.graphics.Color.argb(36, 128, 128, 128)
                 "elevated", "default" -> fill = ctx.theme.surfaces["raised"]

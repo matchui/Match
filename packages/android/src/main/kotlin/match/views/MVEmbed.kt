@@ -85,12 +85,12 @@ class MVTheme {
 
     /** Encodes Android's configuration as Match's `env` JSON (`useEnv()`). */
     object Env {
-        fun json(context: android.content.Context, top: Int = 0, bottom: Int = 0, locale: String = "en"): String {
+        fun json(context: android.content.Context, top: Int = 0, bottom: Int = 0, locale: String = "en", keyboard: Int = 0): String {
             val config = context.resources.configuration
             val motionOff = android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
             val dark = (config.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
             return org.json.JSONObject()
-                .put("w", config.screenWidthDp).put("h", config.screenHeightDp).put("top", top).put("bottom", bottom)
+                .put("w", config.screenWidthDp).put("h", config.screenHeightDp).put("top", top).put("bottom", bottom).put("keyboard", keyboard)
                 .put("scheme", if (dark) "dark" else "light")
                 .put("dynamicType", dynamicType(config.fontScale))
                 .put("reduceMotion", motionOff)

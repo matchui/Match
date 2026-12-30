@@ -286,6 +286,7 @@ public final class MUAppModel {
     public func setEnv(
         size: CGSize,
         safeArea: UIEdgeInsets,
+        keyboard: CGFloat = 0,
         fold: CGRect? = nil,
         dark: Bool,
         dynamicType: String,
@@ -299,6 +300,7 @@ public final class MUAppModel {
             "bottom": Double(safeArea.bottom),
             "left": Double(safeArea.left),
             "right": Double(safeArea.right),
+            "keyboard": Double(keyboard),
             "scheme": dark ? "dark" : "light",
             "dynamicType": dynamicType,
             "reduceMotion": reduceMotion,

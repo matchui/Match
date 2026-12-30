@@ -173,6 +173,9 @@ export interface MatchEnv {
   /** Where the crease of a partly folded iPhone Duo crosses the screen; null when flat, closed, or no foldable.
    *  Taller than wide: it divides left from right. Nothing to read or tap belongs on it. */
   fold: { x: number; y: number; w: number; h: number } | null;
+  /** How much of the height the keyboard covers now, 0 while it is away: what a page can spare makes room for what is
+   *  being typed. The host keeps the foot and the content above the keyboard by itself. */
+  keyboard: number;
   scheme: 'light' | 'dark';
   dynamicType: string;
   reduceMotion: boolean;

@@ -55,7 +55,8 @@ struct MUPageSpec: Equatable {
         p.scrollStep = max(1, s.scrollStep ?? 16)
         p.barOver = s.barOver
         p.customBackground = customBackground
-        p.inlineTitleOnly = !(s.layout == "form" || s.layout == "list" || s.fit == true || s.layout == "fit")
+        // a scrolling page keeps its title in the bar unless it asks for a large one by name
+        p.inlineTitleOnly = s.titleMode != "large" && !(s.layout == "form" || s.layout == "list" || s.fit == true || s.layout == "fit")
         if customBackground && !backgroundScrollable { p.mode = .pinned } else if s.layout == "form" { p.mode = .form } else if s.layout == "list" { p.mode = .list } else if s.fit == true || s.layout == "fit" { p.mode = .fit }
         return p
     }
@@ -788,6 +789,14 @@ private extension UIView {
         let t = sheet.title?.renderedString ?? ""
         titleLabel.text = t
         titleLabel.isHidden = t.isEmpty
+        // a cover that bleeds is laid out from the top edge by its screen (`useEnv()` has the insets): the system adds nothing
+        let edge = sheet.cover == true && sheet.bleed == true
+        scroll.contentInsetAdjustmentBehavior = edge ? .never : .automatic
+        scroll.alwaysBounceVertical = !edge
+        if #available(iOS 26.0, *) {
+            scroll.topEdgeEffect.isHidden = edge
+            scroll.bottomEdgeEffect.isHidden = edge
+        }
         column.set(sheet.body)
         footCol.set(sheet.foot)
         isModalInPresentation = sheet.dismissDisabled == true
@@ -933,6 +942,8 @@ private extension UIView {
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(becameActive), name: UIApplication.didBecomeActiveNotification, object: nil)
         nc.addObserver(self, selector: #selector(resignedActive), name: UIApplication.willResignActiveNotification, object: nil)
+        nc.addObserver(self, selector: #selector(keyboardMoved(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        nc.addObserver(self, selector: #selector(keyboardMoved(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
         applyScheme()
         modelChanged()
     }
@@ -981,6 +992,20 @@ private extension UIView {
         return nil
     }
 
+    /// How much of this view the keyboard covers.
+    private var keyboard: CGFloat = 0
+    @objc private func keyboardMoved(_ n: Notification) {
+        guard let window = view.window else { return }
+        var covered: CGFloat = 0
+        if n.name != UIResponder.keyboardWillHideNotification, let end = (n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue {
+            let frame = view.convert(end, from: window.screen.coordinateSpace)
+            if frame.intersects(view.bounds) { covered = max(0, view.bounds.maxY - frame.minY) }
+        }
+        guard covered != keyboard else { return }
+        keyboard = covered
+        reportEnv()
+    }
+
     private func reportEnv() {
         let size = view.bounds.size
         guard size.width > 0 else { return }
@@ -988,10 +1013,10 @@ private extension UIView {
         let dark = traitCollection.userInterfaceStyle != .light
         let regular = traitCollection.horizontalSizeClass == .regular
         let safe = UIEdgeInsets(top: view.safeAreaInsets.top, left: sides.left, bottom: view.safeAreaInsets.bottom, right: sides.right)
-        let key = "\(size)|\(safe)|\(String(describing: fold))|\(regular)|\(dark)|\(traitCollection.preferredContentSizeCategory.rawValue)"
+        let key = "\(size)|\(safe)|\(String(describing: fold))|\(regular)|\(dark)|\(keyboard)|\(traitCollection.preferredContentSizeCategory.rawValue)"
         guard key != envKey else { return }
         envKey = key
-        model.setEnv(size: size, safeArea: safe, fold: fold, dark: dark,
+        model.setEnv(size: size, safeArea: safe, keyboard: keyboard, fold: fold, dark: dark,
                      dynamicType: MatchEnv.dynamicTypeName(traitCollection.preferredContentSizeCategory),
                      reduceMotion: UIAccessibility.isReduceMotionEnabled,
                      regular: regular)
