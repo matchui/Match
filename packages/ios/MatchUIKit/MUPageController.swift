@@ -19,6 +19,22 @@ public enum MUSheetDetent {
     }
 }
 
+extension UISheetPresentationController {
+    /// The one place a sheet gets its heights and grabber.
+    /// On a Mac the system shows the sheet in a window of its own and leaves this controller's phone frame, grabber
+    /// included, in the window behind. The dialog covers it until it closes; then the frame slides down by itself.
+    /// A Mac dialog has no heights to drag between, so it gets neither.
+    func mu_setUp(detents: [Detent], grabber: Bool = true, cornerRadius: CGFloat? = nil) {
+        #if targetEnvironment(macCatalyst)
+        prefersGrabberVisible = false
+        #else
+        self.detents = detents.isEmpty ? [.medium(), .large()] : detents
+        prefersGrabberVisible = grabber
+        if let cornerRadius { preferredCornerRadius = cornerRadius }
+        #endif
+    }
+}
+
 public extension MUPageController {
     /// Configures nav-bar title and optional Cancel (leading) / Done (trailing) dismiss buttons.
     @discardableResult
@@ -53,11 +69,12 @@ public extension MUPageController {
         nav.modalPresentationStyle = .pageSheet
         if let sheet = nav.sheetPresentationController {
             let uiDetents = detents.map { $0.uiDetent() }
-            sheet.detents = uiDetents
+            sheet.mu_setUp(detents: uiDetents, grabber: grabber)
+            #if !targetEnvironment(macCatalyst)
             if let idx = selectedIndex, uiDetents.indices.contains(idx) {
                 sheet.selectedDetentIdentifier = uiDetents[idx].identifier
             }
-            sheet.prefersGrabberVisible = grabber
+            #endif
         }
         if let maxTextSize { nav.view.maximumContentSizeCategory = maxTextSize }
         return nav
@@ -387,9 +404,7 @@ open class MUPageController: UIViewController {
         nav.navigationBar.prefersLargeTitles = false
         nav.modalPresentationStyle = .pageSheet
         if let sheet = nav.sheetPresentationController {
-            sheet.detents = detents ?? [.medium(), .large()]
-            sheet.prefersGrabberVisible = grabber
-            if let cornerRadius { sheet.preferredCornerRadius = cornerRadius }
+            sheet.mu_setUp(detents: detents ?? [], grabber: grabber, cornerRadius: cornerRadius)
         }
         return nav
     }

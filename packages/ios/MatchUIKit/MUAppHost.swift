@@ -796,7 +796,11 @@ private extension UIView {
 
     public func configurePresentation() {
         if sheet.cover == true { modalPresentationStyle = .fullScreen; return }
+        #if targetEnvironment(macCatalyst)
+        modalPresentationStyle = .formSheet // as large as what it holds: fitDialog
+        #else
         modalPresentationStyle = .pageSheet
+        #endif
         isModalInPresentation = sheet.dismissDisabled == true
         guard let sp = sheetPresentationController else { return }
         var detents: [UISheetPresentationController.Detent] = []
@@ -809,10 +813,17 @@ private extension UIView {
                 detents.append(.custom(identifier: .init("f\(fr)")) { $0.maximumDetentValue * fr })
             }
         }
-        sp.detents = detents.isEmpty ? [.medium(), .large()] : detents
-        sp.prefersGrabberVisible = true
-        sp.preferredCornerRadius = sheet.cornerRadius.map { CGFloat($0) }
+        sp.mu_setUp(detents: detents, cornerRadius: sheet.cornerRadius.map { CGFloat($0) })
     }
+
+    #if targetEnvironment(macCatalyst)
+    /// The dialog follows its content, up to a height that fits a small window; past that it scrolls.
+    private func fitDialog(_ height: CGFloat) {
+        guard sheet.cover != true else { return }
+        let size = CGSize(width: 520, height: min(max(ceil(height), 160), 680))
+        if preferredContentSize != size { preferredContentSize = size }
+    }
+    #endif
 
     /// From iOS 26 the system draws a sheet below full height in glass, unless something opaque covers it.
     private var systemMaterial: Bool {
@@ -892,6 +903,9 @@ private extension UIView {
             h += footH
         }
         scroll.contentSize = CGSize(width: b.width, height: y + h)
+        #if targetEnvironment(macCatalyst)
+        fitDialog(y + h + safe.top + safe.bottom + (pinned ? footH : 0))
+        #endif
     }
 
     public func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
@@ -1505,7 +1519,7 @@ private extension UIView {
             UIBarButtonItem(title: "Copy", primaryAction: UIAction { [weak tv] _ in UIPasteboard.general.string = tv?.text }),
         ]
         let nav = UINavigationController(rootViewController: vc)
-        nav.sheetPresentationController?.detents = [.medium(), .large()]
+        nav.sheetPresentationController?.mu_setUp(detents: [], grabber: false)
         mu_top.present(nav, animated: true)
     }
     #else

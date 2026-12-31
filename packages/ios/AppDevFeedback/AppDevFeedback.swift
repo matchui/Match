@@ -444,7 +444,9 @@ public enum AppDevFeedback {
         if let sheet = nav.sheetPresentationController {
             sheet.detents = [.medium(), .large()]
             sheet.selectedDetentIdentifier = id == nil ? .medium : .large
+            #if !targetEnvironment(macCatalyst) // on a Mac it lies in the window behind and slides down alone on close
             sheet.prefersGrabberVisible = true
+            #endif
         }
         conversationsNav = nav
         top.present(nav, animated: true)
