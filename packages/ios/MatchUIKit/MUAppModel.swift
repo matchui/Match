@@ -79,6 +79,7 @@ public final class MUAppModel {
             var req = URLRequest(url: endpoint)
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue(Bundle.main.bundleIdentifier, forHTTPHeaderField: "X-Match-App")
             req.httpBody = try? JSONSerialization.data(withJSONObject: ["bundle": bundleName, "message": message])
             URLSession.shared.dataTask(with: req).resume()
         }

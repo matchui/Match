@@ -346,6 +346,13 @@ public final class MatchDevLiveReload {
         }
     }
 
+    /// Names the app, so that another project's dev server refuses it.
+    private static func request(_ url: URL) -> URLRequest {
+        var req = URLRequest(url: url)
+        req.setValue(Bundle.main.bundleIdentifier, forHTTPHeaderField: "X-Match-App")
+        return req
+    }
+
     private static func trimmed(_ s: String) -> String {
         s.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
     }
@@ -359,10 +366,12 @@ public final class MatchDevLiveReload {
             let error: String?
         }
         do {
-            var req = URLRequest(url: eventsURL)
+            var req = Self.request(eventsURL)
             req.timeoutInterval = 3600
             let (bytes, resp) = try await URLSession.shared.bytes(for: req)
-            guard (resp as? HTTPURLResponse)?.statusCode == 200 else { return }
+            let status = (resp as? HTTPURLResponse)?.statusCode
+            if status == 421 { lastError = "This dev server is for another app. Open the link your own project's server prints." }
+            guard status == 200 else { return }
             connected = true
             lastError = nil
             for try await line in bytes.lines {
@@ -389,7 +398,7 @@ public final class MatchDevLiveReload {
             if shas[id] == sha, bundles[id] != nil { continue }
             guard let url = URL(string: "\(base)/bundle/\(id)") else { continue }
             do {
-                let (data, resp) = try await URLSession.shared.data(from: url)
+                let (data, resp) = try await URLSession.shared.data(for: Self.request(url))
                 guard (resp as? HTTPURLResponse)?.statusCode == 200,
                       let code = String(data: data, encoding: .utf8),
                       MatchPatchStore.shared.validate(code, id) else { continue }

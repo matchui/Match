@@ -38,6 +38,11 @@ It takes the folders from `match.config.json` and the link's scheme from the app
 `studio.json`, name the scheme of the debug build as `"scheme"` in `match.config.json`: the bundle id, unless the app passes another one to
 `MatchAppServices.start`.
 
+**One server for one project.** It takes live reload requests and feedback only from the project's own apps: the ids in `studio.json`,
+or `"apps": ["com.example.app"]` in `match.config.json` (which wins; list a debug build's own id there too). Any other app is
+refused with 421, the log says which, and the app keeps the report for its own server. A server that knows no ids warns at start and takes
+every app. Two projects at once need a port each: `--port 4591` for the second, and its own link opened on the phone.
+
 An app that needs more, such as a check of its own before each push, calls the server from a script:
 
 ```js
@@ -50,6 +55,7 @@ startDevServer({
   watch: ['match-screens/screens', 'match-screens/shared', 'match/packages/jsx/runtime'],
   validate: () => checkBundles(root),         // any finding = not pushed
   port: 4590, canvasPort: 4580,
+  apps: ['com.example.myapp'],                // other apps are refused; default: the ids in studio.json
   scheme: 'com.example.myapp',                // or a list, when the two apps differ
   title: 'MyApp',
 });

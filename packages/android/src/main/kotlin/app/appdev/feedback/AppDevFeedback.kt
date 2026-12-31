@@ -2758,7 +2758,8 @@ internal object FeedbackWire {
 
     fun outcome(code: Int): Outcome = when {
         code in 200..299 -> Outcome.SENT
-        code == 429 || code >= 500 -> Outcome.RETRY
+        // 421: another project's dev server; the report waits for this app's own
+        code == 421 || code == 429 || code >= 500 -> Outcome.RETRY
         code in 400..499 -> Outcome.DROP
         else -> Outcome.RETRY
     }

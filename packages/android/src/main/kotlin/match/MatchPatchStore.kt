@@ -283,6 +283,7 @@ object MatchDevLiveReload {
     private fun start(context: Context) {
         if (!allowed) return
         job?.cancel()
+        appId = context.packageName
         val base = serverUrl(context).trim().trimEnd('/')
         onServerChange?.invoke(base)
         job = scope.launch {
@@ -319,10 +320,14 @@ object MatchDevLiveReload {
         if (anyUpdated) MatchPatchStore.changed.value++
     }
 
+    /** Sent with every request, so that another project's dev server refuses this app. */
+    @Volatile private var appId = ""
+
     private fun httpGet(urlStr: String): String? = runCatching {
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             connectTimeout = 2000
             readTimeout = 4000
+            setRequestProperty("X-Match-App", appId)
         }
         try {
             if (conn.responseCode != 200) return null

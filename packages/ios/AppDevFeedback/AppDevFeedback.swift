@@ -310,7 +310,8 @@ public enum AppDevFeedback {
                 }
                 return .sent
             }
-            if code == 429 || code == 408 || code >= 500 || code == 0 { return .retry }
+            // 421: another project's dev server. The report waits for this app's own
+            if code == 421 || code == 429 || code == 408 || code >= 500 || code == 0 { return .retry }
             let message = (try? JSONDecoder().decode(ErrorBody.self, from: data))?.error ?? "HTTP \(code)"
             return .drop(message)
         } catch {
@@ -695,7 +696,9 @@ public enum AppDevFeedback {
         }
     }
 
-    static func deviceInfo(window: UIWindow, view: String) -> Device {
+    /// Without a window (nothing is on screen yet) it tells of the main screen. It never makes one: on Mac Catalyst a window made
+    /// before the app is up ends the app, at every launch after a crash.
+    static func deviceInfo(window: UIWindow?, view: String) -> Device {
         let info = Bundle.main.infoDictionary ?? [:]
         let dev = UIDevice.current
         let wasMonitoring = dev.isBatteryMonitoringEnabled
@@ -703,12 +706,12 @@ public enum AppDevFeedback {
         let level = dev.batteryLevel
         let state = dev.batteryState
         dev.isBatteryMonitoringEnabled = wasMonitoring
-        let screen = window.windowScene?.screen ?? window.screen
+        let screen = window?.windowScene?.screen ?? window?.screen ?? UIScreen.main
         let free = (try? URL(fileURLWithPath: NSHomeDirectory())
             .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
             .volumeAvailableCapacityForImportantUsage
         let (model, simulator) = modelIdentifier()
-        let landscape = window.windowScene?.interfaceOrientation.isLandscape ?? (window.bounds.width > window.bounds.height)
+        let landscape = window?.windowScene?.interfaceOrientation.isLandscape ?? (screen.bounds.width > screen.bounds.height)
         return Device(
             platform: "ios", os: "iOS", osVersion: dev.systemVersion, model: model, simulator: simulator,
             appVersion: info["CFBundleShortVersionString"] as? String, build: info["CFBundleVersion"] as? String,
@@ -716,7 +719,7 @@ public enum AppDevFeedback {
             languages: Array(Locale.preferredLanguages.prefix(3)), timeZone: TimeZone.current.identifier,
             screen: .init(width: Double(screen.bounds.width), height: Double(screen.bounds.height), scale: Double(screen.scale)),
             orientation: landscape ? "landscape" : "portrait",
-            darkMode: window.traitCollection.userInterfaceStyle == .dark,
+            darkMode: (window?.traitCollection ?? screen.traitCollection).userInterfaceStyle == .dark,
             textSize: UIApplication.shared.preferredContentSizeCategory.rawValue,
             lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
             battery: level < 0 ? nil : (Double(level) * 100).rounded() / 100,
@@ -872,7 +875,8 @@ extension AppDevFeedback {
             crashDetails = "[Auto Crash Report] Previous foreground session terminated unexpectedly (possible Swift assertion / SIGTRAP / OOM)."
         }
 
-        if let text = crashDetails { sendQuietly(text, view: "PostCrashLaunch") }
+        // start() may be called before UIApplicationMain (MUApp.run does): the app has to be up before its screen is asked for
+        if let text = crashDetails { DispatchQueue.main.async { sendQuietly(text, view: "PostCrashLaunch") } }
     }
 
     /// Reports something that went wrong without asking the person or showing them anything: `MatchMonitor`'s problems, or
@@ -893,7 +897,7 @@ extension AppDevFeedback {
     private static var problemsSent = 0
 
     private static func sendQuietly(_ text: String, view: String) {
-        let device = deviceInfo(window: keyWindow() ?? UIWindow(), view: view)
+        let device = deviceInfo(window: keyWindow(), view: view)
         let report = Report(
             token: token,
             text: String(text.prefix(4000)),

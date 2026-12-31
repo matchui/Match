@@ -33,6 +33,8 @@ startDevServer({
   buildCmd: [process.execPath, path.join(match, 'bin/match.mjs'), 'jsx'],
   watch: [cfg.screens, path.join(path.dirname(cfg.screens), 'shared'), path.join(match, 'packages/jsx/runtime')],
   port: Number(arg('port') ?? 4590),
+  // "apps" in match.config.json, else studio.json's ids (dev-server.mjs reads them), else the scheme when it is an id
+  apps: cfg.apps ?? (app?.ios?.bundleId || app?.android?.applicationId ? undefined : [cfg.scheme].filter((s) => s?.includes('.'))),
   scheme: [...new Set([ios, android].filter(Boolean))],
   title: app?.name ?? cfg.name ?? 'Match',
 });

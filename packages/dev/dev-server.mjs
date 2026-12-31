@@ -27,6 +27,14 @@ export function liveRevision(source) {
   return crypto.createHash('sha256').update(code).digest('hex').slice(0, 16);
 }
 
+/** The app's ids in its studio.json. */
+function idsOf(root) {
+  const file = path.join(root, 'studio.json');
+  if (!fs.existsSync(file)) return [];
+  const app = JSON.parse(fs.readFileSync(file, 'utf8'));
+  return [...new Set([app.ios?.bundleId, app.android?.applicationId].filter(Boolean))];
+}
+
 /**
  * @param {{
  *   root: string,                 // the app repo; relative paths resolve here
@@ -37,6 +45,8 @@ export function liveRevision(source) {
  *   feedbackDir?: string,         // default <root>/.match-dev/feedback
  *   port?: number,                // default 4590
  *   canvasPort?: number,          // Match Canvas, linked from feedback; default 4580
+ *   apps?: string[],              // the ids (bundle id, application id) of the apps this server is for; default: studio.json's.
+ *                                 // Any other app is refused, for live reload and for feedback. Without ids every app is taken
  *   scheme?: string | string[],   // the app's URL scheme (one for each platform when they differ), to print its deep links
  *   title?: string,               // the feedback board's title
  *   transcribe?: boolean,         // voice notes to text via stt.mjs (default true)
@@ -49,6 +59,18 @@ export function startDevServer(opts) {
   const { buildCmd, watch = [], validate, title = 'Match' } = opts;
   const port = opts.port ?? 4590;
   const canvasPort = opts.canvasPort ?? 4580;
+
+  const apps = opts.apps?.length ? opts.apps : idsOf(root);
+  /** Projects share a Mac and often a port: an app that reaches another project's server must not run its screens or fill its inbox. */
+  const isOurs = (app) => apps.length === 0 || apps.includes(app);
+  const refusedOnce = new Set();
+  function refuse(res, app, what) {
+    const error = `This dev server is for ${title} (${apps.join(', ')}), not ${app || 'an app that does not say its id'}.`;
+    if (what === 'feedback' || !refusedOnce.has(app)) console.warn(`[match-dev-server] refused ${what}: ${error} If it is the same project, add its id to "apps".`);
+    refusedOnce.add(app);
+    res.writeHead(421, { 'content-type': 'application/json; charset=utf-8', 'access-control-allow-origin': '*' });
+    res.end(JSON.stringify({ error }));
+  }
 
   fs.mkdirSync(FEEDBACK_DIR, { recursive: true });
 
@@ -291,11 +313,16 @@ export function startDevServer(opts) {
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || '/', `http://localhost:${port}`);
 
+    // A debug build names itself on every live reload request; browsers and older builds do not, and are let in.
+    const asking = req.headers['x-match-app'];
+    if (asking && !isOurs(asking)) { refuse(res, asking, 'live reload'); return; }
+
     // --- AppDevFeedback local dev receiver (Agentation-style inbox) ---
     if (req.method === 'POST' && /^\/feedback\/v1\/[^/]+$/.test(url.pathname)) {
       try {
         const raw = await readRequestBody(req);
         const body = JSON.parse(raw);
+        if (!isOurs(body.device?.bundleId)) { refuse(res, body.device?.bundleId, 'feedback'); return; }
         const id = `fb_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
         const itemDir = path.join(FEEDBACK_DIR, id);
         fs.mkdirSync(itemDir, { recursive: true });
@@ -504,11 +531,19 @@ export function startDevServer(opts) {
     }
 
     res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({ ok: true, rev, clients: clients.size, lanUrl, screens: Object.keys(shas).length }));
+    res.end(JSON.stringify({ ok: true, title, apps, rev, clients: clients.size, lanUrl, screens: Object.keys(shas).length }));
   });
 
+  server.on('error', async (e) => {
+    if (e.code !== 'EADDRINUSE') throw e;
+    const other = await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(2000) }).then((r) => r.json()).catch(() => null);
+    console.error(`[match-dev-server] port ${port} is taken${other?.title ? ` by the dev server of ${other.title}` : ''}. Give this project a port of its own (match live --port ${port + 1}) and open the link it prints on the phone.`);
+    process.exit(1);
+  });
   server.listen(port, '0.0.0.0', () => {
     console.log(`\n[match-dev-server] listening on 0.0.0.0:${port} (${Object.keys(shas).length} bundles)`);
+    console.log(apps.length ? `  For the app:                ${apps.join(', ')} (others are refused)`
+      : '  WARNING: any app may load these screens and send feedback here: name yours in "apps" (its bundle id and application id)');
     console.log(`  LAN URL (iPhone / Android): ${lanUrl}`);
     console.log(`  Feedback Board (Agentation): ${lanUrl}/feedback`);
     console.log(`  Match Canvas link target:   http://localhost:${canvasPort}`);
