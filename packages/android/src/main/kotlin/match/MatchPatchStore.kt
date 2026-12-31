@@ -260,7 +260,7 @@ object MatchDevLiveReload {
 
     /** Handles the dev server's deep link (printed when it starts). True when the link was one. */
     fun handleDeepLink(context: Context, uri: android.net.Uri?): Boolean {
-        if (uri == null || !allowed || scheme.isEmpty() || uri.scheme != scheme || uri.host != "dev-live-reload") return false
+        if (uri == null || !allowed || scheme.isEmpty() || !uri.scheme.equals(scheme, ignoreCase = true) || uri.host != "dev-live-reload") return false
         if (uri.getQueryParameter("off") == "1") {
             configure(context, enabled = false)
             return true

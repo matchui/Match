@@ -23,10 +23,10 @@ are refused, because nothing checks them.
 
 The generated Swift and Kotlin readers never put a default in place of something missing in silence. An unknown
 command, a missing field, a word that is not in the list: each goes to `MatchContract.onProblem`. Set it once at launch.
-Show it on screen in a debug build, log it in a release:
+Hand it to the monitor, which sends it where crashes and screen errors go ([DEV_SERVER.md](DEV_SERVER.md)):
 
 ```swift
-MatchContract.onProblem = { problem in … }
+MatchContract.onProblem = { MatchMonitor.report("contract", $0) }
 ```
 
 A command with a dot in its name is an app-wide verb and passes.

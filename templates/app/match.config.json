@@ -1,6 +1,7 @@
 {
   "name": "my-app",
   "schemaVersion": 1,
+  "scheme": "com.example.app",
   "schema": "Shared/match-ui-schema.json",
   "screens": "match-screens/screens",
   "bundlesOut": "Shared/match-bundles",

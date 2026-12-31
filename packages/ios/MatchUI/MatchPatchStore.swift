@@ -297,7 +297,7 @@ public final class MatchDevLiveReload {
 
     @discardableResult
     public func handleDeepLink(_ url: URL) -> Bool {
-        guard allowed, !scheme.isEmpty, url.scheme == scheme, url.host == "dev-live-reload" else { return false }
+        guard allowed, !scheme.isEmpty, url.scheme?.lowercased() == scheme.lowercased(), url.host == "dev-live-reload" else { return false }
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         if items.first(where: { $0.name == "off" })?.value == "1" {
             enabled = false

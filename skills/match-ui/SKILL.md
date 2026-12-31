@@ -14,6 +14,8 @@ The app only feeds facts in and performs the commands that come out (share, clip
 
 **Read the app's notes first:** `docs/MATCH_APP.md` in the adopting app. It lists where the screens, fixtures, core rules and hosts live, the app's build and lane rules, and its lints. Paths below come from `match.config.json`.
 
+**Before designing the first screen, read `match/docs/FIRST_SCREEN.md`** (one page, ten points) **and `match/docs/NATIVE_UX.md`.**
+
 ## More than one page: push it, never swap it
 
 Decide this before writing the first screen, because it shapes the state. First decide whether the action needs navigation.
@@ -76,6 +78,13 @@ buttons. Reuse one row layout for peer fields. Measure their heights on the
 rendered boards and compare them with the Match fixture before approval.
 See [settings rows and quantities](../../docs/NATIVE_UX.md#settings-rows-and-quantities).
 
+## Say what a hidden gesture did
+
+A double tap, a hold or a drag on content has no control that shows its result.
+Show a one-second toast with the result and the new value after a jump, and a
+live readout while a finger drags. Keep a visible control for the same action.
+See [gestures without a visible control](../../docs/NATIVE_UX.md#gestures-without-a-visible-control).
+
 ## Check control overlap
 
 For layered layouts, include fixtures for each media or control variant. Run
@@ -103,7 +112,7 @@ A native app build takes minutes. A Match screen needs none of them while you bu
 4. **Ask the person for feedback from the phone, and act on it directly.**
    - While they preview, say so explicitly: *"Shake the phone on anything that looks wrong: mark it on the screenshot, type or say what you want, and it comes straight to me."*
    - Shake reports reach you through the dev server, with the screen, the part, the facts on screen, their markup and their voice. No copying screenshots into chat.
-   - Watch for them while you work, fix each one, and the fix reloads on their phone for the next look.
+   - Watch for them while you work (see "Monitor feedback" below), fix each one, and the fix reloads on their phone for the next look.
 5. **Build natively once, at the end,** and only for what only a build checks: Swift or Kotlin, build config, a new screen id, the schema or generated types.
 
 ## The loop: seconds, with zero native compiles until the batch is done
@@ -149,12 +158,13 @@ What each stage does:
 
 Once a DEBUG build is on the phone, screen changes need no more builds:
 
-- **Start the dev server.** Run the app's wrapper around `startDevServer` (`packages/dev/dev-server.mjs`; OnlyTrails: `node scripts/match-live-reload.mjs`) in the background and keep it running.
+- **A new app has it all from the start.** `MatchAppServices.start` at launch, on both platforms, turns on live reload (debug builds), shake feedback and monitoring (crashes, screen errors). Leave the call there. An app without it gets it first (`match/docs/ADOPTION.md`, "Start the default services").
+- **Start the dev server.** Run `node match/bin/match.mjs live`, or the app's own wrapper where it has one (OnlyTrails: `node scripts/match-live-reload.mjs`), in the background and keep it running.
   - On every save it rebuilds, validates and pushes the change to the phone within about a second.
   - A bundle that fails validation is never pushed. The log says why, and the phone keeps the last good bundle.
 - **Connect the phone** with the deep link the server prints (iOS) or the `adb` command in `match/docs/DEV_SERVER.md` (Android). While live reload is on, shake reports go to the dev server with the screen on show attached.
 - **Invite feedback.** Tell the person once the phone is live: shake to send feedback on what they see. It reaches you, not a ticket queue.
-- **Monitor feedback.**
+- **Monitor feedback.** Start this together with the dev server, before you say the app is ready. A Monitor expires: start it again, and check `GET /feedback/api/list` for what came in between. No feedback key is needed; only release builds use one.
   - Shake reports from that phone land in `.match-dev/feedback/<id>/`: `annotation.md` (screen, part, facts, text), `screenshot.jpg` and `voice.m4a`.
   - The server prints `[feedback] NEW <id> (<screen>:<part>): <text>`, then, for a voice note, `[feedback] TRANSCRIPT <id>: <what they said>` once `packages/dev/stt.mjs` has transcribed it on the Mac. Watch for both, and for `[runtime-error]`, with a Monitor (`grep -E --line-buffered "\[feedback\]|\[runtime-error\]|rror"` on the server log). The transcript is usually the whole request: the typed text is often empty.
   - For each report: read `annotation.md` and the screenshot, fix the screen (it live-reloads onto the phone that sent it), then `POST /feedback/api/<id>/resolve`.
@@ -248,7 +258,7 @@ Most silent bugs live between the sides: a core sends `mode`, an app reads `to`,
 
 ## Native UX (navigation, tabs, transitions, sheets)
 
-The rules and their lint checks are in `match/docs/NATIVE_UX.md` (pushed pages, predictive back, tabs, glass). Two helpers it doesn't cover:
+The rules and their lint checks are in `match/docs/NATIVE_UX.md`. Two helpers it doesn't cover:
 - Use `MUPageController.wrappedInSheet(...)` for standard UIKit Match sheets.
 - Prefer host-wide verbs (`MUVerbs` / `MatchVerbs`) + `MUSubject` (`MatchSubject`) for features that should ship via OTA hot push without store releases.
 

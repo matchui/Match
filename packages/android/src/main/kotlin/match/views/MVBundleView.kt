@@ -7,6 +7,8 @@ import android.widget.FrameLayout
 import match.MatchBundleMeta
 import match.MatchData
 import match.MatchDataBinding
+import match.MatchDevLiveReload
+import match.MatchMonitor
 import match.MatchSession
 import match.MatchSubject
 import match.MatchVerbs
@@ -59,6 +61,7 @@ class MVBundleView(
             val report = onFault ?: throw e
             if (closed) return
             android.util.Log.w("Match", "$id stopped", e)
+            MatchMonitor.report("screen", e.toString(), id)
             close()
             report(e)
             return
@@ -135,12 +138,27 @@ class MVBundleView(
     private fun settle() {
         if (closed) return
         val json = session.screenJson()
-        if (json != last) { last = json; host.set(decoder.decode(json)) }
+        if (json != last) {
+            last = json
+            host.set(decoder.decode(json))
+            if (isShown) seen()
+        }
         removeCallbacks(timer)
         wait = session.nextTimerMs()
         if (wait >= 0) postDelayed(timer, wait.toLong().coerceAtLeast(16))
         val all = session.commandsJson()
         if (all != "[]") asked = all
+    }
+
+    /** This is the screen on show, for reports about it. */
+    private fun seen() {
+        MatchMonitor.screen = id
+        MatchDevLiveReload.recordActiveScreen(id, "", facts, last.length)
+    }
+
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        if (isVisible && !closed) seen() else MatchDevLiveReload.forgetActiveScreen(id, "")
     }
 
     private fun perform(all: String) {
@@ -164,6 +182,7 @@ class MVBundleView(
     fun close() {
         if (closed) return
         closed = true
+        MatchDevLiveReload.forgetActiveScreen(id, "")
         stopData?.invoke()
         removeCallbacks(timer)
         host.dismiss()

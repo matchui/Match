@@ -271,8 +271,10 @@ final class MUInputContent: MUContent, UITextFieldDelegate, UITextViewDelegate, 
         guard focus != lastFocus else { return }
         lastFocus = focus
         guard let focus else { return }
-        DispatchQueue.main.async { [weak v] in
-            guard let v, v.window != nil else { return }
+        DispatchQueue.main.async { [weak self, weak v] in
+            guard let v else { return }
+            // a field made this moment may not be on the screen yet: the next pass asks again
+            guard v.window != nil else { self?.lastFocus = nil; return }
             if focus { v.becomeFirstResponder() } else { v.resignFirstResponder() }
         }
     }

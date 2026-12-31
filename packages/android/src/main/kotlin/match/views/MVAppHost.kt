@@ -114,6 +114,8 @@ class MVPage(context: Context, val theme: MVTheme) : ViewGroup(context) {
     private var mode = "scroll"
     private var scrollBucket = -1
     private var barOverPx: Float? = null
+    /** `titleMode="over"` on a `fit` page: the bar and the foot lie over the body, which has the whole page; `"away"`: they have faded out. */
+    private var over = false
     private val barBg = ColorDrawable()
     private var barTitle: MVNodeView? = null
     private val presented = MVPresented(context)
@@ -144,13 +146,15 @@ class MVPage(context: Context, val theme: MVTheme) : ViewGroup(context) {
         val first = screen == null
         screen = s
         mode = if (s.fit == true || s.layout == "fit") "fit" else "scroll"
+        over = mode == "fit" && (s.titleMode == "over" || s.titleMode == "away")
         val pad = if (s.bleed == true) 0 else MV.dp(16f).toInt()
         val content = listOfNotNull(s.lead) + s.peek + s.body
         val v = s.vecs ?: emptyMap()
         val floatingFoot = s.footFloat == true && s.foot.isNotEmpty()
         // A floating bar means full-bleed content under it (a hero map): no top gutter.
         body.setPadding(pad, if (s.barOver != null) 0 else MV.dp(8f).toInt(), pad, MV.dp(if (floatingFoot) 96f else 24f).toInt())
-        fit.setPadding(pad, MV.dp(8f).toInt(), pad, 0)
+        if (over) fit.setPadding(0, 0, 0, 0) else fit.setPadding(pad, MV.dp(8f).toInt(), pad, 0)
+        fade(over && s.titleMode == "away")
         head.setPadding(pad, 0, pad, 0)
         foot.setPadding(pad, 0, pad, MV.dp(if (floatingFoot) 14f else 8f).toInt())
         body.set(if (mode == "scroll") content else emptyList(), v, s.anim == true && !first)
@@ -170,11 +174,25 @@ class MVPage(context: Context, val theme: MVTheme) : ViewGroup(context) {
         applyBarOver()
     }
 
+    private var away = false
+    private fun fade(to: Boolean) {
+        // someone who listens to the screen keeps what they can not see come back
+        val go = to && (context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? android.view.accessibility.AccessibilityManager)?.isTouchExplorationEnabled != true
+        if (go == away) return
+        away = go
+        for (v in listOf(bar, foot)) {
+            if (!isLaidOut) { v.alpha = if (go) 0f else 1f; v.visibility = if (go) INVISIBLE else VISIBLE; continue }
+            if (!go) v.visibility = VISIBLE
+            // what can not be seen takes no taps
+            v.animate().alpha(if (go) 0f else 1f).setDuration(250).withEndAction { if (away) v.visibility = INVISIBLE }.start()
+        }
+    }
+
     fun dismissPresented() = presented.dismissAll()
 
     /** The title bar as Match nodes: back, the title (filling the row), then the toolbar's trailing items. */
     private fun applyBar(s: MatchScreen) {
-        val over = barOverPx != null
+        val over = barOverPx != null || this.over
         val nodes = ArrayList<MatchNode>()
         val backAction = s.backAction ?: if (canPop) BACK else null
         nodes.addAll(s.toolbar?.lead.orEmpty().map { barButton(it, over) })
@@ -185,24 +203,34 @@ class MVPage(context: Context, val theme: MVTheme) : ViewGroup(context) {
                 .let { if (it != "common.back_button") it else if (java.util.Locale.getDefault().language == "zh") "返回" else "Back" }),
         )
         val title = s.title ?: fallbackTitle
-        if (title != null) nodes += MatchNode(MatchNodeKind.Text(title.copy(style = title.style ?: "title", maxLines = 2, align = "leading")), id = BAR_TITLE)
+        if (title != null && this.over) {
+            // over a picture the name brings its own ground
+            nodes += MatchNode(MatchNodeKind.Row(MatchRow(children = listOf(MatchNode(MatchNodeKind.Text(title.copy(style = title.style ?: "title", maxLines = 1, align = "leading")),
+                modifiers = ground())))), modifiers = match.MatchNodeModifiers(flex = 1))
+        } else if (title != null) nodes += MatchNode(MatchNodeKind.Text(title.copy(style = title.style ?: "title", maxLines = 2, align = "leading")), id = BAR_TITLE)
         nodes.addAll(s.toolbar?.trail.orEmpty().map { barButton(it, over) })
         val pad = MV.dp(if (backAction != null) 8f else 16f).toInt()
         bar.setPadding(pad, MV.dp(4f).toInt(), MV.dp(16f).toInt(), MV.dp(8f).toInt())
         bar.set(if (nodes.isEmpty()) emptyList() else listOf(MatchNode(MatchNodeKind.Row(MatchRow(gap = 8.0, valign = "center", children = nodes)))))
         bar.onTap = { a, x -> if (a == BACK) onBackWithoutAction() else onTap(a, x) }
-        if (over) {
+        if (barOverPx != null) {
             barBg.color = s.bg?.let { MV.color(theme, it) } ?: MV.tone(theme, "background") ?: theme.surfaces["page"] ?: android.graphics.Color.WHITE
             bar.background = barBg
         } else if (bar.background === barBg) bar.background = null
         barTitle = null
     }
 
+    /** What a word needs to be read over a picture. */
+    private fun ground(on: match.MatchNodeModifiers? = null) = (on ?: match.MatchNodeModifiers())
+        .copy(bg = if (MV.color(theme, "raised") != null) "raised" else "background", radius = 20.0, padX = 14.0, padY = 8.0)
+
     /** Over a floating bar's imagery a plain button is unreadable: it takes the filled icon look instead. */
     private fun barButton(n: MatchNode, over: Boolean): MatchNode {
         if (!over) return n
         val k = n.kind as? MatchNodeKind.Button ?: return n
         if (k.v.style != null && k.v.style != "plain") return n
+        // a word stays a word, on a ground of its own
+        if (k.v.icon == null) return MatchNode(n.kind, n.id, n.tone, ground(n.modifiers))
         return MatchNode(MatchNodeKind.Button(k.v.copy(style = "icon")), n.id, n.tone, n.modifiers)
     }
 
@@ -238,6 +266,9 @@ class MVPage(context: Context, val theme: MVTheme) : ViewGroup(context) {
         return null
     }
 
+    /** What floats at the foot sits low, beside the gesture line. Over the three buttons or the keyboard it stays above them. */
+    private fun dip(): Int = if (foot.measuredHeight == 0 || insetBottom > MV.dp(32f)) 0 else (insetBottom - MV.dp(14f).toInt()).coerceAtLeast(0)
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
         val h = MeasureSpec.getSize(heightMeasureSpec)
@@ -247,10 +278,10 @@ class MVPage(context: Context, val theme: MVTheme) : ViewGroup(context) {
         bar.measure(exactW, any); head.measure(exactW, any); foot.measure(exactW, any)
         val floatingFoot = screen?.footFloat == true && screen?.foot?.isNotEmpty() == true
         val top = (if (barOverPx != null) 0 else insetTop + bar.measuredHeight) + head.measuredHeight
-        val bottom = insetBottom + if (floatingFoot) 0 else foot.measuredHeight
+        val bottom = insetBottom + if (floatingFoot) 0 else foot.measuredHeight - dip()
         val bodyH = MeasureSpec.makeMeasureSpec((h - top - bottom).coerceAtLeast(0), MeasureSpec.EXACTLY)
         scroll.measure(exactW, bodyH)
-        fit.measure(exactW, bodyH)
+        fit.measure(exactW, if (over) MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY) else bodyH)
         backdrop.measure(exactW, MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY))
     }
 
@@ -261,11 +292,11 @@ class MVPage(context: Context, val theme: MVTheme) : ViewGroup(context) {
         bar.layout(0, y, w, y + bar.measuredHeight); y += bar.measuredHeight
         head.layout(0, y, w, y + head.measuredHeight); y += head.measuredHeight
         val floatingFoot = screen?.footFloat == true && screen?.foot?.isNotEmpty() == true
-        val footTop = h - insetBottom - foot.measuredHeight
+        val footTop = h - insetBottom - foot.measuredHeight + dip()
         val scrollBottom = if (floatingFoot) h - insetBottom else footTop
         val bodyTop = if (barOverPx != null) 0 else y
         scroll.layout(0, bodyTop, w, scrollBottom)
-        fit.layout(0, bodyTop, w, scrollBottom)
+        if (over) fit.layout(0, 0, w, h) else fit.layout(0, bodyTop, w, scrollBottom)
         foot.layout(0, footTop, w, footTop + foot.measuredHeight)
         body.applyScroll(scroll.scrollY, scroll.height)
         if (barOverPx != null) applyBarOver()

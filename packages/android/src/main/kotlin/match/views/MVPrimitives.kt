@@ -352,10 +352,18 @@ class MVInputContent(host: MVNodeView) : MVContent(host) {
         }
     }
 
+    private var lastFocus: Boolean? = null
+    private fun keyboard(v: View) = v.context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+
     private fun configureField(node: MatchNode, inp: match.MatchInput, off: Boolean) {
         val look = ctx.theme.inputLook ?: MVInputLook()
         val f = field ?: EditText(host.context).also { f ->
             field = f; host.addView(f)
+            // a field that is taken away takes the keyboard with it, unless the words go on in another one
+            f.setOnFocusChangeListener { _, has ->
+                val root = f.rootView; val token = f.windowToken
+                if (!has && token != null) root.post { if (root.findFocus() !is EditText) keyboard(root)?.hideSoftInputFromWindow(token, 0) }
+            }
             f.addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -406,7 +414,15 @@ class MVInputContent(host: MVNodeView) : MVContent(host) {
             f.setSelection(v.length)
             setting = false
         }
-        if (inp.focus == true && !f.hasFocus()) f.requestFocus()
+        // On a change only: someone who puts the keyboard away is not asked for words again by the next update.
+        if (inp.focus != lastFocus) {
+            lastFocus = inp.focus
+            when (inp.focus) {
+                true -> f.post { if (f.isAttachedToWindow && f.requestFocus()) keyboard(f)?.showSoftInput(f, 0) }
+                false -> if (f.hasFocus()) f.clearFocus()
+                null -> {}
+            }
+        }
         val l = inp.label
         hasLabel = l != null
         if (l != null) {

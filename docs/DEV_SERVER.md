@@ -1,6 +1,6 @@
 # Dev server: live reload, feedback, OTA and patches
 
-Match ships four pieces that let a real app change its screens without
+Match ships the pieces that let a real app change its screens without
 being rebuilt:
 
 | Piece | Where | What it does |
@@ -9,13 +9,36 @@ being rebuilt:
 | **MatchDevLiveReload** | iOS `packages/ios/MatchUI/MatchPatchStore.swift`, Android `packages/android/.../match/MatchPatchStore.kt` | The DEBUG-only client. It runs the dev server's bundles in place of the installed ones. |
 | **MatchBundleStore** | iOS `packages/ios/MatchUI/MatchBundleStore.swift`, Android `.../match/MatchBundleStore.kt` | OTA: compiled-in bundles for a cold start, refreshed from your server's manifest. Each refresh is checked by its SHA-256 and a validator before it is used. |
 | **MatchPatchStore** | same files as MatchDevLiveReload | A hotfix tier on top of OTA. It applies patches delivered by the feedback SDK, is validated the same way, expires after 14 days, and is dropped once OTA ships the same bytes. |
+| **MatchAppServices** | iOS `packages/ios/AppDevFeedback/MatchAppServices.swift`, Android `.../app/appdev/feedback/MatchAppServices.kt` | Starts live reload, feedback and monitoring with one call. |
 | **AppDevFeedback** | iOS `packages/ios/AppDevFeedback/`, Android `.../app/appdev/feedback/` | Shake-to-feedback. A screenshot you can mark up, text or a voice note, replies, and patch delivery. |
 
 The app resolves a screen's source in this order: live reload (DEBUG only), then a patch, then OTA, then the compiled-in bundle.
 
+## The default setup
+
+One call at launch gives an app live reload, feedback and monitoring: `MatchAppServices.start`. [ADOPTION.md](ADOPTION.md#start-the-default-services) shows
+what an app adds.
+
+| | Debug build | Release build |
+|---|---|---|
+| Live reload | On once its link was opened | Not in the build |
+| Shake to send feedback | To the Mac while live reload is on, else to AppDev | To AppDev |
+| Crashes and screen errors | Same | Same |
+| Without a feedback key | Only while live reload is on | Off |
+
+The feedback key (`fb_…`) names the app on [AppDev](https://appdev.agent4.xyz). It is not a secret and is meant to be in the app.
+
 ## 1. Start the dev server
 
-Each app keeps a small script that tells the server its paths:
+```sh
+node match/bin/match.mjs live            # --port 4590, --scheme <link scheme>
+```
+
+It takes the folders from `match.config.json` and the link's scheme from the app's ids in `studio.json`. For an app without
+`studio.json`, name the scheme of the debug build as `"scheme"` in `match.config.json`: the bundle id, unless the app passes another one to
+`MatchAppServices.start`.
+
+An app that needs more, such as a check of its own before each push, calls the server from a script:
 
 ```js
 // scripts/match-live-reload.mjs
@@ -25,15 +48,14 @@ startDevServer({
   bundlesDir: 'Shared/match-bundles',
   buildCmd: ['node', 'match/packages/jsx/build.mjs'],
   watch: ['match-screens/screens', 'match-screens/shared', 'match/packages/jsx/runtime'],
-  validate: () => checkBundles(root),         // your own check; any finding = not pushed
+  validate: () => checkBundles(root),         // any finding = not pushed
   port: 4590, canvasPort: 4580,
-  scheme: 'myapp',                            // prints the deep links
+  scheme: 'com.example.myapp',                // or a list, when the two apps differ
   title: 'MyApp',
 });
 ```
 
-`node scripts/match-live-reload.mjs` prints the LAN URL, the feedback board URL, and the
-`myapp://dev-live-reload?url=…` / `?off=1` deep links. Endpoints:
+Both print the LAN URL, the feedback board URL, and the `<scheme>://dev-live-reload?url=…` / `?off=1` links. Endpoints:
 
 - `/events` (SSE, used by iOS)
 - `/manifest` (polled by Android)
@@ -48,41 +70,22 @@ transcript is written into `annotation.md`. `feedbackDir` overrides `.match-dev/
 
 ## 2. Live reload on a device
 
-The phone and the Mac must be on the same network. Debug builds only.
+The phone and the Mac must be on the same network. Debug builds only. Open the printed link once on the phone; the app remembers it.
 
-- **iOS**:
-  - At launch:
-    ```swift
-    MatchDevLiveReload.shared.allowed = true
-    MatchDevLiveReload.shared.scheme = "myapp"
-    MatchDevLiveReload.shared.startIfEnabled()
-    ```
-  - Route `onOpenURL` to `handleDeepLink(_:)`, then open the printed deep link on the phone.
-  - Set `onServerChange` to follow the dev server with feedback too (section 3).
-  - Set `AppDevFeedback.reportTransform = { MatchDevLiveReload.shared.attachContext(to: $0) }` so each report names the screen, the part and the facts on screen.
-- **Android**:
-  - At launch (debug builds):
-    ```kotlin
-    match.MatchDevLiveReload.allowed = BuildConfig.DEBUG
-    match.MatchDevLiveReload.scheme = "myapp"
-    match.MatchDevLiveReload.onServerChange = { AppDevFeedback.server = it ?: productionFeedbackServer }
-    AppDevFeedback.reportTransform = { match.MatchDevLiveReload.attachContext(it) }
-    ```
-  - In the activity's `onCreate` and `onNewIntent`, call `MatchDevLiveReload.handleDeepLink(this, intent.data)`. If it returns false, call `startIfEnabled(this)`.
-  - Add a debug-only intent filter for `myapp://dev-live-reload`, and allow cleartext HTTP in the debug network security config so a device can reach `http://<mac-ip>:4590`.
-  - Have the Match host call `recordActiveScreen(id, part, factsJson, screenJson.length)` each time it renders.
-  - Open the link with `adb shell am start -a android.intent.action.VIEW -d "myapp://dev-live-reload?url=http://<mac-ip>:4590"`, or tap it on the device.
-  - On an emulator, run `adb reverse tcp:4590 tcp:4590` and use `url=http://127.0.0.1:4590`.
+- **iPhone**, from the Mac: `xcrun devicectl device process launch --terminate-existing --device <id> --payload-url "<link>" <bundle id>`
+- **iPhone simulator**: `xcrun simctl openurl booted "<link>"`
+- **Android**: `adb shell am start -a android.intent.action.VIEW -d "<link>"`
+- **Android emulator**: `adb reverse tcp:4590 tcp:4590`, and `url=http://127.0.0.1:4590` in the link.
+
+A screen starts again with its new code and its facts, but without the events the app sent it before. On iPhone, set
+`host.model.onRestart` to send those again (who is signed in, what was open). On Android do it where the host makes the view again.
 
 Each save then shows on the phone within about a second, with no rebuild or reinstall.
 A bundle that fails `validate` is never pushed. The server log says why, and the phone keeps the last good bundle.
 
 ## 3. Monitor feedback while you iterate
 
-A device whose feedback server is the dev server sends its shake reports to your Mac:
-
-- iOS: `AppDevFeedback.server = devServerURL`, done for you by `onServerChange`.
-- Android: `AppDevFeedback.server = devServerURL`, done for you by `onServerChange`.
+While live reload is on, the app sends its shake reports to your Mac, with the screen on show attached. Nothing needs setting up.
 
 Each report lands in `.match-dev/feedback/<id>/`:
 
@@ -107,7 +110,26 @@ To watch for reports:
 
 The loop: shake, describe or mark up, let the agent edit the screen, the phone reloads, check it, resolve.
 
-## 4. OTA and patches in release builds
+## 4. Monitoring
+
+`MatchMonitor` hears of what goes wrong without a person telling it, and `MatchAppServices` sends it on:
+
+- **Crashes**, at the next launch: uncaught exceptions and signals with their stack, and on Android also ANRs and native crashes. On iPhone
+  a launch after the app vanished without a trace (memory, a watchdog) is reported too, in release builds.
+- **Screen errors**: an exception in a bundle, a screen that does not decode, a bundle that does not start.
+- **Whatever the app adds**: `MatchMonitor.report("sync", "The upload queue is stuck")`, and `MatchContract.onProblem` (section 7 of
+  [ADOPTION.md](ADOPTION.md)).
+
+Each problem is sent once per launch, and at most five per launch. On live reload, screen errors also print as
+`[runtime-error] <bundle>: <message>` in the dev server.
+
+Two rules:
+
+- Never put what a person wrote, their name or a token into an error's text: it leaves the phone.
+- Declare it: crash data and, for feedback, the picture, words and voice a person chooses to send, in the App Store privacy
+  answers and Play's data safety form.
+
+## 5. OTA and patches in release builds
 
 - iOS: `MatchBundleStore.shared.configure(baseURL:validator:onBundleUpdated:)`. Android: construct
   `MatchBundleStore(cacheDir, manifestPath, refreshIntervalMs, supportedSchemaVersion, bundledSource)`, then call
@@ -123,7 +145,7 @@ The loop: shake, describe or mark up, let the agent edit the screen, the phone r
   - Wire `AppDevFeedback.onPatch` to `MatchPatchStore.apply` and `onPatchRevert` to `clear`.
   - Pass `onBundleUpdated` to `MatchPatchStore.clearIfSuperseded` so a patch goes away once OTA ships it.
 
-## 5. Native pictures from another machine
+## 6. Native pictures from another machine
 
 `match render-service` on a Mac draws screens with MatchUIKit (in a hidden Mac Catalyst app, no simulator) for
 machines that cannot: `POST /render/ios` with `items` (wire JSON), or `bundleJs` and `cases` as

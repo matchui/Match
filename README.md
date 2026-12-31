@@ -15,7 +15,7 @@
 
 ```
 Match/
-├── bin/match.mjs              # CLI: jsx, codegen, regen, facts, prove, break, dev, dump, lint-vectors, ux-audit, render-service, export-icons, setup
+├── bin/match.mjs              # CLI: jsx, live, codegen, regen, facts, prove, break, dev, dump, lint-vectors, ux-audit, render-service, export-icons, setup
 ├── packages/
 │   ├── config/                # @matchui/config — match.config.json discovery
 │   ├── jsx/                   # @matchui/jsx — JSX runtime, components, decoders, compiler
@@ -32,7 +32,7 @@ Match/
 │   ├── match-js/              # QuickJS engine for the dev tools (32 MB / 256 KB / 250 ms guards)
 │   └── match-macros/          # Derive macros for Match hosts
 ├── templates/
-│   └── app/                   # Starter match.config.json for adopting apps
+│   └── app/                   # Starter match.config.json, and the debug-only files live reload needs
 ├── docs/
 │   ├── ARCHITECTURE.md        # The pieces, the design rules, what belongs in Match
 │   ├── ADOPTION.md            # App layout, linking, commands, hosting screens on iOS and Android
@@ -54,7 +54,8 @@ Match/
 
 ## Quick Start (Adopting App)
 
-See [docs/ADOPTION.md](docs/ADOPTION.md) for the app layout, linking Match (symlink or submodule) and the full command list.
+Every new app has live reload, shake feedback and crash reports from its first build
+([one call at launch](docs/ADOPTION.md#start-the-default-services)). See [docs/FIRST_SCREEN.md](docs/FIRST_SCREEN.md) before designing a screen, and [docs/ADOPTION.md](docs/ADOPTION.md) for the app layout, linking Match (symlink or submodule) and the full command list.
 
 ```sh
 # From your app root (containing match.config.json):
@@ -65,7 +66,7 @@ node match/bin/match.mjs prove           # screens, core, server and both apps a
 node match/bin/match.mjs break           # break the code on purpose: every rule must notice
 node match/bin/match.mjs lint-vectors    # check saved screen trees and localized text
 node match/bin/match.mjs dev fast --all  # headless render + layout/i18n/icon audit
-node scripts/match-live-reload.mjs       # live reload on real devices + feedback inbox (docs/DEV_SERVER.md)
+node match/bin/match.mjs live            # live reload on real devices, with their feedback and errors (docs/DEV_SERVER.md)
 ```
 
 ## Shared screen contracts

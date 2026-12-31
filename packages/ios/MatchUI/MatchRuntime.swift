@@ -2008,3 +2008,17 @@ private enum MatchJSCDecoder {
         )
     }
 }
+
+/// What goes wrong in the app's screens, on people's phones too: a bundle that threw, a screen that could not be read, a
+/// command the app does not know. The hosts report here in every build; `MatchAppServices` sends it to the app's makers.
+@MainActor
+public enum MatchMonitor {
+    /// `kind` is `screen`, `contract`, or a word of the app's own.
+    public static var onProblem: ((_ kind: String, _ screen: String, _ message: String) -> Void)?
+    /// The Match screen on show, by its id.
+    public static var screen = ""
+
+    public static func report(_ kind: String, _ message: String, screen: String? = nil) {
+        onProblem?(kind, screen ?? Self.screen, message)
+    }
+}

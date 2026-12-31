@@ -205,7 +205,9 @@ export const Screen = '__screen__' as unknown as Primitive<{
 export const Page = '__page__' as unknown as Primitive<{
   id: string;
   title?: TextProp;
-  titleMode?: 'large' | 'inline' | 'floating';
+  /** On a `layout="fit"` page, `over`: the title bar and the foot float over the body, which has the whole page to the screen's
+   *  edges (a video, a photo, a map). `away`: the same page with both faded out; the body has the taps, and gives them back. */
+  titleMode?: 'large' | 'inline' | 'floating' | 'over' | 'away';
   toolbar?: { lead?: Child; trail?: Child; bottom?: Child };
   bg?: string;
   bleed?: boolean;
