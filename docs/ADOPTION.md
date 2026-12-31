@@ -159,6 +159,9 @@ node match/bin/match.mjs dump --all --write
 # Screens, core and both apps agree (CONTRACTS.md); --fast for the commit hook
 node match/bin/match.mjs prove
 
+# Live reload on phones, with their feedback and errors (DEV_SERVER.md)
+node match/bin/match.mjs live
+
 # Other commands
 node match/bin/match.mjs facts --check       # TypeScript screen facts in sync with the schema
 node match/bin/match.mjs lint-vectors        # saved trees and localized text
@@ -169,6 +172,40 @@ node match/bin/match.mjs render-service      # native pictures for other machine
 
 ## 7. Hosting Match screens
 
+### Start the default services
+
+Every Match app has live reload, feedback and monitoring from its first build. It is one call at launch in each app. An
+app started from AppDev's Match starter already makes it; any other new app adds:
+
+**iPhone**: compile `packages/ios/AppDevFeedback` into the app next to `MatchUIKit`.
+
+```swift
+MUApp.run {
+    MatchAppServices.start(feedbackKey: "fb_…")          // "" until there is a key
+    MUApp.openURL = { MatchAppServices.open($0) }        // then the app's own links
+    return MUAppHostController(bundleName: "home")
+}
+```
+
+**Android**: set `buildFeatures { buildConfig = true }`. `packages/android/src/main/kotlin` already holds the rest.
+
+```kotlin
+// Application.onCreate
+MatchAppServices.start(this, feedbackKey = "fb_…", debug = BuildConfig.DEBUG, engine = MatchQuickJs::boot)
+// the activity: onCreate, and onNewIntent before the app's own links
+MatchAppServices.open(this, intent.data)
+// a screen's code: live reload's first, then what the app has
+MatchPatchStore.source(context, id) ?: bundled(id)
+// new code arrived: make the MVBundleView again
+lifecycleScope.launch { MatchPatchStore.changed.drop(1).collect { restart() } }
+```
+
+**Debug builds only**: the live reload link and plain http to the Mac. On iPhone they sit in a `Debug-Info.plist` that only the
+Debug configuration names (`INFOPLIST_FILE`), on Android in `src/debug/AndroidManifest.xml`. Copy both from
+[templates/app](../templates/app). A release build must have neither.
+
+What each service does, and what to tell people about it: [DEV_SERVER.md](DEV_SERVER.md).
+
 The host feeds facts, draws the OS chrome the screen declares, fills slots and performs commands.
 Who owns which piece of UI, and the rules for alerts, popups and glass: [NATIVE_UX.md](NATIVE_UX.md).
 
@@ -176,7 +213,7 @@ Who owns which piece of UI, and the rules for alerts, popups and glass: [NATIVE_
 
 Do this when the first screen is hosted; [CONTRACTS.md](CONTRACTS.md) has the details.
 
-1. Set `MatchContract.onProblem` once at launch in each app: show the problem on screen in a debug build, log it in a release.
+1. Set `MatchContract.onProblem` once at launch in each app: `{ MatchMonitor.report("contract", $0) }` on iPhone, `{ MatchMonitor.report("contract", it) }` on Android. The problem then goes where crashes and screen errors go.
 2. Add a `contracts` section to `match.config.json` with the folders that hold the hosts.
 3. Run `match prove --fast` in the commit hook and `match prove` before shipping.
 4. Add more as the app grows, in this order: random-event `rules` for each session in the core, `api` once an app is in
@@ -326,6 +363,6 @@ An app with years of native screens moves its shell first and its pages later. o
 
 ## 8. Live reload, feedback and OTA
 
-Run the dev server while you work: DEBUG builds reload each saved screen within a second, and shake
+Run `match live` while you work: DEBUG builds reload each saved screen within a second, and shake
 reports land in `.match-dev/feedback/`. Release builds get screens over the air through
 `MatchBundleStore`, with `MatchPatchStore` as a hotfix tier. See [DEV_SERVER.md](DEV_SERVER.md).

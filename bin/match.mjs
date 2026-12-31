@@ -5,6 +5,7 @@
 //   match codegen [check|list|emit ...]          Generate Swift/Kotlin types from schema
 //   match regen [--stage]                        Regenerate schema + platform types
 //   match dev <fast|verify|web|shot|dump|...>    Fast render loop & studio
+//   match live [--port 4590]                    Live reload on phones + feedback inbox
 //   match prove [--fast]                        Screens, core and apps agree on what they send
 //   match break [--only <text>]                 Wrong changes, each of which a check must notice
 //   match dump <ids|--all> [--check|--write]     Dump/verify JSX golden vectors
@@ -23,6 +24,7 @@ const routes = {
   schema: path.join(root, 'packages/codegen/build.mjs'),
   regen: path.join(root, 'packages/codegen/regen.mjs'),
   dev: path.join(root, 'packages/dev/match-dev.mjs'),
+  live: path.join(root, 'packages/dev/live.mjs'),
   facts: path.join(root, 'packages/codegen/generate-facts.mjs'),
   'lint-vectors': path.join(root, 'packages/dev/lint-vectors.mjs'),
   prove: path.join(root, 'packages/dev/prove.mjs'),
@@ -45,6 +47,7 @@ Commands:
   codegen      Emit Swift/Kotlin schema types (packages/codegen/build.mjs)
   regen        Regenerate schema from Rust core + platform types (packages/codegen/regen.mjs)
   dev          Fast render loop, studio, parity diff (packages/dev/match-dev.mjs)
+  live         Send every saved screen to the app's debug builds; their feedback and errors come here (docs/DEV_SERVER.md)
   facts        Generate JSX facts from the screen schema (--check for drift)
   lint-vectors   Validate saved wire trees and catalog use [screen ...] [--write-baseline]
   prove          Prove that screens, core and both apps agree on what they send each other (docs/CONTRACTS.md)

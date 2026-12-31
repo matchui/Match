@@ -24,6 +24,10 @@ struct MUPageSpec: Equatable {
     var largeTitle = false
     var hidesNavigationBar: Bool { id.isEmpty && title == nil && toolbar == nil && search == nil }
     var floatingTitle = false
+    /// `titleMode="over"` on a `fit` page: the bar and the foot lie over the body, which has the whole page. `"away"`: the
+    /// same page, with both faded out.
+    var over = false
+    var away = false
     var centerContent = false
     var toolbar: MatchToolbar?
     var search: MatchSearch?
@@ -55,7 +59,8 @@ struct MUPageSpec: Equatable {
         p.scrollStep = max(1, s.scrollStep ?? 16)
         p.barOver = s.barOver
         p.customBackground = customBackground
-        p.inlineTitleOnly = !(s.layout == "form" || s.layout == "list" || s.fit == true || s.layout == "fit")
+        // a scrolling page keeps its title in the bar unless it asks for a large one by name
+        p.inlineTitleOnly = s.titleMode != "large" && !(s.layout == "form" || s.layout == "list" || s.fit == true || s.layout == "fit")
         if customBackground && !backgroundScrollable { p.mode = .pinned } else if s.layout == "form" { p.mode = .form } else if s.layout == "list" { p.mode = .list } else if s.fit == true || s.layout == "fit" { p.mode = .fit }
         return p
     }
@@ -70,7 +75,9 @@ struct MUPageSpec: Equatable {
         p.title = pg.title?.renderedString ?? ""
         p.largeTitle = pg.titleMode == "large"
         p.centerContent = pg.layout == "center"
-        p.floatingTitle = pg.titleMode == "floating"
+        p.away = pg.titleMode == "away"
+        p.over = (p.away || pg.titleMode == "over") && pg.layout == "fit"
+        p.floatingTitle = pg.titleMode == "floating" || p.over
         if p.floatingTitle { p.barOver = 1 }
         p.toolbar = pg.toolbar
         p.refresh = pg.refreshAction
@@ -307,7 +314,7 @@ struct MUPageSpec: Equatable {
         scroll.isHidden = s.mode != .scroll
         fitBox.isHidden = !(s.mode == .fit || s.mode == .pinned)
         scrollCol.insets = UIEdgeInsets(top: 8, left: pad, bottom: bottom, right: pad)
-        fitCol.insets = UIEdgeInsets(top: 8, left: pad, bottom: s.mode == .pinned ? 0 : bottom, right: pad)
+        fitCol.insets = s.over ? .zero : UIEdgeInsets(top: 8, left: pad, bottom: s.mode == .pinned ? 0 : bottom, right: pad)
         headCol.insets = UIEdgeInsets(top: s.mode == .fit ? 8 : 0, left: pad, bottom: 0, right: pad)
         footCol.insets = UIEdgeInsets(top: 0, left: pad, bottom: 8, right: pad)
         scrollCol.set(s.mode == .scroll ? s.body : [])
@@ -349,9 +356,39 @@ struct MUPageSpec: Equatable {
         }
         applyChrome()
         view.setNeedsLayout()
+        fadeChrome()
     }
 
     // MARK: navigation bar
+
+    /// `titleMode="away"`. Someone who listens to the screen keeps what they can not see come back.
+    private var chromeAway: Bool { spec.over && spec.away && !UIAccessibility.isVoiceOverRunning }
+    override var prefersStatusBarHidden: Bool { chromeAway }
+    override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }
+
+    private func fadeChrome() {
+        let to: CGFloat = chromeAway ? 0 : 1
+        let bar = navigationController.flatMap { $0.topViewController === self ? $0.navigationBar : nil }
+        guard footBox.alpha != to || (bar?.alpha ?? to) != to else { return }
+        UIView.animate(withDuration: view.window == nil ? 0 : 0.25, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+            // UIKit lays the bar out again for the status bar, and shows it whole: ours comes after
+            self.setNeedsStatusBarAppearanceUpdate()
+            self.navigationController?.view.layoutIfNeeded()
+            self.footBox.alpha = to
+            bar?.alpha = to
+        }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        fadeChrome()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        // the bar belongs to the next page too
+        if let bar = navigationController?.navigationBar, bar.alpha != 1 { UIView.animate(withDuration: 0.2) { bar.alpha = 1 } }
+    }
 
     private func barItems(_ nodes: [MatchNode]?) -> [UIBarButtonItem] { MUBarChrome.items(nodes, ctx: ctx) }
 
@@ -441,6 +478,7 @@ struct MUPageSpec: Equatable {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         layoutContent()
+        if chromeAway, let nav = navigationController, nav.topViewController === self, nav.transitionCoordinator == nil, nav.navigationBar.alpha == 1 { nav.navigationBar.alpha = 0 }
     }
 
     func inputViewport(for field: UIView) -> CGRect {
@@ -472,7 +510,11 @@ struct MUPageSpec: Equatable {
         let x = safe.left, w = max(0, b.width - safe.left - safe.right)
 
         let footH = footCol.isEmpty ? 0 : footCol.layout(width: w)
-        footBox.frame = CGRect(x: x, y: b.height - safe.bottom - keyboardInset - footH, width: w, height: footH)
+        // What floats at the foot sits low, beside the home bar's line, as the system's own bars do. Over a tab bar or
+        // the keyboard it stays above them.
+        let homeBar = view.window?.safeAreaInsets.bottom ?? 0
+        let dip = keyboardInset > 0 || homeBar > 40 || abs(safe.bottom - homeBar) > 1 ? 0 : max(0, safe.bottom - 14)
+        footBox.frame = CGRect(x: x, y: b.height - safe.bottom - keyboardInset - footH + dip, width: w, height: footH)
         footBox.isHidden = footCol.isEmpty
         let headH = headCol.isEmpty ? 0 : headCol.layout(width: w)
         headBox.frame = CGRect(x: x, y: safe.top, width: w, height: headH)
@@ -509,14 +551,17 @@ struct MUPageSpec: Equatable {
                 }
                 ctx.applyScrollFx(root: scroll)
             }
+        case .fit where spec.over:
+            fitBox.frame = b
+            fitCol.layout(width: b.width, height: b.height)
         case .fit:
             // the content ends above the foot and the keyboard: a list of its own inside must not run under them
             fitBox.frame = b.inset(by: safe).inset(by: UIEdgeInsets(top: 0, left: 0, bottom: min(keyboardInset, max(0, b.height - safe.top - safe.bottom)), right: 0))
-            if footH > 0 { fitCol.insets.bottom = max(96, footH + 8) }
+            if footH > 0 { fitCol.insets.bottom = max(96, footH + 8) - dip }
             fitCol.layout(width: w, height: fitBox.bounds.height)
             runScrollsUnderChrome()
         case .pinned:
-            fitBox.frame = CGRect(x: x, y: safe.top, width: w, height: max(0, b.height - safe.top - safe.bottom - keyboardInset - footH - 8))
+            fitBox.frame = CGRect(x: x, y: safe.top, width: w, height: max(0, b.height - safe.top - safe.bottom - keyboardInset - footH - 8 + (footH > 0 ? dip : 0)))
             fitCol.layout(width: w, height: fitBox.bounds.height)
         case .form, .list:
             break
@@ -605,8 +650,24 @@ struct MUPageSpec: Equatable {
             v.place(CGRect(origin: .zero, size: s))
             box.widthAnchor.constraint(equalToConstant: s.width).isActive = true
             box.heightAnchor.constraint(equalToConstant: s.height).isActive = true
-            return UIBarButtonItem(customView: box)
+            let item = UIBarButtonItem(customView: box)
+            if #available(iOS 26.0, *) {
+                // One layer: an item that brings glass of its own stands apart from the bar's, not inside it.
+                if v.node.surface?.hasPrefix("glass") == true { item.hidesSharedBackground = true }
+                // A name is not one of the buttons beside it: it gets a capsule of its own.
+                else if !hasAction(v) { item.sharesBackground = false }
+            }
+            return item
         }
+    }
+
+    private static func hasAction(_ view: UIView) -> Bool {
+        if view is UIControl { return true }
+        if let n = (view as? MUNodeView)?.node {
+            if n.tap != nil { return true }
+            if case .button = n.kind { return true }
+        }
+        return view.subviews.contains(where: hasAction)
     }
 
     /// `barOver` (wire `bo`): the bar floats over the content, transparent at the scroll edge,
@@ -772,6 +833,14 @@ private extension UIView {
         let t = sheet.title?.renderedString ?? ""
         titleLabel.text = t
         titleLabel.isHidden = t.isEmpty
+        // a cover that bleeds is laid out from the top edge by its screen (`useEnv()` has the insets): the system adds nothing
+        let edge = sheet.cover == true && sheet.bleed == true
+        scroll.contentInsetAdjustmentBehavior = edge ? .never : .automatic
+        scroll.alwaysBounceVertical = !edge
+        if #available(iOS 26.0, *) {
+            scroll.topEdgeEffect.isHidden = edge
+            scroll.bottomEdgeEffect.isHidden = edge
+        }
         column.set(sheet.body)
         footCol.set(sheet.foot)
         isModalInPresentation = sheet.dismissDisabled == true
@@ -917,12 +986,21 @@ private extension UIView {
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(becameActive), name: UIApplication.didBecomeActiveNotification, object: nil)
         nc.addObserver(self, selector: #selector(resignedActive), name: UIApplication.willResignActiveNotification, object: nil)
+        nc.addObserver(self, selector: #selector(keyboardMoved(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        nc.addObserver(self, selector: #selector(keyboardMoved(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
         applyScheme()
         modelChanged()
     }
 
     @objc private func becameActive() { model.setActive(true) }
     @objc private func resignedActive() { model.setActive(false) }
+
+    /// A page that has the whole screen (`titleMode="away"`) puts the status bar away too.
+    public override var childForStatusBarHidden: UIViewController? {
+        var at: UIViewController? = children.last { $0.isViewLoaded && $0.view.window != nil }
+        while let inside = (at as? UITabBarController)?.selectedViewController ?? (at as? UINavigationController)?.topViewController { at = inside }
+        return at
+    }
 
     public override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
@@ -965,6 +1043,20 @@ private extension UIView {
         return nil
     }
 
+    /// How much of this view the keyboard covers.
+    private var keyboard: CGFloat = 0
+    @objc private func keyboardMoved(_ n: Notification) {
+        guard let window = view.window else { return }
+        var covered: CGFloat = 0
+        if n.name != UIResponder.keyboardWillHideNotification, let end = (n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue {
+            let frame = view.convert(end, from: window.screen.coordinateSpace)
+            if frame.intersects(view.bounds) { covered = max(0, view.bounds.maxY - frame.minY) }
+        }
+        guard covered != keyboard else { return }
+        keyboard = covered
+        reportEnv()
+    }
+
     private func reportEnv() {
         let size = view.bounds.size
         guard size.width > 0 else { return }
@@ -972,10 +1064,10 @@ private extension UIView {
         let dark = traitCollection.userInterfaceStyle != .light
         let regular = traitCollection.horizontalSizeClass == .regular
         let safe = UIEdgeInsets(top: view.safeAreaInsets.top, left: sides.left, bottom: view.safeAreaInsets.bottom, right: sides.right)
-        let key = "\(size)|\(safe)|\(String(describing: fold))|\(regular)|\(dark)|\(traitCollection.preferredContentSizeCategory.rawValue)"
+        let key = "\(size)|\(safe)|\(String(describing: fold))|\(regular)|\(dark)|\(keyboard)|\(traitCollection.preferredContentSizeCategory.rawValue)"
         guard key != envKey else { return }
         envKey = key
-        model.setEnv(size: size, safeArea: safe, fold: fold, dark: dark,
+        model.setEnv(size: size, safeArea: safe, keyboard: keyboard, fold: fold, dark: dark,
                      dynamicType: MatchEnv.dynamicTypeName(traitCollection.preferredContentSizeCategory),
                      reduceMotion: UIAccessibility.isReduceMotionEnabled,
                      regular: regular)

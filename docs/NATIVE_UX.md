@@ -54,6 +54,10 @@ them above or below a `<Scroll>`: the content then stops at a hard line and the 
 </Screen>
 ```
 
+- A video, a photo or a map that wants the whole screen is a `<Page layout="fit" titleMode="over">`: the bar and the foot float over
+  the body, which reaches every edge. `titleMode="away"` fades both out, and the status bar on iPhone. Switch between the two from a tap on the body, and by
+  a timer while a video plays. With a screen reader on, nothing fades.
+- The host sets the foot low, 22 points from the edge on iPhone, beside the home bar's line. Add no bottom padding of your own for it.
 - Leave the foot itself clear. The control has the glass and the radius, not a strip behind it.
 - Put padding inside the `<Scroll>`, not around it, so the scroll reaches the edges.
 - On iPhone and iPad a `<Scroll>` that reaches the top or the foot of a `layout="fit"` screen runs under the
@@ -64,7 +68,8 @@ them above or below a `<Scroll>`: the content then stops at a hard line and the 
   padding around it in a `fit` screen, and on a solid strip behind the foot, in every fixture and after every tap.
   Include a fixture with content longer than the screen, and look at it scrolled halfway. A screen that must keep a
   fixed bar is named with its reason in `match.config.json`, `"floatingChrome": { "ledger": "its totals row is part of the table" }`,
-  and warns instead.
+  and warns instead. Before adding a reason, try `titleMode="over"`. "The video must stay in sight" is not one: a video
+  that fills the page is in sight, and the controls float over it.
 
 ## Maximize the content viewport
 
@@ -72,9 +77,21 @@ Give the primary content all usable space. This is the default for Match viewers
 simulators, maps and design canvases. On entry fit the entire asset without cropping.
 Preserve its aspect ratio. Let people zoom, pan and return to Fit without leaving the view.
 
-- Use a full-bleed cover and a `dir="z"` stack. Float compact controls above the
-  surface, outside its transform. Keep them clear of system insets. Make tools
+- **The page is the viewer.** Do not show the content small on its page and add a
+  button to a second, full-screen copy. Open the page with the content as large as
+  it goes (`<Page layout="fit" titleMode="over">`) and let the rest give way: a
+  composer shrinks to one line, a conversation opens over it when asked for.
+- Float compact controls above the surface, outside its transform, clear of system
+  insets. They fade while a video plays and come back with a tap. Make tools
   collapsible or movable so every part of the content can be inspected.
+- **Show something at once.** Open with the picture the list already has, then the
+  frame at the playhead, then a few frames across the length while the video streams.
+  Never a spinner over black, and never wait for the whole file.
+- **Give the surface its gestures:** tap for the controls, double tap a side to
+  jump, hold and drag to scrub, swipe down to step back. See
+  [gestures without a visible control](#gestures-without-a-visible-control).
+- Include a fixture for each shape of the content: a tall film, a wide one, and one
+  that is still loading. A layout made for 16:9 fails on a portrait film.
 - Keep an accessible exit and button alternatives to gestures. Open long threads
   and editors separately, with keyboard-safe inputs.
 - Recalculate the fit when a window resizes. Keep the primary surface in one
@@ -224,6 +241,28 @@ page. Keep the current sheet, navigation stack, scroll position and filters.
   reviewing a receipt, resolving conflicts or completing required setup. Name
   the task and show the information needed to complete it.
 
+### Gestures without a visible control
+
+A double tap, a press and hold or a drag on content has no button that can
+change to show what happened. The app says it.
+
+- **A jump gets a toast.** A double tap that skips, likes or zooms shows a short
+  message over the content: what happened, and the new value ("Forward 5 s, 0:12.4").
+  Leave it for about a second. It never takes a tap or moves the layout.
+- **Say what really happened.** At the end of the range say "At the end", and
+  give the distance moved if it was shorter than usual.
+- **A drag gets a live readout.** Show the value and the change since the start
+  for as long as the finger is down, clear of the finger. Put it away on release.
+- **A swipe that moves the page needs no message.** The page shows it. Let up go
+  in and down go back one step, and leave the screen's edges to the system.
+- **Mark the start with a haptic.** Press and hold gives one when it takes hold,
+  so the person knows they can move. A light one marks each jump.
+- **Keep single taps fast.** Waiting for a second tap delays the first. Accept
+  the double tap only where it means something, such as the sides of a video.
+- **Never the only way.** Offer the same action in a visible control and to
+  assistive technology (an adjustable element on iOS, an accessibility action on
+  Android).
+
 For writes, guard repeated taps while saving. Show a completed state after the
 write succeeds. On failure keep the old value and explain the problem in place.
 The destructive confirmation rules below apply before committing a risky action.
@@ -291,6 +330,11 @@ Rules:
   macOS 26+ search fields, pop-ups and bordered buttons) in another glass. Two layers show as a
   capsule inside a capsule. A macOS toolbar mode switcher is an `NSToolbarItemGroup` with
   `selectionMode: .selectOne`, which the system draws on its own glass; a custom segmented view is not.
+- In a Match screen the build refuses both **(`match jsx`, `match ux-audit`: glass-on-glass)**: a glass surface
+  in `toolbar`, and clear glass inside another glass surface. The bar draws the glass, and puts neighbouring items in
+  one capsule, so a name among the `trail` buttons reads as one more button. A page's name goes in `title`; with its picture, as a
+  plain `<Row>` in `toolbar.lead`, which iPhone puts on a capsule of its own beside the back button.
+  `glass-prominent`, a tinted main action, may sit on glass.
 - Sidebars are flush with the window edge unless the design explicitly asks for a floating one.
 
 ### Full-height detail sheets

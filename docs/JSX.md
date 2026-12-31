@@ -166,6 +166,7 @@ content clear of them (`back` and the background still fill the screen).
 | `sizeClass` | `"regular"` on an open iPhone Duo and on tablets: show a second pane, not a stretched one. |
 | `left`, `right` | What bars and cameras take at the sides, 0 on an upright phone. The content is `w - left - right` wide. |
 | `fold` | `{x, y, w, h}` of the crease while an iPhone Duo is half folded, else null (UIKit host, iOS 27.1). Keep words and buttons off it. |
+| `keyboard` | How much of the height the keyboard covers, 0 while it is away. The host keeps the foot and the content above it; a screen can also put away what is not needed while typing. |
 
 Hosts older than these fields leave them at 0 and null. Give a toolbar `Button` an `icon` and an `a11yLabel`: a text-only
 button stays in the horizontal bar, and the label is its title in the overflow menu.

@@ -37,7 +37,7 @@ export function liveRevision(source) {
  *   feedbackDir?: string,         // default <root>/.match-dev/feedback
  *   port?: number,                // default 4590
  *   canvasPort?: number,          // Match Canvas, linked from feedback; default 4580
- *   scheme?: string,              // the app's URL scheme, to print its deep links
+ *   scheme?: string | string[],   // the app's URL scheme (one for each platform when they differ), to print its deep links
  *   title?: string,               // the feedback board's title
  *   transcribe?: boolean,         // voice notes to text via stt.mjs (default true)
  * }} opts
@@ -46,7 +46,7 @@ export function startDevServer(opts) {
   const root = path.resolve(opts.root);
   const BUNDLES_DIR = path.resolve(root, opts.bundlesDir);
   const FEEDBACK_DIR = path.resolve(root, opts.feedbackDir || '.match-dev/feedback');
-  const { buildCmd, watch = [], validate, scheme, title = 'Match' } = opts;
+  const { buildCmd, watch = [], validate, title = 'Match' } = opts;
   const port = opts.port ?? 4590;
   const canvasPort = opts.canvasPort ?? 4580;
 
@@ -512,7 +512,7 @@ export function startDevServer(opts) {
     console.log(`  LAN URL (iPhone / Android): ${lanUrl}`);
     console.log(`  Feedback Board (Agentation): ${lanUrl}/feedback`);
     console.log(`  Match Canvas link target:   http://localhost:${canvasPort}`);
-    if (scheme) {
+    for (const scheme of [opts.scheme ?? []].flat()) {
       console.log(`  Deep link:     ${scheme}://dev-live-reload?url=${encodeURIComponent(lanUrl)}`);
       console.log(`  Disable link:  ${scheme}://dev-live-reload?off=1`);
     }

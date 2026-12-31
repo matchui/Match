@@ -190,6 +190,9 @@ object AppDevFeedback {
         activePatch?.let { revertPatch(c, it) }
     }
 
+    /** Send a report of a crash at the next launch: an exception nobody caught, and on Android 11+ a native crash or a freeze. Set before [start]. */
+    @JvmStatic @Volatile var autoReportCrashes: Boolean = true
+
     /** Open the feedback screen when the phone is shaken. */
     @JvmStatic @Volatile var shakeEnabled: Boolean = true
         set(value) {
@@ -265,6 +268,7 @@ object AppDevFeedback {
             app = application
             application.registerActivityLifecycleCallbacks(Lifecycle)
             restorePatch(application)
+            if (autoReportCrashes) Crashes.start(application)
         }
         flushOutbox()
         fetchReplies()
@@ -431,6 +435,89 @@ object AppDevFeedback {
         val out = Bitmap.createScaledBitmap(b, (b.width * s).roundToInt().coerceAtLeast(1), (b.height * s).roundToInt().coerceAtLeast(1), true)
         if (out !== b) b.recycle()
         return out
+    }
+
+    /**
+     * Reports something that went wrong without asking the person or showing them anything: MatchMonitor's problems, or the
+     * app's own. The same words go once per install and build, at most five a launch, so that a screen failing over and
+     * over does not use up what the app may send in a day. Put nothing about the person in it. Any thread.
+     */
+    @JvmStatic
+    fun reportProblem(text: String) {
+        val c = app ?: return
+        io.execute {
+            if (problemsSent >= 5) return@execute
+            val mark = "${buildOf(c)}|${text.take(200)}"
+            val seen = prefs(c).getString("problems", null)?.let { try { JSONArray(it) } catch (e: org.json.JSONException) { null } } ?: JSONArray()
+            if ((0 until seen.length()).any { seen.optString(it) == mark }) return@execute
+            seen.put(mark)
+            while (seen.length() > 50) seen.remove(0)
+            prefs(c).edit().putString("problems", seen.toString()).apply()
+            problemsSent++
+            sendQuietly(c, text, "Problem")
+        }
+    }
+    private var problemsSent = 0 // on [io]
+
+    private fun buildOf(c: Context): Long = try {
+        @Suppress("DEPRECATION")
+        c.packageManager.getPackageInfo(c.packageName, 0).let { if (Build.VERSION.SDK_INT >= 28) it.longVersionCode else it.versionCode.toLong() }
+    } catch (e: PackageManager.NameNotFoundException) { 0L }
+
+    /** On [io]: into the outbox, then off. What cannot be sent now goes with the next flush. */
+    private fun sendQuietly(c: Context, text: String, view: String) {
+        val at = System.currentTimeMillis()
+        val version = try { @Suppress("DEPRECATION") c.packageManager.getPackageInfo(c.packageName, 0).versionName } catch (e: PackageManager.NameNotFoundException) { null }
+        val device = JSONObject().put("platform", "android").put("os", "Android").put("osVersion", Build.VERSION.RELEASE)
+            .put("sdkInt", Build.VERSION.SDK_INT).put("model", "${Build.MANUFACTURER} ${Build.MODEL}")
+            .put("simulator", FeedbackWire.isEmulator(Build.FINGERPRINT, Build.HARDWARE, Build.PRODUCT))
+            .put("appVersion", version ?: JSONObject.NULL).put("build", buildOf(c)).put("bundleId", c.packageName)
+            .put("locale", Locale.getDefault().toLanguageTag()).put("installSource", installSource(c)).put("view", view)
+        val raw = FeedbackWire.feedbackBody(token(c), text, null, false, null, at, device)
+        activePatch?.let { raw.put("activePatch", it) }
+        val body = (try { reportTransform(raw) } catch (e: RuntimeException) { raw }).toString()
+        val box = FeedbackWire.Outbox(outboxDir(c))
+        val file = try { box.put(body, at) } catch (e: IOException) { null }
+        if (post(c, body, at) != FeedbackWire.Outcome.RETRY) file?.let { box.remove(it) }
+    }
+
+    /** Crashes, told at the next launch: the app cannot be trusted to send anything while it falls. */
+    private object Crashes {
+        fun start(c: Application) {
+            val note = File(c.filesDir, "appdev-feedback/crash.txt")
+            val before = Thread.getDefaultUncaughtExceptionHandler()
+            io.execute {
+                val text = try { if (note.isFile) note.readText(Charsets.UTF_8) else null } catch (e: IOException) { null }
+                note.delete()
+                if (!text.isNullOrEmpty()) sendQuietly(c, "[Auto Crash Report] $text", "PostCrashLaunch")
+                if (Build.VERSION.SDK_INT >= 30) exits(c)
+            }
+            Thread.setDefaultUncaughtExceptionHandler { thread, e ->
+                try {
+                    note.parentFile?.mkdirs()
+                    note.writeText("exception: ${e.javaClass.name}\nThread: ${thread.name}\nReason: ${e.message.orEmpty().take(500)}\n\nStack:\n${Log.getStackTraceString(e).take(3000)}", Charsets.UTF_8)
+                } catch (ignored: Throwable) { }
+                before?.uncaughtException(thread, e)
+            }
+        }
+
+        /** What Android itself remembers and no exception handler sees. */
+        @android.annotation.TargetApi(30)
+        private fun exits(c: Context) {
+            val told = prefs(c).getLong("exitsTold", 0L)
+            prefs(c).edit().putLong("exitsTold", System.currentTimeMillis()).apply()
+            if (told == 0L) return // the first launch with this: what came before is not news
+            val all = try { (c.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.getHistoricalProcessExitReasons(null, 0, 5) } catch (e: RuntimeException) { null }
+            for (exit in all.orEmpty()) {
+                if (exit.timestamp <= told || exit.processName != c.packageName) continue
+                val what = when (exit.reason) {
+                    android.app.ApplicationExitInfo.REASON_ANR -> "freeze (ANR)"
+                    android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "native crash"
+                    else -> continue
+                }
+                sendQuietly(c, "[Auto Crash Report] $what\nReason: ${exit.description.orEmpty().take(500)}", "PostCrashLaunch")
+            }
+        }
     }
 
     /** Hands one feedback to the background: compress, keep in the outbox, post. */

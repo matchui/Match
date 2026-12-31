@@ -22,6 +22,7 @@
 import { settingsIssue } from './settings-rows.mjs';
 import { viewportIssue } from './viewport.mjs';
 import { floatingIssues } from './floating.mjs';
+import { glassIssues } from './glass-layers.mjs';
 import { statusShift } from './status-shift.mjs';
 
 const PHONE = { w: 390, h: 844, scheme: 'light', locale: 'en', dynamicType: 'large', sizeClass: 'compact' };
@@ -117,11 +118,12 @@ const visible = s => s.sheet ?? s.pg?.at(-1) ?? s;
 /**
  * @param {{ createSession: Function }} bundle an evaluated bundle
  * @param {Array<object>} cases its fixture cases
- * @returns {{swaps: string[], shifts: string[], replacements: string[], viewports: string[], floating: string[], settings: string[]}}
+ * @returns {{swaps: string[], shifts: string[], replacements: string[], viewports: string[], floating: string[], glass: string[], settings: string[]}}
  */
 export function auditInteractions(bundle, cases) {
   const settings = new Set();
   const floating = new Set();
+  const glass = new Set();
   const viewports = new Set();
   const shifts = new Map();
   const replacements = new Set();
@@ -136,6 +138,7 @@ export function auditInteractions(bundle, cases) {
         const issue = viewportIssue(screen, PHONE);
         if (issue) viewports.add(issue + ` (case "${c.name ?? 'default'}")`);
         for (const f of floatingIssues(screen, PHONE)) floating.add(f);
+        for (const g of glassIssues(screen)) glass.add(g);
         return screen;
       } catch { return null; }
     };
@@ -185,7 +188,7 @@ export function auditInteractions(bundle, cases) {
       found.set(step, `${step} in place (case "${c.name ?? 'default'}", tap "${t.label || t.a}")`);
     }
   }
-  return { settings: [...settings], floating: [...floating], viewports: [...viewports], swaps: [...found.values()], shifts: [...shifts.values()], replacements: [...replacements] };
+  return { settings: [...settings], floating: [...floating], glass: [...glass], viewports: [...viewports], swaps: [...found.values()], shifts: [...shifts.values()], replacements: [...replacements] };
 }
 
 export function pageSwaps(bundle, cases) {

@@ -271,8 +271,10 @@ final class MUInputContent: MUContent, UITextFieldDelegate, UITextViewDelegate, 
         guard focus != lastFocus else { return }
         lastFocus = focus
         guard let focus else { return }
-        DispatchQueue.main.async { [weak v] in
-            guard let v, v.window != nil else { return }
+        DispatchQueue.main.async { [weak self, weak v] in
+            guard let v else { return }
+            // a field made this moment may not be on the screen yet: the next pass asks again
+            guard v.window != nil else { self?.lastFocus = nil; return }
             if focus { v.becomeFirstResponder() } else { v.resignFirstResponder() }
         }
     }
@@ -493,6 +495,9 @@ final class MUInputContent: MUContent, UITextFieldDelegate, UITextViewDelegate, 
             let cs = controlSize(nil)
             l.frame = CGRect(x: rect.minX, y: rect.midY - ls.height / 2, width: max(0, rect.width - cs.width - 8), height: ls.height)
             c.frame = CGRect(x: rect.maxX - cs.width, y: rect.midY - cs.height / 2, width: cs.width, height: cs.height)
+        } else if c is UITextView, rect.height > inner.height {
+            // The app gave it less room than its fewest lines: it keeps to that, or the words start above the box.
+            c.frame = CGRect(x: rect.minX, y: inner.minY, width: rect.width, height: inner.height)
         } else {
             c.frame = rect
         }

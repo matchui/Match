@@ -24,6 +24,9 @@ public final class MUAppModel {
     private var currentEnvJson: String?
     private let liveReloadURL: URL?
     private var runtime: MatchJSXRuntime?
+    /// The screen started again from new code (live reload, a patch) with nothing but its facts: say again what it was told
+    /// in events, such as who is signed in and what was open.
+    public var onRestart: (() -> Void)?
     private var clockTask: Task<Void, Never>?
     private var liveReloadTask: Task<Void, Never>?
     private var lastLiveVersion: String?
@@ -67,6 +70,7 @@ public final class MUAppModel {
         if debugErrors.first == message { return }
         debugErrors.insert(message, at: 0)
         if debugErrors.count > 20 { debugErrors.removeLast() }
+        MatchMonitor.report("screen", message, screen: bundleName)
         #if DEBUG
         NSLog("[MatchRuntimeError] %@: %@", bundleName, message)
         let saved = MatchDevLiveReload.shared.serverURL
@@ -142,8 +146,10 @@ public final class MUAppModel {
             } else {
                 rt.sendDataIfChanged() // an app without facts still has stored rows to show
             }
+            let again = runtime != nil
             self.runtime = rt
             publishScreen()
+            if again { DispatchQueue.main.async { [weak self] in self?.onRestart?() } }
         } catch {
             if fromPatch {
                 MatchPatchStore.shared.clear()   // a patch that does not boot is dropped; the app's own screen comes back
@@ -228,6 +234,7 @@ public final class MUAppModel {
         if let err = runtime.lastDecodeError {
             UserDefaults.standard.removeObject(forKey: stateStorageKey)
             self.errorMessage = err
+            recordError(err)
             return
         }
         self.errorMessage = nil
@@ -238,6 +245,7 @@ public final class MUAppModel {
         if next != self.screen {
             self.screen = next
             onChange?()
+            if isActive { MatchMonitor.screen = bundleName }
             #if DEBUG
             if isActive { recordForFeedback() }
             #endif
@@ -286,6 +294,7 @@ public final class MUAppModel {
     public func setEnv(
         size: CGSize,
         safeArea: UIEdgeInsets,
+        keyboard: CGFloat = 0,
         fold: CGRect? = nil,
         dark: Bool,
         dynamicType: String,
@@ -299,6 +308,7 @@ public final class MUAppModel {
             "bottom": Double(safeArea.bottom),
             "left": Double(safeArea.left),
             "right": Double(safeArea.right),
+            "keyboard": Double(keyboard),
             "scheme": dark ? "dark" : "light",
             "dynamicType": dynamicType,
             "reduceMotion": reduceMotion,
@@ -330,6 +340,7 @@ public final class MUAppModel {
         #endif
         if active {
             isActive = true
+            MatchMonitor.screen = bundleName
             clockAt = Date()
             publishScreen()
         } else {

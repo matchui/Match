@@ -30,6 +30,13 @@ class MVScreenHost(
     var slot: (match.MatchSlot, View?) -> View? = { _, _ -> null }
     var screen: MatchScreen? = null; private set
 
+    init {
+        // Android gives a window's first field the focus by itself, and the next one when a focused field goes: a cursor
+        // blinked in a box nobody had touched. The host takes it instead; a tap, or `<Input focus>`, still gives it to a field.
+        isFocusableInTouchMode = true
+        defaultFocusHighlightEnabled = false
+    }
+
     /** One page's screen, kept current by [set]. */
     private inner class Source : MVPageSource {
         var now: MatchScreen? = null

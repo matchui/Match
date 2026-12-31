@@ -2506,6 +2506,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
           left: 0,
           right: 0,
           fold: null,
+          keyboard: 0,
           scheme: 'dark',
           dynamicType: 'large',
           reduceMotion: false,
@@ -2807,6 +2808,7 @@ export function createMatchBundle<Facts = Record<string, any>, Config = Record<s
                 fold: v.fold && Number(v.fold.w) >= 0 && Number(v.fold.h) >= 0
                   ? { x: Number(v.fold.x) || 0, y: Number(v.fold.y) || 0, w: Number(v.fold.w), h: Number(v.fold.h) }
                   : null,
+                keyboard: Math.max(0, Number(v.keyboard) || 0),
                 ...(v.scheme === 'light' || v.scheme === 'dark' ? { scheme: v.scheme } : {}),
                 ...(typeof v.dynamicType === 'string' ? { dynamicType: v.dynamicType } : {}),
                 ...(typeof v.reduceMotion === 'boolean' ? { reduceMotion: v.reduceMotion } : {}),

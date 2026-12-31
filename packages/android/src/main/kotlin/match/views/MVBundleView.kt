@@ -7,6 +7,8 @@ import android.widget.FrameLayout
 import match.MatchBundleMeta
 import match.MatchData
 import match.MatchDataBinding
+import match.MatchDevLiveReload
+import match.MatchMonitor
 import match.MatchSession
 import match.MatchSubject
 import match.MatchVerbs
@@ -59,6 +61,7 @@ class MVBundleView(
             val report = onFault ?: throw e
             if (closed) return
             android.util.Log.w("Match", "$id stopped", e)
+            MatchMonitor.report("screen", e.toString(), id)
             close()
             report(e)
             return
@@ -96,7 +99,18 @@ class MVBundleView(
         data.sent(json)
     }
 
-    private fun env() = session.config("env", MVTheme.Env.json(context, locale = locale))
+    /** How much of this view the keyboard covers, in dp. */
+    private var keyboard = 0
+
+    private fun env() = session.config("env", MVTheme.Env.json(context, locale = locale, keyboard = keyboard))
+
+    override fun onApplyWindowInsets(insets: android.view.WindowInsets): android.view.WindowInsets {
+        val all = androidx.core.view.WindowInsetsCompat.toWindowInsetsCompat(insets, this)
+        val now = (all.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime()).bottom / resources.displayMetrics.density).toInt()
+        // after this pass: a screen drawn from inside it would ask for a layout that is already under way
+        if (now != keyboard) { keyboard = now; post { if (!closed) guarded { env(); if (shown) settle() } } }
+        return super.onApplyWindowInsets(insets)
+    }
 
     fun give(factsJson: String) {
         if (closed || factsJson == facts) return
@@ -124,12 +138,27 @@ class MVBundleView(
     private fun settle() {
         if (closed) return
         val json = session.screenJson()
-        if (json != last) { last = json; host.set(decoder.decode(json)) }
+        if (json != last) {
+            last = json
+            host.set(decoder.decode(json))
+            if (isShown) seen()
+        }
         removeCallbacks(timer)
         wait = session.nextTimerMs()
         if (wait >= 0) postDelayed(timer, wait.toLong().coerceAtLeast(16))
         val all = session.commandsJson()
         if (all != "[]") asked = all
+    }
+
+    /** This is the screen on show, for reports about it. */
+    private fun seen() {
+        MatchMonitor.screen = id
+        MatchDevLiveReload.recordActiveScreen(id, "", facts, last.length)
+    }
+
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        if (isVisible && !closed) seen() else MatchDevLiveReload.forgetActiveScreen(id, "")
     }
 
     private fun perform(all: String) {
@@ -153,6 +182,7 @@ class MVBundleView(
     fun close() {
         if (closed) return
         closed = true
+        MatchDevLiveReload.forgetActiveScreen(id, "")
         stopData?.invoke()
         removeCallbacks(timer)
         host.dismiss()

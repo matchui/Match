@@ -43,6 +43,9 @@ public enum AppDevFeedback {
     public static var voiceEnabled = true
     /// Automatically send a feedback report on the next launch after a crash.
     public static var autoReportCrashes = true
+    /// Also report a launch after the app was gone from the front without a word (out of memory, a watchdog). Turn it off
+    /// where the app is often stopped or replaced from outside: debug builds, simulators.
+    public static var reportUnexplainedExits = true
 
     /// Call once at launch (App.init or application(_:didFinishLaunchingWithOptions:)).
     public static func start(key: String, server: URL = URL(string: "https://appdev.agent4.xyz")!) {
@@ -779,6 +782,8 @@ extension UIWindow {
 // MARK: - Auto Crash Reporting (next-launch feedback report)
 
 private var gCrashFilePath: UnsafeMutablePointer<CChar>?
+private let gCrashFrameCount: Int32 = 32
+private var gCrashFrames: UnsafeMutablePointer<UnsafeMutableRawPointer?>?
 
 private func appDevSignalHandler(_ sig: Int32) {
     if let path = gCrashFilePath {
@@ -786,15 +791,17 @@ private func appDevSignalHandler(_ sig: Int32) {
         if fd >= 0 {
             let msg: StaticString
             switch sig {
-            case SIGABRT: msg = "{\"kind\":\"signal\",\"name\":\"SIGABRT\"}"
-            case SIGILL:  msg = "{\"kind\":\"signal\",\"name\":\"SIGILL\"}"
-            case SIGSEGV: msg = "{\"kind\":\"signal\",\"name\":\"SIGSEGV\"}"
-            case SIGFPE:  msg = "{\"kind\":\"signal\",\"name\":\"SIGFPE\"}"
-            case SIGBUS:  msg = "{\"kind\":\"signal\",\"name\":\"SIGBUS\"}"
-            case SIGTRAP: msg = "{\"kind\":\"signal\",\"name\":\"SIGTRAP\"}"
-            default:      msg = "{\"kind\":\"signal\",\"name\":\"UNKNOWN\"}"
+            case SIGABRT: msg = "signal: SIGABRT\nStack:\n"
+            case SIGILL:  msg = "signal: SIGILL\nStack:\n"
+            case SIGSEGV: msg = "signal: SIGSEGV\nStack:\n"
+            case SIGFPE:  msg = "signal: SIGFPE\nStack:\n"
+            case SIGBUS:  msg = "signal: SIGBUS\nStack:\n"
+            case SIGTRAP: msg = "signal: SIGTRAP\nStack:\n"
+            default:      msg = "signal: UNKNOWN\nStack:\n"
             }
             _ = write(fd, msg.utf8Start, msg.utf8CodeUnitCount)
+            // nothing here may allocate: the frames go into memory taken when the handlers were installed
+            if let frames = gCrashFrames { backtrace_symbols_fd(frames, backtrace(frames, gCrashFrameCount), fd) }
             close(fd)
         }
     }
@@ -832,6 +839,9 @@ extension AppDevFeedback {
     static func installCrashHandlers() {
         guard gCrashFilePath == nil, let url = crashFileURL() else { return }
         gCrashFilePath = strdup(url.path)
+        gCrashFrames = .allocate(capacity: Int(gCrashFrameCount))
+        gCrashFrames?.initialize(repeating: nil, count: Int(gCrashFrameCount))
+        _ = backtrace(gCrashFrames, 1) // its first call loads code, which a signal handler must not
         NSSetUncaughtExceptionHandler(appDevExceptionHandler)
         for sig in [SIGABRT, SIGILL, SIGSEGV, SIGFPE, SIGBUS, SIGTRAP] {
             signal(sig, appDevSignalHandler)
@@ -858,12 +868,32 @@ extension AppDevFeedback {
             } else if let raw = String(data: data, encoding: .utf8), !raw.isEmpty {
                 crashDetails = "[Auto Crash Report]\n\(raw)"
             }
-        } else if wasAlive {
+        } else if wasAlive, reportUnexplainedExits {
             crashDetails = "[Auto Crash Report] Previous foreground session terminated unexpectedly (possible Swift assertion / SIGTRAP / OOM)."
         }
 
-        guard let text = crashDetails else { return }
-        let device = deviceInfo(window: keyWindow() ?? UIWindow(), view: "PostCrashLaunch")
+        if let text = crashDetails { sendQuietly(text, view: "PostCrashLaunch") }
+    }
+
+    /// Reports something that went wrong without asking the person or showing them anything: `MatchMonitor`'s problems, or
+    /// the app's own. The same words go once per install and build, at most five a launch, so that a screen failing over
+    /// and over does not use up what the app may send in a day. Put nothing about the person in it.
+    public static func reportProblem(_ text: String) {
+        guard started, problemsSent < 5 else { return }
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
+        let mark = "\(build)|\(text.prefix(200))"
+        var seen = UserDefaults.standard.stringArray(forKey: problemsKey) ?? []
+        guard !seen.contains(mark) else { return }
+        seen.append(mark)
+        UserDefaults.standard.set(Array(seen.suffix(50)), forKey: problemsKey)
+        problemsSent += 1
+        sendQuietly(text, view: "Problem")
+    }
+    private static let problemsKey = "appdev.feedback.problems"
+    private static var problemsSent = 0
+
+    private static func sendQuietly(_ text: String, view: String) {
+        let device = deviceInfo(window: keyWindow() ?? UIWindow(), view: view)
         let report = Report(
             token: token,
             text: String(text.prefix(4000)),
@@ -877,16 +907,15 @@ extension AppDevFeedback {
             activePatch: activePatch
         )
         guard let body = (try? JSONEncoder().encode(report)).map({ reportTransform($0) }) else { return }
-        let name = "\(report.at)-crash.json"
+        let name = "\(report.at)-\(UUID().uuidString.prefix(8)).json"
         let file = outboxDir()?.appendingPathComponent(name)
         if let file { try? body.write(to: file, options: .atomic) }
         inFlight.insert(name)
         Task {
             let outcome = await post(body)
             inFlight.remove(name)
-            if case .sent = outcome, let file {
-                try? FileManager.default.removeItem(at: file)
-            }
+            if case .retry = outcome { return } // kept in the outbox for the next launch
+            if let file { try? FileManager.default.removeItem(at: file) }
         }
     }
 }

@@ -1297,7 +1297,7 @@ class MVButtonContent(host: MVNodeView) : MVRowContent(host) {
                 prominent -> d.fill = pair?.first ?: ctx.theme.tint ?: Color.GRAY
                 look?.fill == null -> if (look == null) d.fill = pair?.first ?: MV.tone(ctx.theme, tone) ?: Color.GRAY
                 look?.fill == "pair" -> d.fill = pair?.first ?: ctx.theme.tint ?: Color.GRAY
-                look?.fill == "glass" -> d.fill = ctx.theme.surfaces["raised"]?.let { Color.argb(184, Color.red(it), Color.green(it), Color.blue(it)) }
+                look?.fill == "glass" -> d.fill = ctx.theme.surfaces["raised"]?.let { Color.argb(240, Color.red(it), Color.green(it), Color.blue(it)) }
                 look?.fill == "glass-pair" -> d.fill = pair?.first ?: ctx.theme.tint ?: Color.GRAY
                 else -> d.fill = MV.color(ctx.theme, look?.fill)
             }

@@ -282,6 +282,8 @@ class MVInputContent(host: MVNodeView) : MVContent(host) {
     private var minV = 0f
     private var maxV = 100f
     private var liveSlider = false
+    /** The height the screen asks for (`<Input h>`), in px: the field is then just that tall, whatever its kind. */
+    private var asked: Float? = null
     private var fieldBg = android.graphics.drawable.GradientDrawable()
 
     override val greedyW: Boolean get() = true
@@ -350,10 +352,18 @@ class MVInputContent(host: MVNodeView) : MVContent(host) {
         }
     }
 
+    private var lastFocus: Boolean? = null
+    private fun keyboard(v: View) = v.context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+
     private fun configureField(node: MatchNode, inp: match.MatchInput, off: Boolean) {
         val look = ctx.theme.inputLook ?: MVInputLook()
         val f = field ?: EditText(host.context).also { f ->
             field = f; host.addView(f)
+            // a field that is taken away takes the keyboard with it, unless the words go on in another one
+            f.setOnFocusChangeListener { _, has ->
+                val root = f.rootView; val token = f.windowToken
+                if (!has && token != null) root.post { if (root.findFocus() !is EditText) keyboard(root)?.hideSoftInputFromWindow(token, 0) }
+            }
             f.addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -393,7 +403,8 @@ class MVInputContent(host: MVNodeView) : MVContent(host) {
         if (border != null) fieldBg.setStroke(max(1, MV.dp(1f).toInt()), border) else fieldBg.setStroke(0, Color.TRANSPARENT)
         f.background = fieldBg
         // Compose's minLines = 3 field is three font sizes tall plus its padding (heightInLines), not three line heights.
-        f.minimumHeight = (if (multiline) MV.sp(look.fontSize) * (inp.min ?: 3.0).toFloat() + 2 * pv else MV.dp(look.minHeight)).toInt()
+        asked = node.h?.let { MV.dp(it.toFloat()) }
+        f.minimumHeight = (if (asked != null) 0f else if (multiline) MV.sp(look.fontSize) * (inp.min ?: 3.0).toFloat() + 2 * pv else MV.dp(look.minHeight)).toInt()
         f.isEnabled = !off
         // Controlled: the wire value wins only when it differs from what is typed (compose's draft).
         val v = inp.value ?: ""
@@ -403,7 +414,15 @@ class MVInputContent(host: MVNodeView) : MVContent(host) {
             f.setSelection(v.length)
             setting = false
         }
-        if (inp.focus == true && !f.hasFocus()) f.requestFocus()
+        // On a change only: someone who puts the keyboard away is not asked for words again by the next update.
+        if (inp.focus != lastFocus) {
+            lastFocus = inp.focus
+            when (inp.focus) {
+                true -> f.post { if (f.isAttachedToWindow && f.requestFocus()) keyboard(f)?.showSoftInput(f, 0) }
+                false -> if (f.hasFocus()) f.clearFocus()
+                null -> {}
+            }
+        }
         val l = inp.label
         hasLabel = l != null
         if (l != null) {
@@ -421,7 +440,8 @@ class MVInputContent(host: MVNodeView) : MVContent(host) {
 
     private fun fieldHeight(w: Float): Float {
         val f = field ?: return 0f
-        f.measure(View.MeasureSpec.makeMeasureSpec(max(1, w.toInt()), View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        f.measure(View.MeasureSpec.makeMeasureSpec(max(1, w.toInt()), View.MeasureSpec.EXACTLY),
+            asked?.let { View.MeasureSpec.makeMeasureSpec(max(1, it.toInt()), View.MeasureSpec.EXACTLY) } ?: View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
         return f.measuredHeight.toFloat()
     }
 
